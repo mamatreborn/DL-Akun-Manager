@@ -1233,4 +1233,7 @@ export const indonesian = {
   "Periksa Silang Fakta": "Periksa Silang Fakta",
   "Minta anggota menunjukkan celah pada jawaban atau asumsi sebelumnya sebelum menambah kesimpulan baru.": "Minta anggota menunjukkan celah pada jawaban atau asumsi sebelumnya sebelum menambah kesimpulan baru.",
 
+  "代理池「{0}」已保存": "Kumpulan proxy \"{0}\" berhasil disimpan",
+  "切换账号": "Ganti Akun",
+  "选择要切换的账号": "Pilih akun untuk beralih",
 } as const;

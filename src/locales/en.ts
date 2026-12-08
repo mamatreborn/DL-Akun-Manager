@@ -1233,4 +1233,7 @@ export const english = {
   "Periksa Silang Fakta": "Cross-check Facts",
   "Minta anggota menunjukkan celah pada jawaban atau asumsi sebelumnya sebelum menambah kesimpulan baru.": "Identify gaps in earlier replies or assumptions before adding new conclusions.",
 
+  "代理池「{0}」已保存": "Proxy pool \"{0}\" saved",
+  "切换账号": "Switch Account",
+  "选择要切换的账号": "Choose an account to switch to",
 } as const;

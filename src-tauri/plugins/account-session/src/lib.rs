@@ -169,7 +169,7 @@ pub async fn set_ui_language(app: &AppHandle, language: &str) -> Result<(), Stri
     .0
     .run_mobile_plugin_async::<serde_json::Value>(
       "setUiLanguage",
-      serde_json::json!({ "language": language, "english": language != "zh-CN" }),
+      serde_json::json!({ "language": language, "english": language == "en" }),
     )
     .await
     .map(|_| ())

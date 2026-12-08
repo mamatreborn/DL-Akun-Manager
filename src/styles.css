@@ -11252,3 +11252,74 @@ body.wx-col-resizing * {
   padding-top: 6px;
   padding-bottom: 6px;
 }
+/* v0.6.2-ID: tampilan ringkas kini menempel di root shell (desktop + mobile),
+   jadi tombolnya berpengaruh di semua tab, bukan hanya kolom tengah desktop. */
+.dl-compact .wx-chat-row,
+.dl-compact .wx-mob-chat-row {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+.dl-compact .wx-chat-row .account-sub,
+.dl-compact .wx-mob-chat-row .account-sub,
+.dl-compact .account-row .account-sub {
+  margin-top: 1px;
+  font-size: 11px;
+}
+.dl-compact .dl-quick-chip {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.dl-compact .dl-quick-switch {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.dl-compact .qq-section-head {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+/* v0.6.2-ID: tombol Ganti Akun di header chat + popover daftar akun. */
+.dl-chat-switch-wrap {
+  position: relative;
+}
+.dl-chat-switch-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 220px;
+  max-width: 78vw;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  padding: 6px;
+}
+.dl-chat-switch-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #666);
+  padding: 4px 8px 6px;
+}
+.dl-chat-switch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+}
+.dl-chat-switch-item:hover,
+.dl-chat-switch-item.active {
+  background: rgba(21, 86, 232, 0.1);
+}
+.dl-chat-switch-item .dl-quick-dot {
+  margin-left: auto;
+}

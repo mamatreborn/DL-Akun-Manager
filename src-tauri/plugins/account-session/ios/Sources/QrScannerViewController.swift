@@ -58,8 +58,7 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     view.addSubview(reticleView)
 
     hintLabel.text = AccountSessionLanguage.text(
-      "将另一台设备的同步二维码放入框内",
-      "Place the other device’s sync QR code in the frame", "Letakkan kode QR sinkronisasi dari perangkat lain di dalam bingkai"
+      "Place the other device’s sync QR code in the frame",  "Letakkan kode QR sinkronisasi dari perangkat lain di dalam bingkai"
     )
     hintLabel.textColor = .white
     hintLabel.font = .systemFont(ofSize: 14, weight: .medium)
@@ -68,7 +67,7 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     view.addSubview(hintLabel)
 
     let cancelBtn = UIButton(type: .system)
-    cancelBtn.setTitle(AccountSessionLanguage.text("取消", "Cancel", "Batal"), for: .normal)
+    cancelBtn.setTitle(AccountSessionLanguage.text( "Cancel",  "Batal"), for: .normal)
     cancelBtn.setTitleColor(.white, for: .normal)
     cancelBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
     cancelBtn.backgroundColor = UIColor.black.withAlphaComponent(0.55)
@@ -78,7 +77,7 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     view.addSubview(cancelBtn)
 
     let titleLbl = UILabel()
-    titleLbl.text = AccountSessionLanguage.text("扫码同步", "QR Sync", "Sinkronisasi QR")
+    titleLbl.text = AccountSessionLanguage.text( "QR Sync",  "Sinkronisasi QR")
     titleLbl.textColor = .white
     titleLbl.font = .systemFont(ofSize: 17, weight: .semibold)
     titleLbl.translatesAutoresizingMaskIntoConstraints = false
@@ -106,16 +105,14 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
             self.startCapture()
           } else {
             self.finish(content: nil, cancelled: false, error: AccountSessionLanguage.text(
-              "请在系统设置中允许访问相机后再扫码",
-              "Allow camera access in system settings to scan a code.", "Izinkan akses kamera di pengaturan sistem untuk memindai kode."
+              "Allow camera access in system settings to scan a code.",  "Izinkan akses kamera di pengaturan sistem untuk memindai kode."
             ))
           }
         }
       }
     default:
       finish(content: nil, cancelled: false, error: AccountSessionLanguage.text(
-        "相机权限未开启，请在系统设置中开启后重试",
-        "Allow camera access in system settings and try again.", "Izinkan akses kamera di pengaturan sistem lalu coba lagi."
+        "Allow camera access in system settings and try again.",  "Izinkan akses kamera di pengaturan sistem lalu coba lagi."
       ))
     }
   }
@@ -123,15 +120,13 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
   private func startCapture() {
     guard let device = AVCaptureDevice.default(for: .video),
           let input = try? AVCaptureDeviceInput(device: device) else {
-      finish(content: nil, cancelled: false, error: AccountSessionLanguage.text(
-        "无法打开设备摄像头", "Could not open the device camera", "Tidak dapat membuka kamera perangkat"
+      finish(content: nil, cancelled: false, error: AccountSessionLanguage.text( "Could not open the device camera",  "Tidak dapat membuka kamera perangkat"
       ))
       return
     }
     let session = AVCaptureSession()
     guard session.canAddInput(input) else {
-      finish(content: nil, cancelled: false, error: AccountSessionLanguage.text(
-        "初始化相机输入失败", "Could not initialize the camera", "Tidak dapat menginisialisasi kamera"
+      finish(content: nil, cancelled: false, error: AccountSessionLanguage.text( "Could not initialize the camera",  "Tidak dapat menginisialisasi kamera"
       ))
       return
     }
@@ -139,8 +134,7 @@ final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 
     let output = AVCaptureMetadataOutput()
     guard session.canAddOutput(output) else {
-      finish(content: nil, cancelled: false, error: AccountSessionLanguage.text(
-        "初始化二维码识别失败", "Could not initialize QR scanning", "Tidak dapat menginisialisasi pemindaian QR"
+      finish(content: nil, cancelled: false, error: AccountSessionLanguage.text( "Could not initialize QR scanning",  "Tidak dapat menginisialisasi pemindaian QR"
       ))
       return
     }

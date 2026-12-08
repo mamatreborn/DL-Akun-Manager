@@ -1,79 +1,4 @@
 const I18N = {
-  zh: {
-    brand: "DL Akun Manager伴侣",
-    connected: "已连接",
-    connecting: "连接中",
-    authenticating: "鉴权中",
-    disconnected: "未连接",
-    auth_failed: "密钥错误",
-    port: "本地端口",
-    token: "配对密钥",
-    tokenPlaceholder: "从DL Akun Manager设置复制密钥",
-    saveReconnect: "保存并重连",
-    cfgHint: "在DL Akun Manager桌面端「设置 → Chrome 浏览器伴侣」开启服务并复制配对密钥。",
-    noAccounts: "暂无可用已登录账号，请在DL Akun Manager登录或配置 API/CLI",
-    connectFirst: "请先在右上角⚙配置并连接DL Akun Manager桌面端...",
-    modeChat: "页面问答",
-    modeAgent: "自动操控",
-    includePage: "带网页",
-    includeShot: "带截图",
-    emptyTitle: "使用DL Akun Manager里的任意 AI 操控当前浏览器",
-    emptyDesc: "支持 Muse、Hark、Cue、ChatGPT Dot、小豆及自定义 API/CLI，保留各账号独立登录态与代理。",
-    inputPlaceholderChat: "针对当前网页提问（Enter 发送，Shift+Enter 换行）",
-    inputPlaceholderAgent: "输入要自动完成的网页任务，例如：提取本页价格并填入表格（Enter 启动）",
-    clear: "清空",
-    stop: "停止",
-    send: "发送",
-    you: "我",
-    externalTag: "API/CLI",
-    visionTag: "支持截图",
-    approvalTitle: "高危操作确认",
-    approveBtn: "允许执行",
-    rejectBtn: "拒绝并终止",
-    userStepTitle: "需要人工操作",
-    resumeBtn: "我已完成，继续执行",
-    cancelled: "任务已取消",
-    stepPrefix: "步骤",
-    loadingReply: "正在思考或读取页面...",
-    takeoverBtn: "人工接管",
-    engineCdp: "CDP",
-    engineDom: "DOM",
-    clipBtn: "剪藏",
-    clipSave: "保存到笔记本",
-    clipClose: "收起",
-    clipSaving: "保存中...",
-    clipSaved: "已保存到「{0}」",
-    saveReplyNote: "存笔记",
-    savedReplyNote: "已存 ✓",
-    noteConfirm: "确认执行",
-    noteReject: "忽略",
-    noteUndo: "撤销",
-    noteStatusExecuted: "已执行",
-    noteStatusPending: "待确认",
-    noteStatusRejected: "已忽略",
-    noteStatusUndone: "已撤销",
-    noteStatusError: "失败",
-    noteKindCreate: "新建",
-    noteKindAppend: "追加",
-    noteKindReplace: "改写",
-    noteKindDelete: "删除",
-    noteKindRead: "读取",
-    refreshAccountsTitle: "刷新账号",
-    settingsTitle: "连接设置",
-    includeShotTitle: "仅支持图片输入的账号生效",
-    clipNoteTitle: "把网页内容保存到笔记本",
-    clipTitlePlaceholder: "笔记标题（留空用当前网页标题）",
-    clipModeCreate: "新建笔记",
-    clipModeAppend: "追加到已有笔记",
-    clipScopeAuto: "智能（有选中取选中）",
-    clipScopePage: "整页可见正文",
-    updateReloading: "正在自动热更新至 v{0}…",
-    updatePendingIdle: "发现新版 v{0}，任务完成后自动更新",
-    updateUpdated: "✓ 已自动热更新至 v{0}",
-    updateManualRequired: "桌面端已升级至 v{0}（当前 v{1}），若使用自选目录请重新加载",
-    updateNowBtn: "立即更新",
-    updateRetryBtn: "重试",
-  },
   en: {
     brand: "DL Akun Manager Companion",
     connected: "Connected",
@@ -226,12 +151,12 @@ const I18N = {
   },
 };
 
-const RELOAD_SNAPSHOT_KEY = "diehao_reload_snapshot";
+const RELOAD_SNAPSHOT_KEY = "dl.akunmanager_reload_snapshot";
 
 function detectPanelLang() {
   const l = (navigator.language || "").toLowerCase();
   if (l.startsWith("id") || l.startsWith("in")) return "id";
-  if (l.startsWith("zh")) return "zh";
+  if (l.startsWith("zh")) return "id";
   return "id";
 }
 
@@ -252,16 +177,16 @@ let messages = []; // { id, role: 'user'|'assistant'|'error', label, text, steps
 const $ = (sel) => document.querySelector(sel);
 
 function tr(key) {
-  return I18N[lang][key] || I18N.id[key] || I18N.en[key] || I18N.zh[key] || key;
+  return I18N[lang][key] || I18N.id[key] || I18N.en[key] || key;
 }
 
 function applyLanguage() {
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : lang === "id" ? "id" : "en";
+  document.documentElement.lang = lang === "id" ? "id" : "en";
   document.title = tr("brand");
   const ver = chrome.runtime.getManifest?.()?.version || "";
   const verEl = $("#version-badge");
   if (verEl) verEl.textContent = ver ? `v${ver}` : "";
-  $("#lang-btn").textContent = lang === "id" ? "EN" : lang === "en" ? "中" : "ID";
+  $("#lang-btn").textContent = lang === "id" ? "EN" : "ID";
   $("#refresh-btn").title = tr("refreshAccountsTitle");
   $("#settings-toggle-btn").title = tr("settingsTitle");
   $("#wrap-include-shot").title = tr("includeShotTitle");
@@ -455,7 +380,7 @@ function renderAccounts() {
   } else if (list[0]) {
     selectedKey = `${list[0].providerId}::${list[0].uuid}`;
     select.value = selectedKey;
-    void chrome.storage.local.set({ diehao_selected_account: selectedKey });
+    void chrome.storage.local.set({ "dl.akunmanager_selected_account": selectedKey });
   }
 }
 
@@ -774,7 +699,7 @@ function updateActiveAssistantMessage(task) {
 
 function setMode(nextMode) {
   mode = nextMode === "agent" ? "agent" : "chat";
-  void chrome.storage.local.set({ diehao_panel_mode: mode });
+  void chrome.storage.local.set({ "dl.akunmanager_panel_mode": mode });
   $("#mode-chat-btn").classList.toggle("active", mode === "chat");
   $("#mode-agent-btn").classList.toggle("active", mode === "agent");
   $("#wrap-include-page").classList.toggle("hidden", mode === "agent");
@@ -875,8 +800,8 @@ $("#settings-toggle-btn").addEventListener("click", () => {
 });
 
 $("#lang-btn").addEventListener("click", () => {
-  lang = lang === "id" ? "en" : lang === "en" ? "zh" : "id";
-  void chrome.storage.local.set({ diehao_panel_lang: lang });
+  lang = lang === "id" ? "en" : "id";
+  void chrome.storage.local.set({ "dl.akunmanager_panel_lang": lang });
   applyLanguage();
 });
 
@@ -896,7 +821,7 @@ $("#cfg-save-btn").addEventListener("click", async () => {
 
 $("#account-select").addEventListener("change", (ev) => {
   selectedKey = ev.target.value || "";
-  void chrome.storage.local.set({ diehao_selected_account: selectedKey });
+  void chrome.storage.local.set({ "dl.akunmanager_selected_account": selectedKey });
 });
 
 $("#mode-chat-btn").addEventListener("click", () => setMode("chat"));
@@ -996,20 +921,37 @@ $("#prompt-input").addEventListener("keydown", (ev) => {
 
 async function bootstrap() {
   const saved = await chrome.storage.local.get([
+    "dl.akunmanager_panel_lang",
+    "dl.akunmanager_selected_account",
+    "dl.akunmanager_panel_mode",
+    RELOAD_SNAPSHOT_KEY,
+    // v0.6.2-ID: baca kunci lama sekali untuk migrasi, lalu hapus.
     "diehao_panel_lang",
     "diehao_selected_account",
     "diehao_panel_mode",
-    RELOAD_SNAPSHOT_KEY,
+    "diehao_reload_snapshot",
   ]);
-  if (saved?.diehao_panel_lang === "zh" || saved?.diehao_panel_lang === "en" || saved?.diehao_panel_lang === "id") {
-    lang = saved.diehao_panel_lang;
+  const migrateExtKey = (oldKey, newKey) => {
+    if (saved?.[newKey] === undefined && saved?.[oldKey] !== undefined) {
+      void chrome.storage.local.set({ [newKey]: saved[oldKey] }).catch(() => {});
+      void chrome.storage.local.remove(oldKey).catch(() => {});
+      return saved[oldKey];
+    }
+    return saved?.[newKey];
+  };
+  const savedLang = migrateExtKey("diehao_panel_lang", "dl.akunmanager_panel_lang");
+  if (savedLang === "en" || savedLang === "id") {
+    lang = savedLang;
   }
-  if (typeof saved?.diehao_selected_account === "string") {
-    selectedKey = saved.diehao_selected_account;
+  const savedAccount = migrateExtKey("diehao_selected_account", "dl.akunmanager_selected_account");
+  if (typeof savedAccount === "string") {
+    selectedKey = savedAccount;
   }
-  if (saved?.diehao_panel_mode === "agent" || saved?.diehao_panel_mode === "chat") {
-    setMode(saved.diehao_panel_mode);
+  const savedMode = migrateExtKey("diehao_panel_mode", "dl.akunmanager_panel_mode");
+  if (savedMode === "agent" || savedMode === "chat") {
+    setMode(savedMode);
   }
+  migrateExtKey("diehao_reload_snapshot", RELOAD_SNAPSHOT_KEY);
   const snap = saved?.[RELOAD_SNAPSHOT_KEY];
   if (snap && typeof snap === "object" && Date.now() - Number(snap.ts || 0) <= 5 * 60 * 1000) {
     if (Array.isArray(snap.messages) && snap.messages.length > 0) {

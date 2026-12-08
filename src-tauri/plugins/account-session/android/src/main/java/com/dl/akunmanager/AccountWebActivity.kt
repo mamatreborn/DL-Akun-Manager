@@ -78,6 +78,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private lateinit var headerTitleView: TextView
     private lateinit var backBtn: Button
+    private lateinit var switchAccountBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
@@ -193,8 +194,8 @@ class AccountWebActivity : AppCompatActivity() {
               try {
                 if (location.protocol !== 'https:') return;
                 if (window !== window.top) return;
-                if (window.__maamNetHooked) return;
-                window.__maamNetHooked = true;
+                if (window.__dlakunmanagerNetHooked) return;
+                window.__dlakunmanagerNetHooked = true;
                 const initHost = (location.hostname || '').toLowerCase();
                 const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
                 const setQuota = (text, pct) => {
@@ -203,13 +204,13 @@ class AccountWebActivity : AppCompatActivity() {
                     ? Math.max(0, Math.min(100, Math.round(pct)))
                     : null;
                   const obj = { text: String(text).slice(0, 48), pct: cleanPct };
-                  window.__maamQuota = obj;
-                  try { localStorage.setItem('__maam_cached_quota__', JSON.stringify(obj)); } catch (_) {}
+                  window.__dlakunmanagerQuota = obj;
+                  try { localStorage.setItem('__dlakunmanager_cached_quota__', JSON.stringify(obj)); } catch (_) {}
                 };
                 const saveDetail = (detail) => {
                   if (!detail || !detail.planLabel) return;
-                  window.__maamQuotaDetail = detail;
-                  try { localStorage.setItem('__maam_cached_quota_detail_v2__', JSON.stringify(detail)); } catch (_) {}
+                  window.__dlakunmanagerQuotaDetail = detail;
+                  try { localStorage.setItem('__dlakunmanager_cached_quota_detail_v2__', JSON.stringify(detail)); } catch (_) {}
                   const rem = typeof detail.planUsedPercent === 'number'
                     ? Math.max(0, Math.min(100, 100 - detail.planUsedPercent))
                     : null;
@@ -383,17 +384,17 @@ class AccountWebActivity : AppCompatActivity() {
                     extraUsedPercent
                   };
                 };
-                window.__maamMapSub = mapSub;
-                window.__maamSaveDetail = saveDetail;
-                window.__maamRefreshHarkQuota = async (force) => {
-                  if (window.__maamQuotaInflight) return;
+                window.__dlakunmanagerMapSub = mapSub;
+                window.__dlakunmanagerSaveDetail = saveDetail;
+                window.__dlakunmanagerRefreshHarkQuota = async (force) => {
+                  if (window.__dlakunmanagerQuotaInflight) return;
                   const now = Date.now();
-                  if (!force && window.__maamQuotaFetchedAt && now - window.__maamQuotaFetchedAt < 90000) return;
+                  if (!force && window.__dlakunmanagerQuotaFetchedAt && now - window.__dlakunmanagerQuotaFetchedAt < 90000) return;
                   const curHost = (location.hostname || '').toLowerCase();
                   if (curHost !== 'app.hark.com' && !curHost.endsWith('.hark.com')) return;
-                  window.__maamQuotaInflight = true;
+                  window.__dlakunmanagerQuotaInflight = true;
                   try {
-                    const fetchFn = window.__maamOrigFetch || window.fetch;
+                    const fetchFn = window.__dlakunmanagerOrigFetch || window.fetch;
                     const res = await fetchFn.call(window, '/api/billing/summary', {
                       credentials: 'include',
                       headers: { Accept: 'application/json' }
@@ -402,11 +403,11 @@ class AccountWebActivity : AppCompatActivity() {
                       const data = await res.json();
                       const mapped = mapHarkSub(data);
                       if (mapped) {
-                        window.__maamQuotaFetchedAt = Date.now();
+                        window.__dlakunmanagerQuotaFetchedAt = Date.now();
                         saveDetail(mapped);
                       }
                     }
-                    if (!window.__maamApiEmail) {
+                    if (!window.__dlakunmanagerApiEmail) {
                       try {
                         const profRes = await fetchFn.call(window, '/api/profile', {
                           credentials: 'include',
@@ -415,14 +416,14 @@ class AccountWebActivity : AppCompatActivity() {
                         if (profRes && profRes.ok) {
                           const prof = await profRes.json();
                           if (prof && typeof prof.email === 'string' && prof.email.includes('@')) {
-                            window.__maamApiEmail = prof.email.trim().toLowerCase();
+                            window.__dlakunmanagerApiEmail = prof.email.trim().toLowerCase();
                           }
                         }
                       } catch (_) {}
                     }
                   } catch (_) {
                   } finally {
-                    window.__maamQuotaInflight = false;
+                    window.__dlakunmanagerQuotaInflight = false;
                   }
                 };
                 const inspectNode = (node, depth, skipSub) => {
@@ -432,7 +433,7 @@ class AccountWebActivity : AppCompatActivity() {
                     return;
                   }
                   if (typeof node.email === 'string' && /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(node.email.trim())) {
-                    window.__maamApiEmail = node.email.trim().toLowerCase();
+                    window.__dlakunmanagerApiEmail = node.email.trim().toLowerCase();
                   }
                   let nextSkipSub = Boolean(skipSub);
                   if (!nextSkipSub) {
@@ -482,7 +483,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (isPrimaryHost) {
                   const origFetch = window.fetch;
                   if (typeof origFetch === 'function') {
-                    window.__maamOrigFetch = origFetch;
+                    window.__dlakunmanagerOrigFetch = origFetch;
                     window.fetch = function(...args) {
                       const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
                       const p = origFetch.apply(this, args);
@@ -493,10 +494,10 @@ class AccountWebActivity : AppCompatActivity() {
                             res.clone().text().then(inspectText).catch(() => {});
                           }
                           if (reqUrl.includes('/api/messages') && initHost.endsWith('hark.com')) {
-                            clearTimeout(window.__maamPostHarkChatTimer);
-                            window.__maamPostHarkChatTimer = setTimeout(() => {
-                              if (typeof window.__maamRefreshHarkQuota === 'function') {
-                                window.__maamRefreshHarkQuota(true);
+                            clearTimeout(window.__dlakunmanagerPostHarkChatTimer);
+                            window.__dlakunmanagerPostHarkChatTimer = setTimeout(() => {
+                              if (typeof window.__dlakunmanagerRefreshHarkQuota === 'function') {
+                                window.__dlakunmanagerRefreshHarkQuota(true);
                               }
                             }, 6000);
                           }
@@ -519,8 +520,8 @@ class AccountWebActivity : AppCompatActivity() {
                     });
                   }
                 }
-                if (!window.__maamDownloadNameHooked) {
-                  window.__maamDownloadNameHooked = true;
+                if (!window.__dlakunmanagerDownloadNameHooked) {
+                  window.__dlakunmanagerDownloadNameHooked = true;
                   document.addEventListener('click', (ev) => {
                     try {
                       const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
@@ -528,7 +529,7 @@ class AccountWebActivity : AppCompatActivity() {
                       const dl = a.getAttribute('download');
                       const href = a.href || a.getAttribute('href') || '';
                       if (dl !== null || href.startsWith('blob:') || href.startsWith('data:')) {
-                        window.__maamLastDownload = { url: href, name: (dl || '').trim(), ts: Date.now() };
+                        window.__dlakunmanagerLastDownload = { url: href, name: (dl || '').trim(), ts: Date.now() };
                       }
                     } catch (_) {}
                   }, true);
@@ -537,7 +538,7 @@ class AccountWebActivity : AppCompatActivity() {
             })();
         """
 
-        private const val ANDROID_DOWNLOAD_BRIDGE_NAME = "__maamAndroidDownload"
+        private const val ANDROID_DOWNLOAD_BRIDGE_NAME = "__dlakunmanagerAndroidDownload"
         private const val MAX_BLOB_DOWNLOAD_BYTES = 256L * 1024L * 1024L
 
         private val DOWNLOAD_HINT_EXTENSIONS = setOf(
@@ -646,14 +647,14 @@ class AccountWebActivity : AppCompatActivity() {
         private const val IDENTITY_PROBE_SCRIPT = QUOTA_HOOK_INIT_SCRIPT + """
             (() => {
               try {
-                if (!window.__maamHooked) {
-                  window.__maamHooked = true;
+                if (!window.__dlakunmanagerHooked) {
+                  window.__dlakunmanagerHooked = true;
                   const saveVal = (el) => {
                     if (!el || typeof el.value !== 'string') return;
                     const v = el.value.trim();
                     if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)) {
-                      window.__maamTyped = v.toLowerCase();
-                      try { sessionStorage.setItem('__maam_typed_identity__', window.__maamTyped); } catch (_) {}
+                      window.__dlAkunManagerTyped = v.toLowerCase();
+                      try { sessionStorage.setItem('__dlakunmanager_typed_identity__', window.__dlAkunManagerTyped); } catch (_) {}
                     }
                   };
                   document.addEventListener('input', (e) => saveVal(e.target), true);
@@ -662,16 +663,16 @@ class AccountWebActivity : AppCompatActivity() {
                 document.querySelectorAll('input').forEach((el) => {
                   const v = (el.value || '').trim();
                   if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)) {
-                    window.__maamTyped = v.toLowerCase();
-                    try { sessionStorage.setItem('__maam_typed_identity__', window.__maamTyped); } catch (_) {}
+                    window.__dlAkunManagerTyped = v.toLowerCase();
+                    try { sessionStorage.setItem('__dlakunmanager_typed_identity__', window.__dlAkunManagerTyped); } catch (_) {}
                   }
                 });
-                let typed = window.__maamTyped || '';
-                try { typed = typed || sessionStorage.getItem('__maam_typed_identity__') || ''; } catch (_) {}
+                let typed = window.__dlAkunManagerTyped || '';
+                try { typed = typed || sessionStorage.getItem('__dlakunmanager_typed_identity__') || ''; } catch (_) {}
                 const host = (location.hostname || '').toLowerCase();
                 const path = (location.pathname || '').toLowerCase();
-                const isCustom = Boolean(window.__maamIsCustom);
-                const customHost = (window.__maamCustomHost || '').toLowerCase();
+                const isCustom = Boolean(window.__dlakunmanagerIsCustom);
+                const customHost = (window.__dlakunmanagerCustomHost || '').toLowerCase();
                 const matchesDomain = (h, d) => Boolean(d) && (h === d || h.endsWith('.' + d));
                 const baseDomain = (h) => {
                   const parts = (h || '').split('.').filter(Boolean);
@@ -695,11 +696,11 @@ class AccountWebActivity : AppCompatActivity() {
                     matchesDomain(host, 'accounts.google.com')
                   ));
                 const makeLoggedOut = () => {
-                  window.__maamQuota = null;
-                  window.__maamQuotaDetail = null;
+                  window.__dlakunmanagerQuota = null;
+                  window.__dlakunmanagerQuotaDetail = null;
                   try {
-                    localStorage.removeItem('__maam_cached_quota__');
-                    localStorage.removeItem('__maam_cached_quota_detail_v2__');
+                    localStorage.removeItem('__dlakunmanager_cached_quota__');
+                    localStorage.removeItem('__dlakunmanager_cached_quota_detail_v2__');
                   } catch (_) {}
                   return JSON.stringify({ auth: false, loggedOut: true, typed, email: '' });
                 };
@@ -750,11 +751,11 @@ class AccountWebActivity : AppCompatActivity() {
                   (!hasChatComposer && /登录或创建账户|Log in or sign up|Sign in to|登录以继续|通过 Google 继续|Continue with Google|通过 Apple 继续|Continue with Apple/i.test(bodyText));
                 if (isDomLoginSuspected) {
                   if (host.endsWith('muse.ai')) {
-                    const mState = window.__maamMuseAuth || (window.__maamMuseAuth = { status: 'unknown', checkedAt: 0, inflight: false });
+                    const mState = window.__dlakunmanagerMuseAuth || (window.__dlakunmanagerMuseAuth = { status: 'unknown', checkedAt: 0, inflight: false });
                     const nowMuseTs = Date.now();
                     if (!mState.inflight && (!mState.checkedAt || nowMuseTs - mState.checkedAt > 8000)) {
                       mState.inflight = true;
-                      const fetchFn = window.__maamOrigFetch || window.fetch;
+                      const fetchFn = window.__dlakunmanagerOrigFetch || window.fetch;
                       fetchFn.call(window, '/api/auth/check', {
                         method: 'POST',
                         credentials: 'include',
@@ -786,11 +787,11 @@ class AccountWebActivity : AppCompatActivity() {
                   return makeLoading();
                 }
                 if (host === 'doubao.com' || host.endsWith('.doubao.com')) {
-                  const dbState = window.__maamDoubaoAuth || (window.__maamDoubaoAuth = { status: 'unknown', checkedAt: 0, inflight: false, name: '', avatar: '' });
+                  const dbState = window.__dlakunmanagerDoubaoAuth || (window.__dlakunmanagerDoubaoAuth = { status: 'unknown', checkedAt: 0, inflight: false, name: '', avatar: '' });
                   const nowTs = Date.now();
                   if (!dbState.inflight && (!dbState.checkedAt || nowTs - dbState.checkedAt > 8000)) {
                     dbState.inflight = true;
-                    const fetchFn = window.__maamOrigFetch || window.fetch;
+                    const fetchFn = window.__dlakunmanagerOrigFetch || window.fetch;
                     fetchFn.call(window, 'https://www.doubao.com/passport/account/info/v2/?aid=1068172', {
                       credentials: 'include',
                       cache: 'no-store'
@@ -821,7 +822,7 @@ class AccountWebActivity : AppCompatActivity() {
                 const bad = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms)@/i;
                 const re = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
                 const candidates = [];
-                if (window.__maamApiEmail) candidates.push(window.__maamApiEmail);
+                if (window.__dlakunmanagerApiEmail) candidates.push(window.__dlakunmanagerApiEmail);
                 document.querySelectorAll('[data-email],[aria-label*="@"],[title*="@"],a[href^="mailto:"]').forEach((el) => {
                   const raw = (el.getAttribute('data-email') || el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('href') || '').replace(/^mailto:/i, '');
                   const m = raw.match(re);
@@ -865,9 +866,9 @@ class AccountWebActivity : AppCompatActivity() {
                   }
                   return '';
                 };
-                if ((host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im')) && !window.__maamApiEmail && !window.__maamCueIdInflight) {
-                  window.__maamCueIdInflight = true;
-                  const fetchFn = window.__maamOrigFetch || window.fetch;
+                if ((host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im')) && !window.__dlakunmanagerApiEmail && !window.__dlakunmanagerCueIdInflight) {
+                  window.__dlakunmanagerCueIdInflight = true;
+                  const fetchFn = window.__dlakunmanagerOrigFetch || window.fetch;
                   const mTok = (document.cookie || '').match(/(?:^|;\s*)(?:cue_session_id|session_id)=([^;]+)/);
                   const tok = mTok ? decodeURIComponent(mTok[1]).trim() : '';
                   Promise.resolve(tok ? fetchFn.call(window, 'https://api.manus.im/user.v1.UserService/UserInfo', {
@@ -884,39 +885,39 @@ class AccountWebActivity : AppCompatActivity() {
                     body: '{}'
                   }) : null).then(r => (r && r.ok ? r.json() : null)).then(j => {
                     if (j && typeof j.email === 'string' && j.email.includes('@')) {
-                      window.__maamApiEmail = j.email.trim().toLowerCase();
+                      window.__dlakunmanagerApiEmail = j.email.trim().toLowerCase();
                     }
                   }).catch(() => {}).finally(() => {
-                    window.__maamCueIdInflight = false;
+                    window.__dlakunmanagerCueIdInflight = false;
                   });
                 }
-                if ((host === 'muse.ai' || host.endsWith('.muse.ai')) && !window.__maamQuotaInflight && (!window.__maamQuotaFetchedAt || Date.now() - window.__maamQuotaFetchedAt > 90000)) {
+                if ((host === 'muse.ai' || host.endsWith('.muse.ai')) && !window.__dlakunmanagerQuotaInflight && (!window.__dlakunmanagerQuotaFetchedAt || Date.now() - window.__dlakunmanagerQuotaFetchedAt > 90000)) {
                   const tpGlobal = globalThis.TURBOPACK;
                   if (tpGlobal && !Array.isArray(tpGlobal) && typeof tpGlobal.push === 'function') {
-                    window.__maamQuotaInflight = true;
+                    window.__dlakunmanagerQuotaInflight = true;
                     (async () => {
                       try {
-                        if (!window.__maamTp) {
-                          tpGlobal.push(['__maam_init__', 999999991, (ctx) => { window.__maamTp = ctx; }]);
-                          tpGlobal.push(['__maam_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
+                        if (!window.__dlAkunManagerTp) {
+                          tpGlobal.push(['__dlakunmanager_init__', 999999991, (ctx) => { window.__dlAkunManagerTp = ctx; }]);
+                          tpGlobal.push(['__dlakunmanager_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
                         }
-                        const tp = window.__maamTp;
+                        const tp = window.__dlAkunManagerTp;
                         if (!tp) return;
-                        if (!window.__maamSubActionId && !window.__maamScriptsScanned) {
-                          window.__maamScriptsScanned = true;
-                          const fetchFn = window.__maamOrigFetch || window.fetch;
+                        if (!window.__dlakunmanagerSubActionId && !window.__dlakunmanagerScriptsScanned) {
+                          window.__dlakunmanagerScriptsScanned = true;
+                          const fetchFn = window.__dlakunmanagerOrigFetch || window.fetch;
                           for (const sc of document.querySelectorAll('script[src*="/_next/static/"]')) {
                             if (!sc.src) continue;
                             try {
                               const txt = await fetchFn.call(window, sc.src, { cache: 'force-cache' }).then((r) => r.text());
                               const mPre = txt.match(/\.A\((\d+)\)\.then\(\(\{preloadHatchSettingsData\b/);
-                              if (mPre) window.__maamPreloadModId = parseInt(mPre[1], 10);
+                              if (mPre) window.__dlakunmanagerPreloadModId = parseInt(mPre[1], 10);
                               const mAct = txt.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
-                              if (mAct) window.__maamSubActionId = mAct[1];
+                              if (mAct) window.__dlakunmanagerSubActionId = mAct[1];
                             } catch (_) {}
                           }
                         }
-                        if (window.__maamPreloadModId && !window.__maamSubActionId && typeof tp.A === 'function') {
+                        if (window.__dlakunmanagerPreloadModId && !window.__dlakunmanagerSubActionId && typeof tp.A === 'function') {
                           const origPush = tpGlobal.push.bind(tpGlobal);
                           tpGlobal.push = (...items) => {
                             for (const ch of items) {
@@ -925,13 +926,13 @@ class AccountWebActivity : AppCompatActivity() {
                                 if (typeof ch[i] === 'function') {
                                   const src = String(ch[i]);
                                   const m = src.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
-                                  if (m) window.__maamSubActionId = m[1];
+                                  if (m) window.__dlakunmanagerSubActionId = m[1];
                                 }
                               }
                             }
                             return origPush(...items);
                           };
-                          await tp.A(window.__maamPreloadModId).catch(() => {});
+                          await tp.A(window.__dlakunmanagerPreloadModId).catch(() => {});
                         }
                         let callServerFn = null;
                         if (tp.c && typeof tp.c.values === 'function') {
@@ -942,37 +943,37 @@ class AccountWebActivity : AppCompatActivity() {
                             }
                           }
                         }
-                        const aid = window.__maamSubActionId || '40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63';
-                        if (callServerFn && aid && typeof window.__maamMapSub === 'function') {
+                        const aid = window.__dlakunmanagerSubActionId || '40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63';
+                        if (callServerFn && aid && typeof window.__dlakunmanagerMapSub === 'function') {
                           const res = await callServerFn(aid, [{ includeAgreement: true }]);
-                          const mapped = window.__maamMapSub(res);
+                          const mapped = window.__dlakunmanagerMapSub(res);
                           if (mapped) {
-                            window.__maamQuotaFetchedAt = Date.now();
-                            if (typeof window.__maamSaveDetail === 'function') {
-                              window.__maamSaveDetail(mapped);
+                            window.__dlakunmanagerQuotaFetchedAt = Date.now();
+                            if (typeof window.__dlakunmanagerSaveDetail === 'function') {
+                              window.__dlakunmanagerSaveDetail(mapped);
                             } else {
-                              window.__maamQuotaDetail = mapped;
-                              try { localStorage.setItem('__maam_cached_quota_detail_v2__', JSON.stringify(mapped)); } catch (_) {}
+                              window.__dlakunmanagerQuotaDetail = mapped;
+                              try { localStorage.setItem('__dlakunmanager_cached_quota_detail_v2__', JSON.stringify(mapped)); } catch (_) {}
                             }
                           }
                         }
                       } catch (_) {
                       } finally {
-                        window.__maamQuotaInflight = false;
+                        window.__dlakunmanagerQuotaInflight = false;
                       }
                     })();
                   }
                 }
-                if ((host === 'app.hark.com' || host.endsWith('.hark.com')) && typeof window.__maamRefreshHarkQuota === 'function') {
-                  window.__maamRefreshHarkQuota(false);
+                if ((host === 'app.hark.com' || host.endsWith('.hark.com')) && typeof window.__dlakunmanagerRefreshHarkQuota === 'function') {
+                  window.__dlakunmanagerRefreshHarkQuota(false);
                 }
                 let qText = isCustom ? '' : '正在同步额度…';
                 let qPct = -1;
                 let qDetailStr = '';
-                let dObj = isCustom ? null : (window.__maamQuotaDetail || null);
+                let dObj = isCustom ? null : (window.__dlakunmanagerQuotaDetail || null);
                 if (!isCustom && !dObj) {
                   try {
-                    const cached = localStorage.getItem('__maam_cached_quota_detail_v2__');
+                    const cached = localStorage.getItem('__dlakunmanager_cached_quota_detail_v2__');
                     if (cached) dObj = JSON.parse(cached);
                   } catch (_) {}
                 }
@@ -1010,7 +1011,7 @@ class AccountWebActivity : AppCompatActivity() {
                           extraSubtext: null,
                           extraUsedPercent: null
                         };
-                    if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(dObj);
+                    if (typeof window.__dlakunmanagerSaveDetail === 'function') window.__dlakunmanagerSaveDetail(dObj);
                   }
                 }
                 if ((!dObj || !dObj.planLabel) && host.endsWith('hark.com')) {
@@ -1033,27 +1034,27 @@ class AccountWebActivity : AppCompatActivity() {
                           extraSubtext: null,
                           extraUsedPercent: null
                         };
-                        if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(dObj);
+                        if (typeof window.__dlakunmanagerSaveDetail === 'function') window.__dlakunmanagerSaveDetail(dObj);
                         break;
                       }
                     }
                   }
                 }
                 if (!isCustom && dObj && dObj.planLabel) {
-                  window.__maamQuotaDetail = dObj;
+                  window.__dlakunmanagerQuotaDetail = dObj;
                   qText = dObj.planValue || dObj.planLabel;
                   if (typeof dObj.planUsedPercent === 'number') qPct = Math.max(0, 100 - dObj.planUsedPercent);
                   qDetailStr = JSON.stringify(dObj);
                 } else if (!isCustom) {
-                  let qObj = window.__maamQuota || null;
+                  let qObj = window.__dlakunmanagerQuota || null;
                   if (!qObj) {
                     try {
-                      const cachedQ = localStorage.getItem('__maam_cached_quota__');
+                      const cachedQ = localStorage.getItem('__dlakunmanager_cached_quota__');
                       if (cachedQ) qObj = JSON.parse(cachedQ);
                     } catch (_) {}
                   }
                   if (qObj && qObj.text) {
-                    window.__maamQuota = qObj;
+                    window.__dlakunmanagerQuota = qObj;
                     qText = qObj.text;
                     if (typeof qObj.pct === 'number') qPct = qObj.pct;
                   }
@@ -1214,6 +1215,19 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
+        // v0.6.2-ID: tombol Ganti Akun di header chat — kembali ke daftar akun.
+        switchAccountBtn = Button(this).apply {
+            textSize = 13f
+            isAllCaps = false
+            setOnClickListener {
+                if (popupWebView != null) {
+                    destroyPopupWebView()
+                } else {
+                    returnToAccountList()
+                }
+            }
+        }
+
         refreshBtn = Button(this).apply {
             textSize = 13f
             isAllCaps = false
@@ -1231,6 +1245,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         topBar.addView(backBtn)
         topBar.addView(headerTitleView)
+        topBar.addView(switchAccountBtn)
         topBar.addView(refreshBtn)
 
         val contentFrame = FrameLayout(this).apply {
@@ -1437,22 +1452,20 @@ class AccountWebActivity : AppCompatActivity() {
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
-        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts", "← Akun")
-        refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh", "Muat ulang")
-        closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close", "Tutup")
-        downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open", "Buka")
-        downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads", "Unduhan")
-        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…", "Memverifikasi sesi…")
+        backBtn.text = AccountSessionLanguage.text( "← Accounts",  "← Akun")
+        switchAccountBtn.text = AccountSessionLanguage.text( "⇄ Switch Account",  "⇄ Ganti Akun")
+        refreshBtn.text = AccountSessionLanguage.text( "Refresh",  "Muat ulang")
+        closePopupBtn.text = AccountSessionLanguage.text( "Close",  "Tutup")
+        downloadOpenBtn.text = AccountSessionLanguage.text( "Open",  "Buka")
+        downloadDirBtn.text = AccountSessionLanguage.text( "Downloads",  "Unduhan")
+        headerTitleView.text = AccountSessionLanguage.text( "Verifying session…",  "Memverifikasi sesi…")
         loadingView.visibility = View.VISIBLE
 
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             AccountSessionCoordinator.emitSessionFailed(
                 spec.switchSeq,
                 spec.viewInstanceId,
-                AccountSessionLanguage.text(
-                    "设备系统 WebView 不支持 MULTI_PROFILE",
-                    "System WebView does not support MULTI_PROFILE", "WebView sistem perangkat tidak mendukung MULTI_PROFILE",
-                ),
+                AccountSessionLanguage.text("System WebView does not support MULTI_PROFILE", "WebView sistem perangkat tidak mendukung MULTI_PROFILE"),
             )
             closingFromManager = true
             finish()
@@ -1471,10 +1484,7 @@ class AccountWebActivity : AppCompatActivity() {
                 AccountSessionCoordinator.emitSessionFailed(
                     spec.switchSeq,
                     spec.viewInstanceId,
-                    AccountSessionLanguage.text(
-                        "Android WebView Profile 核对不匹配，已阻止加载",
-                        "Android WebView profile verification failed", "Verifikasi profil Android WebView tidak cocok, pemuatan diblokir",
-                    ),
+                    AccountSessionLanguage.text("Android WebView profile verification failed", "Verifikasi profil Android WebView tidak cocok, pemuatan diblokir"),
                 )
                 closingFromManager = true
                 finish()
@@ -1550,10 +1560,7 @@ class AccountWebActivity : AppCompatActivity() {
                         AccountSessionCoordinator.emitSessionFailed(
                             spec.switchSeq,
                             spec.viewInstanceId,
-                            AccountSessionLanguage.text(
-                                "顶层页面来源或资料归属核验未通过，已回退管理页",
-                                "Top-level page origin or profile ownership check failed", "Verifikasi asal halaman teratas atau kepemilikan profil gagal, kembali ke halaman pengelolaan",
-                            ),
+                            AccountSessionLanguage.text("Top-level page origin or profile ownership check failed", "Verifikasi asal halaman teratas atau kepemilikan profil gagal, kembali ke halaman pengelolaan"),
                         )
                         closeAndFinishFromManager()
                         return
@@ -1580,10 +1587,7 @@ class AccountWebActivity : AppCompatActivity() {
                         AccountSessionCoordinator.emitSessionFailed(
                             spec.switchSeq,
                             spec.viewInstanceId,
-                            AccountSessionLanguage.text(
-                                "账号页面已被系统回收，请重新打开",
-                                "Account page was reclaimed by the system. Please reopen.", "Halaman akun telah ditutup oleh sistem. Buka kembali.",
-                            ),
+                            AccountSessionLanguage.text("Account page was reclaimed by the system. Please reopen.", "Halaman akun telah ditutup oleh sistem. Buka kembali."),
                         )
                         closeAndFinishFromManager()
                     }
@@ -1702,10 +1706,7 @@ class AccountWebActivity : AppCompatActivity() {
             AccountSessionCoordinator.emitSessionFailed(
                 spec.switchSeq,
                 spec.viewInstanceId,
-                AccountSessionLanguage.text(
-                    "打开 Android WebView 会话失败: $detail",
-                    "Failed to open Android WebView session: $detail", "Gagal membuka sesi Android WebView: $detail",
-                ),
+                AccountSessionLanguage.text("Failed to open Android WebView session: $detail", "Gagal membuka sesi Android WebView: $detail"),
             )
             closingFromManager = true
             finish()
@@ -1850,7 +1851,7 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 val host = uri.host ?: ""
-                popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host", "Domain masuk · $host")
+                popupDomainLabel.text = AccountSessionLanguage.text( "Sign-in domain · $host",  "Domain masuk · $host")
                 popupOverlayRoot.visibility = View.VISIBLE
                 view.visibility = View.VISIBLE
                 view.isFocusable = true
@@ -1938,7 +1939,7 @@ class AccountWebActivity : AppCompatActivity() {
         val isCustom = spec.providerId != "muse" && spec.providerId != "hark"
         if (!isCustom) return IDENTITY_PROBE_SCRIPT
         val customHost = runCatching { Uri.parse(spec.entryUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-        return "window.__maamIsCustom = true; window.__maamCustomHost = ${JSONObject.quote(customHost)};\n$IDENTITY_PROBE_SCRIPT"
+        return "window.__dlakunmanagerIsCustom = true; window.__dlakunmanagerCustomHost = ${JSONObject.quote(customHost)};\n$IDENTITY_PROBE_SCRIPT"
     }
 
     private fun startIdentityProbeLoop(spec: AndroidAccountSessionSpec) {
@@ -2253,10 +2254,7 @@ class AccountWebActivity : AppCompatActivity() {
             AccountSessionCoordinator.emitExternalAuthUnavailable(
                 spec.switchSeq,
                 spec.viewInstanceId,
-                AccountSessionLanguage.text(
-                    "Google OAuth 按政策需使用系统浏览器，请使用邮箱/手机号登录，或在账号设置中通过「导入 Cookie」载入登录态",
-                    "Google OAuth requires the system browser. Sign in with email/phone or import cookies in Account Settings.", "Google OAuth menurut kebijakan harus memakai browser sistem. Masuk dengan email/nomor telepon, atau muat status masuk lewat “Impor Cookie” di pengaturan akun.",
-                ),
+                AccountSessionLanguage.text("Google OAuth requires the system browser. Sign in with email/phone or import cookies in Account Settings.", "Google OAuth menurut kebijakan harus memakai browser sistem. Masuk dengan email/nomor telepon, atau muat status masuk lewat “Impor Cookie” di pengaturan akun."),
                 raw,
             )
             return true
@@ -2330,7 +2328,7 @@ class AccountWebActivity : AppCompatActivity() {
             }
             else -> {
                 showDownloadStatus(
-                    AccountSessionLanguage.text("暂不支持此下载链接协议", "Unsupported download link protocol", "Protokol tautan unduhan tidak didukung"),
+                    AccountSessionLanguage.text( "Unsupported download link protocol",  "Protokol tautan unduhan tidak didukung"),
                     canOpen = false, showDir = false, isError = true, autoHide = true,
                 )
             }
@@ -2365,7 +2363,7 @@ class AccountWebActivity : AppCompatActivity() {
     ) {
         val downloadProxy = resolveJavaNetProxy(spec.proxyUrl)
         showDownloadStatus(
-            AccountSessionLanguage.text("正在下载：$initialName…", "Downloading $initialName…", "Mengunduh $initialName…"),
+            AccountSessionLanguage.text( "Downloading $initialName…",  "Mengunduh $initialName…"),
             canOpen = false, showDir = false, isError = false, autoHide = false,
         )
         downloadExecutor.execute {
@@ -2377,7 +2375,7 @@ class AccountWebActivity : AppCompatActivity() {
                 for (hop in 0 until 10) {
                     val scheme = currentUrl.protocol.lowercase()
                     if (scheme != "https" && scheme != "http") {
-                        throw IllegalArgumentException(AccountSessionLanguage.text("不支持的下载地址协议", "Unsupported download URL protocol", "Protokol URL unduhan tidak didukung"))
+                        throw IllegalArgumentException(AccountSessionLanguage.text( "Unsupported download URL protocol",  "Protokol URL unduhan tidak didukung"))
                     }
                     val rawConn = if (downloadProxy != null) {
                         currentUrl.openConnection(downloadProxy)
@@ -2409,17 +2407,17 @@ class AccountWebActivity : AppCompatActivity() {
                     ) {
                         val loc = c.getHeaderField("Location")
                         c.disconnect()
-                        if (loc.isNullOrBlank()) throw IllegalStateException(AccountSessionLanguage.text("下载重定向缺少目标地址", "Download redirect missing target URL", "Pengalihan unduhan tidak memiliki URL tujuan"))
+                        if (loc.isNullOrBlank()) throw IllegalStateException(AccountSessionLanguage.text( "Download redirect missing target URL",  "Pengalihan unduhan tidak memiliki URL tujuan"))
                         currentUrl = URL(currentUrl, loc)
                         continue
                     }
                     activeConn = c
                     break
                 }
-                conn = activeConn ?: throw IllegalStateException(AccountSessionLanguage.text("下载重定向次数过多", "Too many download redirects", "Terlalu banyak pengalihan unduhan"))
+                conn = activeConn ?: throw IllegalStateException(AccountSessionLanguage.text( "Too many download redirects",  "Terlalu banyak pengalihan unduhan"))
                 val status = conn.responseCode
                 if (status !in 200..299) {
-                    throw IllegalStateException(AccountSessionLanguage.text("服务器返回错误状态（HTTP $status）", "Server error (HTTP $status)", "Server mengembalikan status error (HTTP $status)"))
+                    throw IllegalStateException(AccountSessionLanguage.text( "Server error (HTTP $status)",  "Server mengembalikan status error (HTTP $status)"))
                 }
                 val contentDisp = conn.getHeaderField("Content-Disposition")
                 val serverMime = conn.contentType ?: declaredMime
@@ -2435,7 +2433,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 onDownloadCompleted(sessionGen, saved)
             } catch (t: Throwable) {
-                onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text("网络下载失败", "Network download failed", "Gagal mengunduh dari jaringan"))
+                onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text( "Network download failed",  "Gagal mengunduh dari jaringan"))
             } finally {
                 conn?.disconnect()
             }
@@ -2451,7 +2449,7 @@ class AccountWebActivity : AppCompatActivity() {
         val commaIdx = dataUrl.indexOf(',')
         if (commaIdx <= 5) {
             showDownloadStatus(
-                AccountSessionLanguage.text("无效的数据下载链接", "Invalid data download link", "Tautan unduhan data tidak valid"),
+                AccountSessionLanguage.text( "Invalid data download link",  "Tautan unduhan data tidak valid"),
                 canOpen = false, showDir = false, isError = true, autoHide = true,
             )
             return
@@ -2462,7 +2460,7 @@ class AccountWebActivity : AppCompatActivity() {
         val dataMime = meta.substringBefore(';').trim().ifEmpty { declaredMime ?: "application/octet-stream" }
         val fileName = sanitizeDownloadFilename(parseContentDispositionFilename(contentDisposition), dataMime)
         showDownloadStatus(
-            AccountSessionLanguage.text("正在保存：$fileName…", "Saving $fileName…", "Menyimpan $fileName…"),
+            AccountSessionLanguage.text( "Saving $fileName…",  "Menyimpan $fileName…"),
             canOpen = false, showDir = false, isError = false, autoHide = false,
         )
         downloadExecutor.execute {
@@ -2478,7 +2476,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 onDownloadCompleted(sessionGen, saved)
             } catch (t: Throwable) {
-                onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text("保存数据失败", "Failed to save data", "Gagal menyimpan data"))
+                onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text( "Failed to save data",  "Gagal menyimpan data"))
             }
         }
     }
@@ -2500,7 +2498,7 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
         showDownloadStatus(
-            AccountSessionLanguage.text("正在下载：$defaultName…", "Downloading $defaultName…", "Mengunduh $defaultName…"),
+            AccountSessionLanguage.text( "Downloading $defaultName…",  "Mengunduh $defaultName…"),
             canOpen = false, showDir = false, isError = false, autoHide = false,
         )
         val quotedToken = JSONObject.quote(token)
@@ -2513,7 +2511,7 @@ class AccountWebActivity : AppCompatActivity() {
               if (!bridge) return;
               (async () => {
                 try {
-                  const last = window.__maamLastDownload;
+                  const last = window.__dlakunmanagerLastDownload;
                   const hintName = (last && Date.now() - last.ts < 15000 && (!last.url || last.url === blobUrl))
                     ? (last.name || '')
                     : '';
@@ -2539,7 +2537,7 @@ class AccountWebActivity : AppCompatActivity() {
                   bridge.finishBlobDownload(token, ${if (isPopup) "true" else "false"});
                 } catch (e) {
                   try {
-                    bridge.failBlobDownload(token, (e && e.message) ? String(e.message) : ${JSONObject.quote(AccountSessionLanguage.text("读取 Blob 文件失败", "Failed to read blob file", "Gagal membaca file Blob"))}, ${if (isPopup) "true" else "false"});
+                    bridge.failBlobDownload(token, (e && e.message) ? String(e.message) : ${JSONObject.quote(AccountSessionLanguage.text( "Failed to read blob file",  "Gagal membaca file Blob"))}, ${if (isPopup) "true" else "false"});
                   } catch (_) {}
                 }
               })();
@@ -2585,14 +2583,14 @@ class AccountWebActivity : AppCompatActivity() {
                 uiHandler.post {
                     if (activeSessionGeneration.get() == meta.generation) {
                         showDownloadStatus(
-                            AccountSessionLanguage.text("正在下载：$resolvedName…", "Downloading $resolvedName…", "Mengunduh $resolvedName…"),
+                            AccountSessionLanguage.text( "Downloading $resolvedName…",  "Mengunduh $resolvedName…"),
                             canOpen = false, showDir = false, isError = false, autoHide = false,
                         )
                     }
                 }
             } catch (t: Throwable) {
                 tempFile.delete()
-                onDownloadFailed(meta.generation, t.message ?: AccountSessionLanguage.text("无法创建临时下载文件", "Failed to create temporary download file", "Gagal membuat file unduhan sementara"))
+                onDownloadFailed(meta.generation, t.message ?: AccountSessionLanguage.text( "Failed to create temporary download file",  "Gagal membuat file unduhan sementara"))
             }
         }
 
@@ -2617,7 +2615,7 @@ class AccountWebActivity : AppCompatActivity() {
                         activeBlobSessions.remove(token)
                         runCatching { active.stream.close() }
                         active.tempFile.delete()
-                        onDownloadFailed(active.generation, AccountSessionLanguage.text("文件超过 256MB 大小限制", "File exceeds 256MB limit", "File melebihi batas ukuran 256MB"))
+                        onDownloadFailed(active.generation, AccountSessionLanguage.text( "File exceeds 256MB limit",  "File melebihi batas ukuran 256MB"))
                         return
                     }
                     active.stream.write(bytes)
@@ -2625,7 +2623,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 abortBlobSession(token)
-                onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text("写入下载分片失败", "Failed to write download chunk", "Gagal menulis bagian unduhan"))
+                onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text( "Failed to write download chunk",  "Gagal menulis bagian unduhan"))
             }
         }
 
@@ -2661,7 +2659,7 @@ class AccountWebActivity : AppCompatActivity() {
                     }
                     onDownloadCompleted(session.generation, saved)
                 } catch (t: Throwable) {
-                    onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text("导出文件失败", "Failed to export file", "Gagal mengekspor file"))
+                    onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text( "Failed to export file",  "Gagal mengekspor file"))
                 } finally {
                     session.tempFile.delete()
                 }
@@ -2681,7 +2679,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
             if (gen != null) {
-                onDownloadFailed(gen, reason.ifBlank { AccountSessionLanguage.text("下载失败", "Download failed", "Unduhan gagal") })
+                onDownloadFailed(gen, reason.ifBlank { AccountSessionLanguage.text( "Download failed",  "Unduhan gagal") })
             }
         }
     }
@@ -2708,7 +2706,7 @@ class AccountWebActivity : AppCompatActivity() {
         val buf = ByteArray(16 * 1024)
         while (true) {
             if (Thread.currentThread().isInterrupted || sessionGen != activeSessionGeneration.get()) {
-                throw InterruptedException(AccountSessionLanguage.text("会话已切换", "Session switched", "Sesi telah beralih"))
+                throw InterruptedException(AccountSessionLanguage.text( "Session switched",  "Sesi telah beralih"))
             }
             val n = input.read(buf)
             if (n <= 0) break
@@ -2732,11 +2730,11 @@ class AccountWebActivity : AppCompatActivity() {
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException(AccountSessionLanguage.text("无法创建系统下载目录文件", "Unable to create file in Downloads", "Tidak dapat membuat file di Unduhan"))
+                ?: throw IllegalStateException(AccountSessionLanguage.text( "Unable to create file in Downloads",  "Tidak dapat membuat file di Unduhan"))
             try {
                 resolver.openOutputStream(itemUri, "w")?.use { out ->
                     writer(out)
-                } ?: throw IllegalStateException(AccountSessionLanguage.text("无法写入系统下载文件", "Unable to write file to Downloads", "Tidak dapat menulis file ke Unduhan"))
+                } ?: throw IllegalStateException(AccountSessionLanguage.text( "Unable to write file to Downloads",  "Tidak dapat menulis file ke Unduhan"))
                 val doneValues = ContentValues().apply {
                     put(MediaStore.Downloads.IS_PENDING, 0)
                 }
@@ -2824,9 +2822,9 @@ class AccountWebActivity : AppCompatActivity() {
             lastDownloadedMime = saved.mimeType
             lastDownloadedFallbackDir = saved.fallbackDir
             val prefix = if (saved.publicDownloads) {
-                AccountSessionLanguage.text("已保存到「下载」：", "Saved to Downloads: ", "Disimpan ke Unduhan: ")
+                AccountSessionLanguage.text( "Saved to Downloads: ",  "Disimpan ke Unduhan: ")
             } else {
-                AccountSessionLanguage.text("已保存（应用下载目录）：", "Saved to app downloads: ", "Disimpan ke unduhan aplikasi: ")
+                AccountSessionLanguage.text( "Saved to app downloads: ",  "Disimpan ke unduhan aplikasi: ")
             }
             showDownloadStatus(
                 text = "$prefix${saved.filename}",
@@ -2843,7 +2841,7 @@ class AccountWebActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed || sessionGen != activeSessionGeneration.get()) return@post
             lastDownloadedUri = null
             showDownloadStatus(
-                text = AccountSessionLanguage.text("下载失败：$reason", "Download failed: $reason", "Unduhan gagal: $reason"),
+                text = AccountSessionLanguage.text( "Download failed: $reason",  "Unduhan gagal: $reason"),
                 canOpen = false,
                 showDir = false,
                 isError = true,
@@ -2899,10 +2897,7 @@ class AccountWebActivity : AppCompatActivity() {
             }
             if (runCatching { startActivity(generic) }.isFailure) {
                 showDownloadStatus(
-                    text = AccountSessionLanguage.text(
-                        "暂无可直接打开此格式的应用，请点「下载目录」查看",
-                        "No app can open this file type. Find it in Downloads.", "Tidak ada aplikasi yang bisa membuka jenis file ini. Cari di Unduhan.",
-                    ),
+                    text = AccountSessionLanguage.text("No app can open this file type. Find it in Downloads.", "Tidak ada aplikasi yang bisa membuka jenis file ini. Cari di Unduhan."),
                     canOpen = false,
                     showDir = true,
                     isError = false,
@@ -2929,9 +2924,9 @@ class AccountWebActivity : AppCompatActivity() {
         }.isSuccess
         if (!openedDoc) {
             val hint = lastDownloadedFallbackDir?.absolutePath
-                ?: AccountSessionLanguage.text("系统「文件管理 -> 下载」", "Files → Downloads", "File → Unduhan")
+                ?: AccountSessionLanguage.text( "Files → Downloads",  "File → Unduhan")
             showDownloadStatus(
-                text = AccountSessionLanguage.text("请前往 $hint 查看已下载文件", "Find downloaded files in $hint", "Cari file yang diunduh di $hint"),
+                text = AccountSessionLanguage.text( "Find downloaded files in $hint",  "Cari file yang diunduh di $hint"),
                 canOpen = lastDownloadedUri != null,
                 showDir = false,
                 isError = false,

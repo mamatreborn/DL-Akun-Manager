@@ -1,14 +1,15 @@
 import { english } from "./locales/en";
 import { indonesian } from "./locales/id";
 
-export type AppLanguage = "zh-CN" | "en" | "id";
+export type AppLanguage = "en" | "id";
 
 const LANGUAGE_STORAGE_KEY = "dl.akunmanager_language";
 const LEGACY_LANGUAGE_STORAGE_KEY = "maam_language";
-const SUPPORTED_LANGUAGES: readonly AppLanguage[] = ["zh-CN", "en", "id"];
+const SUPPORTED_LANGUAGES: readonly AppLanguage[] = ["en", "id"];
 
-// Source strings are Simplified Chinese, so zh-CN needs no catalog.
-const catalogs: Readonly<Record<Exclude<AppLanguage, "zh-CN">, Readonly<Record<string, string>>>> = {
+// Source strings are Simplified Chinese (internal lookup keys only);
+// there is no zh-CN language option any more: only "en" and "id".
+const catalogs: Readonly<Record<AppLanguage, Readonly<Record<string, string>>>> = {
   en: english,
   id: indonesian,
 };
@@ -19,6 +20,15 @@ export function isAppLanguage(value: unknown): value is AppLanguage {
 
 function loadLanguage(): AppLanguage {
   try {
+    // Migrasi kunci storage internal lama ke kunci baru DL Akun Manager (selalu jalan).
+    migrateStorageKey("maam_unread_counts_v1", "dl.akunmanager_unread_counts_v1");
+    migrateStorageKey("maam_theme_mode", "dl.akunmanager_theme_mode");
+    migrateStorageKey("maam_desktop_sidebar_layout_v1", "dl.akunmanager_desktop_sidebar_layout_v1");
+    migrateStorageKey("maam_chat_platform_filter_v1", "dl.akunmanager_chat_platform_filter_v1");
+    migrateStorageKey("maam_sync_relay_url", "dl.akunmanager_sync_relay_url");
+    migrateStorageKey("maam.mobile.collapsedGroups", "dl.akunmanager.mobile.collapsedGroups");
+    migrateStorageKey("maam.desktop.collapsedGroups", "dl.akunmanager.desktop.collapsedGroups");
+    migrateStorageKey("maam.desktop.pinnedIds", "dl.akunmanager.desktop.pinnedIds");
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
     if (isAppLanguage(saved)) return saved;
     // Migrasi sekali dari kunci lama (v0.6.1-ID awal): baca lalu simpan ke kunci baru.
@@ -28,17 +38,36 @@ function loadLanguage(): AppLanguage {
       localStorage.removeItem(LEGACY_LANGUAGE_STORAGE_KEY);
       return legacy;
     }
+    // Bahasa Mandarin sudah dihapus (v0.6.2-ID): nilai lama "zh-CN"/"zh" dialihkan ke Indonesia.
+    const legacyZh = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    if (legacyZh === "zh-CN" || legacyZh === "zh") {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, "id");
+      return "id";
+    }
+    const legacyZh2 = localStorage.getItem(LEGACY_LANGUAGE_STORAGE_KEY);
+    if (legacyZh2 === "zh-CN" || legacyZh2 === "zh") {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, "id");
+      localStorage.removeItem(LEGACY_LANGUAGE_STORAGE_KEY);
+      return "id";
+    }
   } catch {
   }
-  const system = navigator.language;
-  if (/^zh(?:-|$)/i.test(system)) return "zh-CN";
-  // "in" is the legacy ISO 639 code some Android WebViews still report for Indonesian.
-  if (/^(?:id|in)(?:-|$)/i.test(system)) return "id";
+  // Default selalu Bahasa Indonesia, apa pun bahasa sistemnya.
   return "id";
 }
 
+function migrateStorageKey(oldKey: string, newKey: string): void {
+  try {
+    if (localStorage.getItem(newKey) === null) {
+      const oldVal = localStorage.getItem(oldKey);
+      if (oldVal !== null) localStorage.setItem(newKey, oldVal);
+    }
+    localStorage.removeItem(oldKey);
+  } catch {
+  }
+}
+
 function lookup(source: string): string | undefined {
-  if (language === "zh-CN") return undefined;
   const catalog = catalogs[language];
   if (Object.hasOwn(catalog, source)) return catalog[source];
   // Strings missing from a non-English catalog fall back to English rather than raw Chinese.
@@ -261,6 +290,33 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "当前平台暂不支持保存到下载目录": "Saving to Downloads is not supported on this platform",
   "缓存文件已被清理或不存在": "Cached file was cleared or does not exist",
   "仅账号管理页可以刷新代理会话": "Only Account Manager can rotate proxy sessions",
+  "代理池名称不能为空": "Proxy pool name cannot be empty",
+  "请至少输入一条有效代理地址，或拉取并勾选至少 1 个订阅节点": "Enter at least one valid proxy address, or fetch and select at least 1 subscription node",
+  "仅账号管理页可以配置代理池": "Only Account Manager can configure proxy pools",
+  "仅账号管理页可以删除代理池": "Only Account Manager can delete proxy pools",
+  "仅账号管理页可以测试代理池": "Only Account Manager can test proxy pools",
+  "仅账号管理页可以保存代理池": "Only Account Manager can save proxy pools",
+  "代理池内没有可用节点，已阻止直连": "No available nodes in the proxy pool; direct connection blocked",
+  "叠号 · 通知测试": "DL Akun Manager · Notification Test",
+  "AI 回复通知已启用": "AI reply notifications are enabled",
+  "请至少开启「系统弹窗通知」或「提示音」中的一项": "Enable at least one of \"System popup notifications\" or \"Notification sound\"",
+  "系统通知权限未授予，请在系统设置中允许「叠号」发送通知": "System notification permission not granted. Allow \"DL Akun Manager\" to send notifications in system settings",
+  "收到新回复": "New reply received",
+  "[收到图片/附件回复]": "[Image/attachment reply received]",
+  "登录态已失效，请在看板中重新登录或切换其他可用账号": "Session expired. Sign in again from the dashboard or switch to another available account",
+  "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号": "This account's quota is depleted. Switch to another available account from the dashboard",
+  "Cookie 已过期，请及时刷新或重新登录": "Cookie expired. Refresh it or sign in again soon",
+  "Cookie 将在 24 小时内过期，建议提前续签": "Cookie expires within 24 hours. Renew it early",
+  "DL Akun Manager · Tes Notifikasi": "DL Akun Manager · Notification Test",
+  "Notifikasi balasan AI telah diaktifkan": "AI reply notifications are enabled",
+  "Aktifkan setidaknya salah satu dari \"Notifikasi popup sistem\" atau \"Suara notifikasi\"": "Enable at least one of \"System popup notifications\" or \"Notification sound\"",
+  "Izin notifikasi sistem belum diberikan, izinkan \"DL Akun Manager\" mengirim notifikasi di pengaturan sistem": "System notification permission not granted. Allow \"DL Akun Manager\" to send notifications in system settings",
+  "[Balasan gambar/lampiran diterima]": "[Image/attachment reply received]",
+  "Balasan baru diterima": "New reply received",
+  "Sesi login kedaluwarsa, silakan login ulang di dashboard atau beralih ke akun lain yang tersedia": "Session expired. Sign in again from the dashboard or switch to another available account",
+  "Kuota akun saat ini habis, disarankan beralih ke akun lain yang tersedia di dashboard": "This account's quota is depleted. Switch to another available account from the dashboard",
+  "Cookie kedaluwarsa, segera segarkan atau login ulang": "Cookie expired. Refresh it or sign in again soon",
+  "Cookie akan kedaluwarsa dalam 24 jam, disarankan memperbarui lebih awal": "Cookie expires within 24 hours. Renew it early",
 };
 
 const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
@@ -432,6 +488,23 @@ const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
   "当前平台暂不支持保存到下载目录": "Platform saat ini belum mendukung penyimpanan ke folder Unduhan",
   "缓存文件已被清理或不存在": "File cache sudah dibersihkan atau tidak ada",
   "仅账号管理页可以刷新代理会话": "Hanya halaman Pengelola Akun yang dapat menyegarkan sesi proxy",
+  "代理池名称不能为空": "Nama kumpulan proxy tidak boleh kosong",
+  "请至少输入一条有效代理地址，或拉取并勾选至少 1 个订阅节点": "Masukkan setidaknya satu alamat proxy yang valid, atau tarik dan centang setidaknya 1 node langganan",
+  "仅账号管理页可以配置代理池": "Hanya halaman Pengelola Akun yang dapat mengonfigurasi kumpulan proxy",
+  "仅账号管理页可以删除代理池": "Hanya halaman Pengelola Akun yang dapat menghapus kumpulan proxy",
+  "仅账号管理页可以测试代理池": "Hanya halaman Pengelola Akun yang dapat menguji kumpulan proxy",
+  "仅账号管理页可以保存代理池": "Hanya halaman Pengelola Akun yang dapat menyimpan kumpulan proxy",
+  "代理池内没有可用节点，已阻止直连": "Tidak ada node yang tersedia di kumpulan proxy; koneksi langsung diblokir",
+  "叠号 · 通知测试": "DL Akun Manager · Tes Notifikasi",
+  "AI 回复通知已启用": "Notifikasi balasan AI telah diaktifkan",
+  "请至少开启「系统弹窗通知」或「提示音」中的一项": "Aktifkan setidaknya salah satu dari \"Notifikasi popup sistem\" atau \"Suara notifikasi\"",
+  "系统通知权限未授予，请在系统设置中允许「叠号」发送通知": "Izin notifikasi sistem belum diberikan, izinkan \"DL Akun Manager\" mengirim notifikasi di pengaturan sistem",
+  "收到新回复": "Balasan baru diterima",
+  "[收到图片/附件回复]": "[Balasan gambar/lampiran diterima]",
+  "登录态已失效，请在看板中重新登录或切换其他可用账号": "Sesi login kedaluwarsa, silakan login ulang di dashboard atau beralih ke akun lain yang tersedia",
+  "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号": "Kuota akun saat ini habis, disarankan beralih ke akun lain yang tersedia di dashboard",
+  "Cookie 已过期，请及时刷新或重新登录": "Cookie kedaluwarsa, segera segarkan atau login ulang",
+  "Cookie 将在 24 小时内过期，建议提前续签": "Cookie akan kedaluwarsa dalam 24 jam, disarankan memperbarui lebih awal",
 };
 
 const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
@@ -527,6 +600,7 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^读取缓存媒体失败[:：]\s*(.*)$/, (_, err) => `Failed to read cached media: ${tBackend(err)}`],
   [/^保存文件失败[:：]\s*(.*)$/, (_, err) => `Failed to save file: ${tBackend(err)}`],
   [/^指挥派单\s*·\s*R(\d+)$/, (_, r) => `Commander Dispatch · R${r}`],
+  [/^Gagal mengirim notifikasi tes[:：]\s*(.*)$/, (_, err) => `Failed to send test notification: ${tBackend(err)}`],
   [/^已将\s*(\d+)\s*个账号切换为原生轻量模式$/, (_, n) => `Switched ${n} accounts to native lightweight mode`],
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
 ];
@@ -628,7 +702,13 @@ const BACKEND_PATTERN_ID: ReadonlyArray<readonly [RegExp, (...args: string[]) =>
 ];
 
 export function tBackend(source: string): string {
-  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
+  if (!source) return source;
+  // Pesan backend baru sudah berbahasa Indonesia; untuk pengguna English,
+  // terjemahkan dulu lewat peta Indonesia -> English di bawah.
+  if (language === "en" && Object.hasOwn(BACKEND_EXACT_EN, source.trim())) {
+    return BACKEND_EXACT_EN[source.trim()];
+  }
+  if (!CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();

@@ -415,7 +415,7 @@ pub fn reset_overrides(app_data_dir: &Path) -> Result<SiteAdaptersSnapshot, Stri
 #[cfg(desktop)]
 pub const NET_HOOK_INIT_JS: &str = r#"(() => {
   try {
-    if (window.__maamNet && window.__maamNet.installed) return;
+    if (window.__dlakunmanagerNet && window.__dlakunmanagerNet.installed) return;
     const state = {
       installed: true,
       seq: 0,
@@ -426,7 +426,7 @@ pub const NET_HOOK_INIT_JS: &str = r#"(() => {
       esLastAt: 0,
       esText: ''
     };
-    window.__maamNet = state;
+    window.__dlakunmanagerNet = state;
 
     const TELEMETRY_RE = /google-analytics|googletagmanager|\/_mp\/|\/cdn-cgi\/rum|\/otlp\/|\/pixel\/|\/billing\/summary|\/unread-count|\/consent\/status|\/client-ip|\.(?:js|css|png|jpg|jpeg|svg|woff2?|ico)(?:\?|$)/i;
     const pushEntry = (entry) => {

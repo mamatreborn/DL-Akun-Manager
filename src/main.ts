@@ -839,12 +839,14 @@ function renderMessageMediaHtml(
 }
 
 let directTopicsOpen = false;
+// DL Akun Manager v0.6.2-ID: popover Ganti Akun di header chat.
+let dlChatSwitchOpen = false;
 let pendingScrollMessageId: string | null = null;
 let dashboardProviderFilter = "all";
 let dashboardStatusFilter: "all" | "alerts" | "available" = "all";
 let dashboardRefreshingAll = false;
 
-const UNREAD_STORAGE_KEY = "maam_unread_counts_v1";
+const UNREAD_STORAGE_KEY = "dl.akunmanager_unread_counts_v1";
 let unreadCountsMap: Record<string, number> = loadUnreadCountsMap();
 
 function loadUnreadCountsMap(): Record<string, number> {
@@ -1418,7 +1420,7 @@ function collectDashboardAlertItems(state: ManagerSnapshot): Array<{
 
 const syncingMsgIds = new Set<string>();
 
-const THEME_STORAGE_KEY = "maam_theme_mode";
+const THEME_STORAGE_KEY = "dl.akunmanager_theme_mode";
 const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 let themeMode: ThemeMode = loadSavedThemeMode();
 let nativeLanguageUpdate = Promise.resolve();
@@ -1513,10 +1515,10 @@ let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
-const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
-const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
-const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
-const DESKTOP_SIDEBAR_LAYOUT_KEY = "maam_desktop_sidebar_layout_v1";
+const MOBILE_COLLAPSED_GROUPS_KEY = "dl.akunmanager.mobile.collapsedGroups";
+const DESKTOP_COLLAPSED_GROUPS_KEY = "dl.akunmanager.desktop.collapsedGroups";
+const DESKTOP_PINNED_IDS_KEY = "dl.akunmanager.desktop.pinnedIds";
+const DESKTOP_SIDEBAR_LAYOUT_KEY = "dl.akunmanager_desktop_sidebar_layout_v1";
 const DESKTOP_RAIL_DEFAULT_W = 72;
 const DESKTOP_RAIL_MIN_W = 52;
 const DESKTOP_RAIL_MAX_W = 124;
@@ -1921,7 +1923,7 @@ function saveStringSetStorage(key: string, values: Set<string>): void {
   }
 }
 
-const CHAT_PLATFORM_FILTER_KEY = "maam_chat_platform_filter_v1";
+const CHAT_PLATFORM_FILTER_KEY = "dl.akunmanager_chat_platform_filter_v1";
 let chatPlatformFilter: string = (() => {
   try {
     return localStorage.getItem(CHAT_PLATFORM_FILTER_KEY) || "all";
@@ -3840,6 +3842,7 @@ function renderDesktopStageArea(
             ${routeLabel ? `<span class="wx-stage-route-pill">${escapeHtml(routeLabel)}</span>` : ""}
           </div>
           <div class="wx-stage-actions">
+            <div class="dl-chat-switch-wrap"><button class="wx-hdr-btn dl-chat-switch-account-btn" data-dl-chat-switch-account type="button" title="${tHtml("切换账号")}">⇄ ${tHtml("切换账号")}</button>${dlChatSwitchOpen ? renderDlChatSwitchPopover(state) : ""}</div>
             ${
               presence.state === "offline"
                 ? `<button class="wx-hdr-btn icon-only danger" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-remove-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("移除该账号")}">${ICON_TRASH}</button>`
@@ -5568,7 +5571,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <label class="setting-row" for="modal-language-select">
         <span class="setting-label">${tHtml("界面语言")}</span>
         <select id="modal-language-select" class="modal-input setting-select">
-          <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
               <option value="id" lang="id" ${getLanguage() === "id" ? "selected" : ""}>Bahasa Indonesia</option>
         </select>
@@ -8469,6 +8471,36 @@ function renderAiNoteActionsHtml(
   </div>`;
 }
 
+function renderDlChatSwitchPopover(state: ManagerSnapshot): string {
+  const accounts = dlOrderedQuickAccounts(state);
+  const items =
+    accounts.length === 0
+      ? `<div class="dl-chat-switch-title">${tHtml("暂无符合条件的账号")}</div>`
+      : accounts
+          .map((acc) => {
+            const active = viewMode === "provider" && isSameKey(state.activeAccount, acc);
+            const presence = resolveAccountPresence(state, acc);
+            const dotClass =
+              presence.state === "offline"
+                ? "offline"
+                : presence.state === "limited"
+                  ? "limited"
+                  : presence.state === "low"
+                    ? "low"
+                    : "online";
+            return `<button class="dl-chat-switch-item ${active ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-dl-chat-switch-pick type="button">
+              <span class="dl-quick-avatar">${escapeHtml(computeAvatarText(acc))}</span>
+              <span class="dl-quick-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              <span class="dl-quick-dot ${dotClass}"></span>
+            </button>`;
+          })
+          .join("");
+  return `<div class="dl-chat-switch-popover" role="menu">
+    <div class="dl-chat-switch-title">${tHtml("选择要切换的账号")}</div>
+    ${items}
+  </div>`;
+}
+
 function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): string {
   const directChat: CueDirectChatRecord | undefined = (state.cueDirectChats ?? []).find(
     (c) => (c.providerId ?? "cue") === cfg.providerId && c.accountUuid === cfg.uuid
@@ -8708,6 +8740,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           ${cfg.quotaPillHtml ?? ""}
         </div>
         <div class="group-header-actions cue-direct-actions">
+          <div class="dl-chat-switch-wrap"><button class="btn dl-chat-switch-account-btn" data-dl-chat-switch-account type="button" title="${tHtml("切换账号")}">⇄ ${tHtml("切换账号")}</button>${dlChatSwitchOpen ? renderDlChatSwitchPopover(state) : ""}</div>
           <button id="direct-search-toggle-btn" class="btn ${directSearchOpen ? "primary" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
           <button id="direct-export-md-btn" class="btn" type="button" title="${tHtml("导出为 Markdown")}" ${allMessages.length === 0 ? "disabled" : ""}>${ICON_EXPORT}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="btn ${directTopicsOpen ? "primary" : ""}" type="button" title="${tHtml("切换历史话题")}">${ICON_HISTORY}<span>${tHtml("话题({0})", archivedTopics.length)}</span></button>${topicsPopoverHtml}</div>` : ""}
@@ -8732,6 +8765,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           </div>
         </div>
         <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops">
+          <div class="dl-chat-switch-wrap"><button class="wx-hdr-btn dl-chat-switch-account-btn" data-dl-chat-switch-account type="button" title="${tHtml("切换账号")}">⇄</button>${dlChatSwitchOpen ? renderDlChatSwitchPopover(state) : ""}</div>
           <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
           ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
@@ -10742,7 +10776,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile">
+        <div class="mobile-shell wx-mobile${dlCompactView ? " dl-compact" : ""}">
           ${renderGroupRightStage(snapshot)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
@@ -10757,7 +10791,7 @@ function render(): void {
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile">
+        <div class="mobile-shell mobile-im-shell wx-mobile${dlCompactView ? " dl-compact" : ""}">
           <div class="mobile-im-body">${mobileBodyHtml}</div>
           <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
             <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
@@ -10782,7 +10816,7 @@ function render(): void {
   } else {
     syncDesktopNoticeAutoDismiss(snapshot);
     root.innerHTML = `
-      <div class="desktop-shell wx-desktop ${snapshot.platform === "windows" ? "is-windows" : snapshot.platform === "macos" ? "is-macos" : ""}">
+      <div class="desktop-shell wx-desktop${dlCompactView ? " dl-compact" : ""} ${snapshot.platform === "windows" ? "is-windows" : snapshot.platform === "macos" ? "is-macos" : ""}">
         ${renderDesktopLeftRail(snapshot)}
         ${renderDesktopMiddleColumn(snapshot, provider)}
         ${renderDesktopStageArea(snapshot, provider, isGroupsView)}
@@ -10849,7 +10883,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "none") return;
     let savedRelay = "";
     try {
-      savedRelay = localStorage.getItem("maam_sync_relay_url") || "";
+      savedRelay = localStorage.getItem("dl.akunmanager_sync_relay_url") || "";
     } catch {
     }
     await setModal({
@@ -10906,6 +10940,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
 
   const openAccountSession = async (targetPid: ProviderId, uuid: string) => {
+    dlChatSwitchOpen = false;
     if (modal.kind !== "none" || state.conflicts.length > 0) return;
     clearUnreadForTarget(unreadKeyForAccount(targetPid, uuid));
     directTopicsOpen = false;
@@ -12365,7 +12400,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           {
             label: t("全体成员"),
             sub: t("向全部有效成员转发"),
-            insert: getLanguage() === "zh-CN" ? "全体成员" : "all",
+            insert: getLanguage() === "id" ? "semua" : "all",
           },
           ...groupByMemberCategory(
             state,
@@ -12859,9 +12894,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     try {
       const trimmed = val.trim();
       if (trimmed) {
-        localStorage.setItem("maam_sync_relay_url", trimmed);
+        localStorage.setItem("dl.akunmanager_sync_relay_url", trimmed);
       } else {
-        localStorage.removeItem("maam_sync_relay_url");
+        localStorage.removeItem("dl.akunmanager_sync_relay_url");
       }
     } catch {
     }
@@ -15396,6 +15431,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  // v0.6.2-ID: tombol Ganti Akun di header chat (desktop + mobile).
+  document.querySelectorAll<HTMLButtonElement>("[data-dl-chat-switch-account]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      dlChatSwitchOpen = !dlChatSwitchOpen;
+      render();
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-dl-quick-dir]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const dir = btn.dataset.dlQuickDir === "prev" ? -1 : 1;
@@ -16838,7 +16882,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       }
       if (saved && modal === currentModal) {
+        // v0.6.2-ID: notifikasi simpan kumpulan proxy selalu Bahasa Indonesia
+        // (atau English bila itu bahasa yang dipilih) — bukan Mandarin.
+        const poolName = currentModal.nameDraft.trim();
         await setModal({ kind: "none" });
+        if (snapshot) snapshot.notice = t("代理池「{0}」已保存", poolName);
+        rerenderPreservingScroll();
         void refreshProxyHealth(provider.id);
       }
     } else if (currentModal.kind === "remove") {

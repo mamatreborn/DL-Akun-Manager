@@ -2,14 +2,24 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.6.1-ID**) adalah hasil penyesuaian dari Multi-Agent Account Manager v0.6.0 khusus untuk pengguna berbahasa Indonesia: **seluruh antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, layout pindah akun yang lebih dinamis, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.6.2-ID**) adalah hasil penyesuaian dari Multi-Agent Account Manager v0.6.0 khusus untuk pengguna berbahasa Indonesia: **seluruh antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, layout pindah akun yang lebih dinamis, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.6.2-ID
+
+- **Bahasa Mandarin dihapus** — hanya Bahasa Indonesia (default) dan English yang tersisa di Pengaturan → Bahasa Antarmuka, di semua fitur, dan di ekstensi browser. Bahasa lama Mandarin dialihkan otomatis ke Indonesia.
+- **Notifikasi full Bahasa Indonesia** — notifikasi sistem, peringatan akun, dan notifikasi simpan Pool Proxy kini berbahasa Indonesia (atau English bila itu yang dipilih).
+- **Tombol Tampilan ringkas diperbaiki** — kini berpengaruh di semua tab, desktop maupun mobile.
+- **Tombol Ganti Akun di dalam chat** — di header chat langsung (web, Android, dan iOS): ketuk untuk memilih akun lain tanpa keluar dulu.
+- **Kunci storage internal baru** — kunci lama `diehao_*`/`maam_*` diganti `dl.akunmanager_*` (nilai lama dimigrasikan otomatis saat pertama dibuka).
+- **Ikon baru** — logo gembok berlian biru di ikon aplikasi, logo di dalam aplikasi, dan ikon ekstensi browser.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.6.1-ID
 
 - **Bilah Pindah Cepat** — di atas daftar akun (desktop: tab Pesan & Kontak; mobile: tab Pesan & Kontak) tampil deretan chip semua akun. Satu ketukan langsung pindah akun, tanpa perlu scroll daftar. Titik warna di tiap chip menunjukkan status akun: hijau siap dipakai, kuning kuota menipis, merah sudah limit, abu-abu perlu login. Tombol **‹ ›** di ujung bilah memindahkan ke akun sebelumnya / berikutnya. Akun yang disematkan (pin) selalu tampil paling depan.
 - **Filter akun cepat** — di bawah bilah: **Semua akun**, **Siap dipakai**, **Kuota menipis**, **Perlu login**. Filter berlaku untuk bilah pindah cepat dan daftar akun, dan pilihanmu tersimpan.
 - **Tampilan ringkas** — tombol di ujung baris filter untuk beralih ke tampilan akun yang lebih padat (detail kuota ekstra disembunyikan). Pilihanmu tersimpan.
-- **Bahasa Indonesia penuh** — Bahasa Indonesia menjadi bahasa default. Semua menu, pengaturan, notifikasi, pesan error dari backend, layar login native Android/iOS (termasuk pemindai QR), dan ekstensi browser Chrome sudah berbahasa Indonesia. Pilihan bahasa lain (English, Mandarin) tetap ada di **Pengaturan → Bahasa Antarmuka**.
+- **Bahasa Indonesia penuh** — Bahasa Indonesia menjadi bahasa default. Semua menu, pengaturan, notifikasi, pesan error dari backend, layar login native Android/iOS (termasuk pemindai QR), dan ekstensi browser Chrome sudah berbahasa Indonesia. Pilihan bahasa lain (English) ada di **Pengaturan → Bahasa Antarmuka**; Mandarin sudah dihapus di v0.6.2-ID.
 - **Nama baru: DL Akun Manager** — nama aplikasi, judul jendela, tray, dan ekstensi browser sudah memakai nama baru.
 - **Fitur Komunitas AI dihapus** — tombol dan modal grup QQ/WeChat/Telegram, kode QR komunitas, dan sponsor (QR WeChat/Alipay/Binance milik pengembang asli) sudah tidak ada. Tidak ada lagi panggilan ke server komunitas.
 - **Skill bawaan grup berbahasa Indonesia** — tiga preset skill grup kini memakai instruksi AI berbahasa Indonesia: Jawaban Super Ringkas, Tinjauan Arsitektur dan Risiko, dan Periksa Silang Fakta.

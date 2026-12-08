@@ -861,7 +861,7 @@ fn build_react_prompt(
 10. 重新读取页面：{{"type":"observe"}}
 11. 需要登录/验证码/人工操作：{{"type":"ask_user","message":"说明需要我手动做什么"}}
 12. 键盘按键：{{"type":"press_key","key":"Escape"}}  (可选 modifiers: ["Control"] / ["Meta"] / ["Shift"])
-13. 保存或追加到叠号笔记本：{{"type":"save_note","title":"笔记标题","content":"Markdown正文","tags":["网页"],"appendTo":"可选已有笔记ID或标题"}}
+13. 保存或追加到DL Akun Manager笔记本：{{"type":"save_note","title":"笔记标题","content":"Markdown正文","tags":["网页"],"appendTo":"可选已有笔记ID或标题"}}
 14. 任务已完成：{{"type":"done","summary":"总结结果"}}
 
 注意事项：
@@ -944,7 +944,6 @@ pub fn export_bundled_extension(app_data_dir: &Path) -> Result<PathBuf, String> 
 
   let text_files: &[(&str, &[u8])] = &[
     ("manifest.json", include_bytes!("../../browser-extension/manifest.json")),
-    ("_locales/zh_CN/messages.json", include_bytes!("../../browser-extension/_locales/zh_CN/messages.json")),
     ("_locales/en/messages.json", include_bytes!("../../browser-extension/_locales/en/messages.json")),
     ("background.js", include_bytes!("../../browser-extension/background.js")),
     ("cdp_engine.js", include_bytes!("../../browser-extension/cdp_engine.js")),

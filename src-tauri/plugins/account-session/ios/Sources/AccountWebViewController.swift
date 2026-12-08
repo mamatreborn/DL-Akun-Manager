@@ -40,7 +40,13 @@ final class LegacyCookieVault {
   private init() {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? FileManager.default.temporaryDirectory
-    baseDir = appSupport.appendingPathComponent("maam_ios16_profiles", isDirectory: true)
+    baseDir = appSupport.appendingPathComponent("dlakunmanager_ios16_profiles", isDirectory: true)
+    // Migrasi sekali dari folder profil lama (maam_ios16_profiles, v0.6.1-ID).
+    let legacyDir = appSupport.appendingPathComponent("maam_ios16_profiles", isDirectory: true)
+    if !FileManager.default.fileExists(atPath: baseDir.path),
+       FileManager.default.fileExists(atPath: legacyDir.path) {
+      try? FileManager.default.moveItem(at: legacyDir, to: baseDir)
+    }
     try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
   }
 
@@ -406,6 +412,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
+  // v0.6.2-ID: tombol Ganti Akun di header chat — kembali ke daftar akun.
+  private let switchAccountButton = UIButton(type: .system)
   private let titleLabel = UILabel()
   private let reloadButton = UIButton(type: .system)
   private let spinner = UIActivityIndicatorView(style: .medium)
@@ -474,6 +482,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     spinner.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(spinner)
 
+    switchAccountButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+    switchAccountButton.addTarget(self, action: #selector(handleBackTapped), for: .touchUpInside)
+    switchAccountButton.translatesAutoresizingMaskIntoConstraints = false
+    headerView.addSubview(switchAccountButton)
+
     reloadButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
     reloadButton.addTarget(self, action: #selector(handleReloadTapped), for: .touchUpInside)
     reloadButton.translatesAutoresizingMaskIntoConstraints = false
@@ -522,7 +535,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       reloadButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
       reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
-      spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
+      switchAccountButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
+      switchAccountButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+      spinner.trailingAnchor.constraint(equalTo: switchAccountButton.leadingAnchor, constant: -8),
       spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
@@ -569,9 +585,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     capturedTypedIdentity = ""
     staleResetDone = false
     hasConfirmedAuth = false
-    backButton.setTitle(AccountSessionLanguage.text("← 返回", "← Back", "← Kembali"), for: .normal)
-    reloadButton.setTitle(AccountSessionLanguage.text("刷新", "Refresh", "Muat ulang"), for: .normal)
-    popupCloseButton.setTitle(AccountSessionLanguage.text("关闭弹窗", "Close", "Tutup"), for: .normal)
+    backButton.setTitle(AccountSessionLanguage.text( "← Back",  "← Kembali"), for: .normal)
+    switchAccountButton.setTitle(AccountSessionLanguage.text( "⇄ Switch Account",  "⇄ Ganti Akun"), for: .normal)
+    reloadButton.setTitle(AccountSessionLanguage.text( "Refresh",  "Muat ulang"), for: .normal)
+    popupCloseButton.setTitle(AccountSessionLanguage.text( "Close",  "Tutup"), for: .normal)
     titleLabel.text = AccountSessionLanguage.localizeTitle("\(spec.providerName) · \(spec.alias)")
 
     closePopupWebView()
@@ -582,7 +599,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     guard let uuid = UUID(uuidString: spec.uuid) else {
       AccountSessionCoordinator.shared.emitSessionFailed(
         spec: spec,
-        reason: AccountSessionLanguage.text("iOS 多资料隔离初始化失败", "Failed to initialize iOS isolated profile", "Gagal menginisialisasi profil terisolasi iOS")
+        reason: AccountSessionLanguage.text( "Failed to initialize iOS isolated profile",  "Gagal menginisialisasi profil terisolasi iOS")
       )
       dismiss(animated: true)
       return
@@ -762,8 +779,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
           spec: currentSpec,
           reason: AccountSessionLanguage.text(
-            "iOS 内置窗口暂不支持 Google OAuth，请使用 Chrome 登录后导入 Cookie",
-            "Google OAuth is unavailable in embedded iOS WebView. Sign in via Chrome and import cookies.", "Google OAuth belum didukung di jendela bawaan iOS. Masuk lewat Chrome lalu impor Cookie."
+            "Google OAuth is unavailable in embedded iOS WebView. Sign in via Chrome and import cookies.",  "Google OAuth belum didukung di jendela bawaan iOS. Masuk lewat Chrome lalu impor Cookie."
           ),
           url: url.absoluteString
         )
@@ -808,8 +824,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
             spec: self.currentSpec,
             reason: AccountSessionLanguage.text(
-              "Google 安全策略禁止内置页授权，请改用邮箱/验证码登录，或在电脑端登录后同步登录态",
-              "Google blocks embedded WebView sign-in. Use email/code login or sync your session from desktop.", "Google memblokir otorisasi di halaman bawaan. Gunakan login email/kode, atau sinkronkan sesi setelah masuk di komputer."
+              "Google blocks embedded WebView sign-in. Use email/code login or sync your session from desktop.",  "Google memblokir otorisasi di halaman bawaan. Gunakan login email/kode, atau sinkronkan sesi setelah masuk di komputer."
             ),
             url: nil
           )
@@ -840,8 +855,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       AccountSessionCoordinator.shared.emitSessionFailed(
         spec: currentSpec,
         reason: AccountSessionLanguage.text(
-          "页面加载失败: \(nsErr.localizedDescription)",
-          "Page load failed: \(nsErr.localizedDescription)", "Gagal memuat halaman: \(nsErr.localizedDescription)"
+          "Page load failed: \(nsErr.localizedDescription)",  "Gagal memuat halaman: \(nsErr.localizedDescription)"
         )
       )
     }
@@ -860,8 +874,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       AccountSessionCoordinator.shared.emitExternalAuthUnavailable(
         spec: currentSpec,
         reason: AccountSessionLanguage.text(
-          "iOS 内置窗口暂不支持 Google OAuth，请使用 Chrome 登录后导入 Cookie",
-          "Google OAuth is unavailable in embedded iOS WebView. Sign in via Chrome and import cookies.", "Google OAuth belum didukung di jendela bawaan iOS. Masuk lewat Chrome lalu impor Cookie."
+          "Google OAuth is unavailable in embedded iOS WebView. Sign in via Chrome and import cookies.",  "Google OAuth belum didukung di jendela bawaan iOS. Masuk lewat Chrome lalu impor Cookie."
         ),
         url: target.absoluteString
       )
@@ -890,7 +903,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     ])
     popupWebView = popup
     popupDomainLabel.text = navigationAction.request.url?.host.map { "🔒 \($0)" }
-      ?? AccountSessionLanguage.text("登录窗口", "Sign-in window", "Jendela masuk")
+      ?? AccountSessionLanguage.text( "Sign-in window",  "Jendela masuk")
     popupContainer.isHidden = false
     return popup
   }
@@ -1022,20 +1035,20 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   try {
     if (location.protocol !== 'https:') return;
     if (window !== window.top) return;
-    if (window.__maamNetHooked) return;
-    window.__maamNetHooked = true;
+    if (window.__dlakunmanagerNetHooked) return;
+    window.__dlakunmanagerNetHooked = true;
     const initHost = (location.hostname || '').toLowerCase();
     const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
-    const authCheck = window.__maamAuthCheck || { status: 'unknown', checkedAt: 0, inflight: false };
-    window.__maamAuthCheck = authCheck;
+    const authCheck = window.__dlakunmanagerAuthCheck || { status: 'unknown', checkedAt: 0, inflight: false };
+    window.__dlakunmanagerAuthCheck = authCheck;
     const markAuthInvalid = () => {
       authCheck.status = 'invalid';
       authCheck.checkedAt = Date.now();
-      window.__maamQuota = null;
-      window.__maamQuotaDetail = null;
+      window.__dlakunmanagerQuota = null;
+      window.__dlakunmanagerQuotaDetail = null;
       try {
-        localStorage.removeItem('__maam_cached_quota__');
-        localStorage.removeItem('__maam_cached_quota_detail_v2__');
+        localStorage.removeItem('__dlakunmanager_cached_quota__');
+        localStorage.removeItem('__dlakunmanager_cached_quota_detail_v2__');
       } catch (_) {}
     };
     const markAuthOk = () => {
@@ -1046,13 +1059,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       if (!text) return;
       const cleanPct = typeof pct === 'number' && Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : null;
       const obj = { text: String(text).slice(0, 48), pct: cleanPct };
-      window.__maamQuota = obj;
-      try { localStorage.setItem('__maam_cached_quota__', JSON.stringify(obj)); } catch (_) {}
+      window.__dlakunmanagerQuota = obj;
+      try { localStorage.setItem('__dlakunmanager_cached_quota__', JSON.stringify(obj)); } catch (_) {}
     };
     const saveDetail = (detail) => {
       if (!detail || !detail.planLabel) return;
-      window.__maamQuotaDetail = detail;
-      try { localStorage.setItem('__maam_cached_quota_detail_v2__', JSON.stringify(detail)); } catch (_) {}
+      window.__dlakunmanagerQuotaDetail = detail;
+      try { localStorage.setItem('__dlakunmanager_cached_quota_detail_v2__', JSON.stringify(detail)); } catch (_) {}
       const rem = typeof detail.planUsedPercent === 'number' ? Math.max(0, Math.min(100, 100 - detail.planUsedPercent)) : null;
       setQuota(detail.planValue || detail.planLabel, rem);
     };
@@ -1147,7 +1160,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       if (typeof raw !== 'string') return;
       const clean = raw.trim().toLowerCase();
       if (EMAIL_STRICT_RE.test(clean) && !BAD_EMAIL_RE.test(clean) && !clean.endsWith('@example.com')) {
-        window.__maamApiEmail = clean;
+        window.__dlakunmanagerApiEmail = clean;
       }
     };
     const inspectNode = (node, depth, skipSub) => {
@@ -1196,7 +1209,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             const path = (parsedUrl.origin === location.origin || parsedUrl.hostname === 'api.manus.im') ? parsedUrl.pathname : '';
             if (res.status === 401 && (path.startsWith('/api/') || parsedUrl.hostname === 'api.manus.im')) {
               if (initHost.endsWith('muse.ai') && path !== '/api/auth/check' && path !== '/api/client-version') {
-                if (typeof window.__maamVerifySession === 'function') window.__maamVerifySession(true);
+                if (typeof window.__dlakunmanagerVerifySession === 'function') window.__dlakunmanagerVerifySession(true);
               } else {
                 markAuthInvalid();
               }
@@ -1210,7 +1223,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         return p;
       };
     }
-    window.__maamVerifySession = async (force) => {
+    window.__dlakunmanagerVerifySession = async (force) => {
       if (authCheck.inflight || typeof origFetch !== 'function') return;
       const now = Date.now();
       if (!force && authCheck.checkedAt && now - authCheck.checkedAt < 12000) return;
@@ -1249,7 +1262,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           if (r && r.ok) {
             const j = await r.json().catch(() => null);
             if (j && j.userId) {
-              if (typeof j.email === 'string' && j.email.includes('@')) window.__maamApiEmail = j.email.trim().toLowerCase();
+              if (typeof j.email === 'string' && j.email.includes('@')) window.__dlakunmanagerApiEmail = j.email.trim().toLowerCase();
               markAuthOk();
               return;
             }
@@ -1264,7 +1277,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             const uid = j && j.data && j.data.user_id_str ? String(j.data.user_id_str).trim() : '';
             if (j && j.message === 'success' && uid) {
               const nm = String(j.data.screen_name || j.data.name || j.data.mobile || '').trim();
-              if (nm) window.__maamApiEmail = nm;
+              if (nm) window.__dlakunmanagerApiEmail = nm;
               markAuthOk();
               return;
             }
@@ -1279,8 +1292,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       if (!el || typeof el.value !== 'string') return;
       const v = el.value.trim();
       if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)) {
-        window.__maamTypedIdentity = v.toLowerCase();
-        try { sessionStorage.setItem('__maam_typed_identity__', window.__maamTypedIdentity); } catch (_) {}
+        window.__dlAkunManagerTypedIdentity = v.toLowerCase();
+        try { sessionStorage.setItem('__dlakunmanager_typed_identity__', window.__dlAkunManagerTypedIdentity); } catch (_) {}
       }
     };
     document.addEventListener('input', (e) => capture(e.target), true);
@@ -1296,11 +1309,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     document.querySelectorAll('input').forEach((el) => {
       const v = (el.value || '').trim();
       if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)) {
-        window.__maamTypedIdentity = v.toLowerCase();
+        window.__dlAkunManagerTypedIdentity = v.toLowerCase();
       }
     });
-    let typed = window.__maamTypedIdentity || '';
-    try { typed = typed || sessionStorage.getItem('__maam_typed_identity__') || ''; } catch (_) {}
+    let typed = window.__dlAkunManagerTypedIdentity || '';
+    try { typed = typed || sessionStorage.getItem('__dlakunmanager_typed_identity__') || ''; } catch (_) {}
     const host = (location.hostname || '').toLowerCase();
     const path = (location.pathname || '').toLowerCase();
     const isMetaCenter = host === 'accountscenter.meta.com';
@@ -1327,11 +1340,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
     if (host === 'doubao.com' || host.endsWith('.doubao.com')) {
-      if (typeof window.__maamVerifySession === 'function') window.__maamVerifySession();
-      if (!window.__maamAuthCheck || window.__maamAuthCheck.status === 'unknown') {
+      if (typeof window.__dlakunmanagerVerifySession === 'function') window.__dlakunmanagerVerifySession();
+      if (!window.__dlakunmanagerAuthCheck || window.__dlakunmanagerAuthCheck.status === 'unknown') {
         return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
-      if (window.__maamAuthCheck.status === 'invalid') {
+      if (window.__dlakunmanagerAuthCheck.status === 'invalid') {
         return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
     }
@@ -1352,36 +1365,36 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const isDomLoginSuspected = (!hasComposer && (hasLoginInput || hasFocusedInput)) || (!hasComposer && /登录或创建账户|登录\s*Muse|Log in to Muse|使用其他账户|Use another account|Log in or sign up|Sign in to|登录以继续|通过\s*Google\s*继续|Continue with Google|通过\s*Apple\s*继续|Continue with Apple|Continue with email|使用邮箱继续|输入验证码|验证码|verification code|enter the code|Enter code|check your email|检查你的邮箱|手机号或邮箱/i.test(bodyText));
     if (isDomLoginSuspected) {
       if (host.endsWith('muse.ai')) {
-        const acMuse = window.__maamAuthCheck;
+        const acMuse = window.__dlakunmanagerAuthCheck;
         if (acMuse && acMuse.status === 'ok') {
         } else if (acMuse && acMuse.status === 'invalid') {
           return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
         } else {
-          if (typeof window.__maamVerifySession === 'function') window.__maamVerifySession(true);
+          if (typeof window.__dlakunmanagerVerifySession === 'function') window.__dlakunmanagerVerifySession(true);
           return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
         }
       } else {
         return JSON.stringify({ auth: false, loggedOut: true, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
       }
     }
-    if (!hasComposer && window.__maamAuthCheck && window.__maamAuthCheck.status === 'invalid') {
+    if (!hasComposer && window.__dlakunmanagerAuthCheck && window.__dlakunmanagerAuthCheck.status === 'invalid') {
       const staleSession = !(hasLoginInput || hasFocusedInput || Boolean(typed));
       return JSON.stringify({ auth: false, loggedOut: true, staleSession, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
-    if (!hasComposer && typeof window.__maamVerifySession === 'function') {
-      window.__maamVerifySession();
+    if (!hasComposer && typeof window.__dlakunmanagerVerifySession === 'function') {
+      window.__dlakunmanagerVerifySession();
     }
-    if (!hasComposer && (!window.__maamAuthCheck || window.__maamAuthCheck.status !== 'ok')) {
+    if (!hasComposer && (!window.__dlakunmanagerAuthCheck || window.__dlakunmanagerAuthCheck.status !== 'ok')) {
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
-    let detail = window.__maamQuotaDetail || null;
+    let detail = window.__dlakunmanagerQuotaDetail || null;
     if (!detail) {
-      try { detail = JSON.parse(localStorage.getItem('__maam_cached_quota_detail_v2__') || 'null'); } catch (_) {}
+      try { detail = JSON.parse(localStorage.getItem('__dlakunmanager_cached_quota_detail_v2__') || 'null'); } catch (_) {}
     }
-    let quotaText = (detail && (detail.planValue || detail.planLabel)) || (window.__maamQuota && window.__maamQuota.text) || '';
-    let quotaPct = detail && typeof detail.planUsedPercent === 'number' ? Math.max(0, 100 - detail.planUsedPercent) : (window.__maamQuota ? window.__maamQuota.pct : null);
+    let quotaText = (detail && (detail.planValue || detail.planLabel)) || (window.__dlakunmanagerQuota && window.__dlakunmanagerQuota.text) || '';
+    let quotaPct = detail && typeof detail.planUsedPercent === 'number' ? Math.max(0, 100 - detail.planUsedPercent) : (window.__dlakunmanagerQuota ? window.__dlakunmanagerQuota.pct : null);
     const cands = [];
-    if (window.__maamApiEmail) cands.push(window.__maamApiEmail);
+    if (window.__dlakunmanagerApiEmail) cands.push(window.__dlakunmanagerApiEmail);
     const bm = bodyText.match(re);
     if (bm) cands.push(...bm);
     const clean = cands.map((x) => String(x).toLowerCase()).filter((x) => !bad.test(x) && !x.endsWith('@example.com'));

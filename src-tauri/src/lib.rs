@@ -745,7 +745,7 @@ async fn set_app_language(
   if webview.label() != "manager" {
     return Err("Only the account manager can change the app language".to_string());
   }
-  if !matches!(language.as_str(), "zh-CN" | "en" | "id") {
+  if !matches!(language.as_str(), "en" | "id") {
     return Err("Unsupported app language".to_string());
   }
 
@@ -763,9 +763,9 @@ async fn set_app_language(
         "DL Akun Manager · Pengelola Akun AI",
       ),
       _ => (
-        "显示 / 隐藏窗口",
-        "退出 DL Akun Manager",
-        "DL Akun Manager · AI 助手账号切换器",
+        "Tampilkan / Sembunyikan Jendela",
+        "Keluar dari DL Akun Manager",
+        "DL Akun Manager · Pengelola Akun AI",
       ),
     };
     let items = app.state::<TrayItems>();

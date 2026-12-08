@@ -5,34 +5,69 @@ const DEFAULT_CONFIG = {
   token: "",
 };
 
-const STORAGE_CONFIG_KEY = "diehao_bridge_config";
-const AUTO_RELOAD_KEY = "diehao_ext_auto_reload";
-const DISMISSED_UPDATE_KEY = "diehao_ext_dismissed_ver";
-const PANEL_LANG_KEY = "diehao_panel_lang";
-const KEEPALIVE_ALARM = "diehao-bridge-keepalive";
+const STORAGE_CONFIG_KEY = "dl.akunmanager_bridge_config";
+const AUTO_RELOAD_KEY = "dl.akunmanager_ext_auto_reload";
+const DISMISSED_UPDATE_KEY = "dl.akunmanager_ext_dismissed_ver";
+const PANEL_LANG_KEY = "dl.akunmanager_panel_lang";
+const KEEPALIVE_ALARM = "dl.akunmanager-bridge-keepalive";
 const DNR_RULE_IDS = [101, 102, 103];
 
 function detectBgLang() {
   const l = (chrome.i18n?.getUILanguage?.() || navigator.language || "").toLowerCase();
   if (l.startsWith("id") || l.startsWith("in")) return "id";
-  if (l.startsWith("zh")) return "zh";
+  if (l.startsWith("zh")) return "id";
   return "id";
 }
 
 let currentLang = detectBgLang();
 
-function trBg(zh, en, id) {
+function trBg(en, id) {
   if (currentLang === "en") return en;
-  if (currentLang === "id") return id;
-  return zh;
+  return id;
 }
 
 void chrome.storage.local
   .get(PANEL_LANG_KEY)
   .then((res) => {
     const l = res?.[PANEL_LANG_KEY];
-    if (l === "zh" || l === "en" || l === "id") {
+    if (l === "en" || l === "id") {
       currentLang = l;
+    }
+  })
+  .catch(() => {});
+
+// v0.6.2-ID: migrasi sekali kunci storage lama (diehao_*) ke kunci baru (dl.akunmanager_*).
+void chrome.storage.local
+  .get([
+    "diehao_bridge_config",
+    "diehao_panel_lang",
+    "diehao_selected_account",
+    "diehao_panel_mode",
+    "diehao_ext_auto_reload",
+    "diehao_ext_dismissed_ver",
+    "diehao_reload_snapshot",
+  ])
+  .then((old) => {
+    const map = {
+      diehao_bridge_config: STORAGE_CONFIG_KEY,
+      diehao_panel_lang: PANEL_LANG_KEY,
+      diehao_selected_account: "dl.akunmanager_selected_account",
+      diehao_panel_mode: "dl.akunmanager_panel_mode",
+      diehao_ext_auto_reload: AUTO_RELOAD_KEY,
+      diehao_ext_dismissed_ver: DISMISSED_UPDATE_KEY,
+      diehao_reload_snapshot: "dl.akunmanager_reload_snapshot",
+    };
+    const toSet = {};
+    const toRemove = [];
+    for (const [oldKey, newKey] of Object.entries(map)) {
+      if (old?.[oldKey] !== undefined) {
+        toSet[newKey] = old[oldKey];
+        toRemove.push(oldKey);
+      }
+    }
+    if (toRemove.length > 0) {
+      void chrome.storage.local.set(toSet).catch(() => {});
+      void chrome.storage.local.remove(toRemove).catch(() => {});
     }
   })
   .catch(() => {});
@@ -40,7 +75,7 @@ void chrome.storage.local
 chrome.storage?.onChanged?.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   const nextLang = changes?.[PANEL_LANG_KEY]?.newValue;
-  if (nextLang === "zh" || nextLang === "en" || nextLang === "id") {
+  if (nextLang === "en" || nextLang === "id") {
     currentLang = nextLang;
   }
 });
@@ -68,20 +103,20 @@ const pendingNoteRpc = new Map();
 function callNoteRpc(payload, timeoutMs = 12000) {
   if (connectionStatus !== "connected") {
     return Promise.reject(
-      new Error(trBg("尚未连接到本地DL Akun Manager桌面端", "Not connected to DL Akun Manager Desktop", "Belum terhubung ke aplikasi desktop DL Akun Manager"))
+      new Error(trBg( "Not connected to DL Akun Manager Desktop",  "Belum terhubung ke aplikasi desktop DL Akun Manager"))
     );
   }
   const requestId = `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingNoteRpc.delete(requestId);
-      reject(new Error(trBg("请求DL Akun Manager笔记本超时", "Notebook request timed out", "Permintaan ke Notebook DL Akun Manager kehabisan waktu")));
+      reject(new Error(trBg( "Notebook request timed out",  "Permintaan ke Notebook DL Akun Manager kehabisan waktu")));
     }, timeoutMs);
     pendingNoteRpc.set(requestId, { resolve, reject, timer });
     if (!sendWs({ ...payload, requestId })) {
       clearTimeout(timer);
       pendingNoteRpc.delete(requestId);
-      reject(new Error(trBg("WebSocket 未连接", "WebSocket not connected", "WebSocket belum terhubung")));
+      reject(new Error(trBg( "WebSocket not connected",  "WebSocket belum terhubung")));
     }
   });
 }
@@ -447,7 +482,7 @@ async function connectWs(force = false) {
     for (const entry of pendingNoteRpc.values()) {
       clearTimeout(entry.timer);
       entry.reject(
-        new Error(trBg("与DL Akun Manager桌面端的连接已断开", "Disconnected from DL Akun Manager Desktop", "Koneksi ke aplikasi desktop DL Akun Manager terputus"))
+        new Error(trBg( "Disconnected from DL Akun Manager Desktop",  "Koneksi ke aplikasi desktop DL Akun Manager terputus"))
       );
     }
     pendingNoteRpc.clear();
@@ -464,7 +499,7 @@ async function connectWs(force = false) {
         pendingUserPrompt: null,
         error:
           ev?.reason ||
-          trBg("与DL Akun Manager桌面端的连接已断开", "Disconnected from DL Akun Manager Desktop", "Koneksi ke aplikasi desktop DL Akun Manager terputus"),
+          trBg( "Disconnected from DL Akun Manager Desktop",  "Koneksi ke aplikasi desktop DL Akun Manager terputus"),
       };
     }
     void cleanupAutomationSession();
@@ -477,7 +512,7 @@ async function connectWs(force = false) {
   socket.addEventListener("error", () => {
     if (ws !== socket) return;
     if (connectionStatus === "connecting") {
-      lastError = trBg("无法连接到本地DL Akun Manager桌面端", "Unable to connect to DL Akun Manager Desktop", "Tidak dapat terhubung ke aplikasi desktop DL Akun Manager");
+      lastError = trBg( "Unable to connect to DL Akun Manager Desktop",  "Tidak dapat terhubung ke aplikasi desktop DL Akun Manager");
     }
   });
 }
@@ -572,7 +607,7 @@ async function syncTabOverlay(tabId, stateOpts) {
     });
     await chrome.scripting.executeScript({
       target: { tabId },
-      func: (opts) => window.__diehaoOverlay?.show(opts),
+      func: (opts) => window.__dlAkunManagerOverlay?.show(opts),
       args: [{ ...stateOpts, lang: stateOpts?.lang || currentLang }],
     });
   } catch {}
@@ -583,7 +618,7 @@ async function hideTabOverlay(tabId) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      func: () => window.__diehaoOverlay?.hide(),
+      func: () => window.__dlAkunManagerOverlay?.hide(),
     });
   } catch {}
 }
@@ -609,7 +644,7 @@ function currentOverlayLabel(actionDetail) {
   const engineTag = activeEngine === "cdp" ? "CDP" : "DOM";
   return actionDetail
     ? trBg(`DL Akun Manager (${engineTag}) · ${who}：${actionDetail}`, `DL Akun Manager (${engineTag}) · ${who}: ${actionDetail}`, `DL Akun Manager (${engineTag}) · ${who}: ${actionDetail}`)
-    : trBg(`DL Akun Manager (${engineTag}) · ${who} 正在操控页面…`, `DL Akun Manager (${engineTag}) · ${who} controlling page…`, `DL Akun Manager (${engineTag}) · ${who} sedang mengendalikan halaman…`);
+    : trBg( `DL Akun Manager (${engineTag}) · ${who} controlling page…`,  `DL Akun Manager (${engineTag}) · ${who} sedang mengendalikan halaman…`);
 }
 
 chrome.webNavigation?.onCommitted?.addListener((details) => {
@@ -622,8 +657,8 @@ chrome.webNavigation?.onCommitted?.addListener((details) => {
     mode: takeoverPaused || st === "waiting_user" ? "takeover" : "running",
     label:
       takeoverPaused || st === "waiting_user"
-        ? trBg("已暂停 AI · 人工接管中，操作完成后点恢复", "AI Paused · Manual takeover active", "AI dijeda · Pengambilalihan manual aktif, klik Lanjutkan setelah selesai")
-        : currentOverlayLabel(trBg("页面导航加载中…", "Navigating…", "Memuat navigasi halaman…")),
+        ? trBg( "AI Paused · Manual takeover active",  "AI dijeda · Pengambilalihan manual aktif, klik Lanjutkan setelah selesai")
+        : currentOverlayLabel(trBg( "Navigating…",  "Memuat navigasi halaman…")),
   });
 });
 
@@ -644,13 +679,13 @@ async function collectDomSnapshot(tab, opts = {}) {
 
   const execRes = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    func: (options) => window.__diehaoBridge?.collectSnapshot(options),
+    func: (options) => window.__dlAkunManagerBridge?.collectSnapshot(options),
     args: [{ maxTextChars: opts.maxTextChars || 6000, maxElements: opts.maxElements || 80 }],
   });
 
   const snapshot = execRes?.[0]?.result;
   if (!snapshot) {
-    throw new Error(trBg("未能提取当前页面内容", "Failed to extract page content", "Gagal mengambil konten halaman saat ini"));
+    throw new Error(trBg( "Failed to extract page content",  "Gagal mengambil konten halaman saat ini"));
   }
 
   let screenshotBase64 = null;
@@ -659,7 +694,7 @@ async function collectDomSnapshot(tab, opts = {}) {
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: () => window.__diehaoBridge?.setRedaction?.(true),
+        func: () => window.__dlAkunManagerBridge?.setRedaction?.(true),
       });
       await delay(40);
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
@@ -679,7 +714,7 @@ async function collectDomSnapshot(tab, opts = {}) {
       await chrome.scripting
         .executeScript({
           target: { tabId: tab.id },
-          func: () => window.__diehaoBridge?.setRedaction?.(false),
+          func: () => window.__dlAkunManagerBridge?.setRedaction?.(false),
         })
         .catch(() => {});
     }
@@ -696,13 +731,12 @@ async function collectDomSnapshot(tab, opts = {}) {
 async function collectTabSnapshot(tabId, opts = {}) {
   const tab = await resolveTargetTab(tabId);
   if (!tab || !tab.id) {
-    throw new Error(trBg("未找到可读取的浏览器标签页", "No readable browser tab found", "Tidak ada tab browser yang dapat dibaca"));
+    throw new Error(trBg( "No readable browser tab found",  "Tidak ada tab browser yang dapat dibaca"));
   }
   if (!isScriptableUrl(tab.url || "")) {
     throw new Error(
       trBg(
-        `当前页面不支持读取或操作 (${tab.url || "restricted"})`,
-        `This page does not allow reading or automation (${tab.url || "restricted"})`,
+        `This page does not allow reading or automation (${tab.url || "restricted"})`, 
         `Halaman ini tidak mendukung pembacaan atau pengoperasian (${tab.url || "restricted"})`)
     );
   }
@@ -782,7 +816,7 @@ async function executeBrowserAction(tabId, action, opts = {}) {
   if (kind === "open_tab") {
     const targetUrl = String(action?.url || "").trim();
     if (!isScriptableUrl(targetUrl)) {
-      return { ok: false, error: trBg("仅允许打开 http/https 链接", "Only http/https URLs are allowed", "Hanya tautan http/https yang diizinkan") };
+      return { ok: false, error: trBg( "Only http/https URLs are allowed",  "Hanya tautan http/https yang diizinkan") };
     }
     const cur = await resolveTargetTab(tabId);
     const created = await chrome.tabs.create({
@@ -798,25 +832,25 @@ async function executeBrowserAction(tabId, action, opts = {}) {
       const snap = await collectTabSnapshot(created.id, { includeScreenshot, preferCdp });
       return { ok: true, detail: `opened tab ${created.id}`, snapshot: snap };
     }
-    return { ok: false, error: trBg("打开新标签页失败", "Failed to open new tab", "Gagal membuka tab baru") };
+    return { ok: false, error: trBg( "Failed to open new tab",  "Gagal membuka tab baru") };
   }
 
   if (kind === "switch_tab") {
     const targetId = Number(action?.tabId ?? action?.tab_id);
     if (!Number.isInteger(targetId)) {
-      return { ok: false, error: trBg("无效的标签页 ID", "Invalid tab ID", "ID tab tidak valid") };
+      return { ok: false, error: trBg( "Invalid tab ID",  "ID tab tidak valid") };
     }
     const cur = await resolveTargetTab(tabId);
     const targetTab = await chrome.tabs.get(targetId).catch(() => null);
     if (!targetTab) {
-      return { ok: false, error: trBg("目标标签页不存在或已关闭", "Target tab does not exist or was closed", "Tab tujuan tidak ada atau sudah ditutup") };
+      return { ok: false, error: trBg( "Target tab does not exist or was closed",  "Tab tujuan tidak ada atau sudah ditutup") };
     }
     if (
       cur &&
       targetTab.windowId !== cur.windowId &&
       !controlledTabIds.has(targetId)
     ) {
-      return { ok: false, error: trBg("不允许切换到未授权窗口的标签页", "Cannot switch to a tab in an unauthorized window", "Tidak dapat beralih ke tab di jendela yang tidak diotorisasi") };
+      return { ok: false, error: trBg( "Cannot switch to a tab in an unauthorized window",  "Tidak dapat beralih ke tab di jendela yang tidak diotorisasi") };
     }
     await chrome.tabs.update(targetId, { active: true });
     activeAgentTabId = targetId;
@@ -827,13 +861,13 @@ async function executeBrowserAction(tabId, action, opts = {}) {
 
   const tab = await resolveTargetTab(tabId);
   if (!tab || !tab.id) {
-    return { ok: false, error: trBg("未找到当前活动标签页", "No active browser tab found", "Tab aktif tidak ditemukan") };
+    return { ok: false, error: trBg( "No active browser tab found",  "Tab aktif tidak ditemukan") };
   }
 
   if (kind === "navigate") {
     const targetUrl = String(action?.url || "").trim();
     if (!isScriptableUrl(targetUrl)) {
-      return { ok: false, error: trBg("仅允许导航到 http/https 网页", "Only http/https URLs are allowed", "Hanya navigasi ke halaman http/https yang diizinkan") };
+      return { ok: false, error: trBg( "Only http/https URLs are allowed",  "Hanya navigasi ke halaman http/https yang diizinkan") };
     }
     trackControlledTab(tab.id);
     await chrome.tabs.update(tab.id, { url: targetUrl });
@@ -851,7 +885,7 @@ async function executeBrowserAction(tabId, action, opts = {}) {
   }
 
   if (!isScriptableUrl(tab.url || "")) {
-    return { ok: false, error: trBg("当前页面不支持执行页面操作", "Actions are not supported on this page", "Halaman ini tidak mendukung eksekusi aksi") };
+    return { ok: false, error: trBg( "Actions are not supported on this page",  "Halaman ini tidak mendukung eksekusi aksi") };
   }
 
   void syncTabOverlay(tab.id, {
@@ -880,13 +914,13 @@ async function executeBrowserAction(tabId, action, opts = {}) {
     });
     const resList = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: (act) => window.__diehaoBridge?.performAction(act),
+      func: (act) => window.__dlAkunManagerBridge?.performAction(act),
       args: [action],
     });
-    actRes = resList?.[0]?.result || { ok: false, error: trBg("页面脚本未返回结果", "Page script returned no result", "Skrip halaman tidak mengembalikan hasil") };
+    actRes = resList?.[0]?.result || { ok: false, error: trBg( "Page script returned no result",  "Skrip halaman tidak mengembalikan hasil") };
   }
   if (!actRes) {
-    actRes = { ok: false, error: trBg("CDP 元素操作未能完成，请重试或重新读取页面", "CDP action did not complete; retry or refresh snapshot", "Aksi elemen CDP tidak selesai; coba lagi atau muat ulang snapshot halaman") };
+    actRes = { ok: false, error: trBg( "CDP action did not complete; retry or refresh snapshot",  "Aksi elemen CDP tidak selesai; coba lagi atau muat ulang snapshot halaman") };
   }
 
   await delay(kind === "click" || action?.pressEnter ? 650 : 250);
@@ -922,8 +956,7 @@ async function triggerUserTakeover() {
     status: "waiting_user",
     pendingApproval: null,
     pendingUserPrompt: trBg(
-      "已切换为人工接管。请直接在网页完成登录/验证或操作，完成后点击「继续执行」。",
-      "Switched to manual takeover. Complete sign-in, CAPTCHA, or steps in the page, then click Continue.",
+      "Switched to manual takeover. Complete sign-in, CAPTCHA, or steps in the page, then click Continue.", 
       "Beralih ke pengambilalihan manual. Selesaikan login/verifikasi atau langkah di halaman, lalu klik 'Lanjutkan'."),
   };
   broadcastState();
@@ -931,8 +964,7 @@ async function triggerUserTakeover() {
     void syncTabOverlay(activeAgentTabId, {
       mode: "takeover",
       label: trBg(
-        "已暂停 AI · 人工接管中，操作完成后点「交还 AI 继续」",
-        "AI Paused · Manual takeover active — click Hand Back when done",
+        "AI Paused · Manual takeover active — click Hand Back when done", 
         "AI dijeda · Pengambilalihan manual aktif, klik 'Serahkan kembali ke AI' setelah selesai"),
     });
   }
@@ -954,7 +986,7 @@ async function resumeFromUserStep(note = "") {
   if (typeof activeAgentTabId === "number") {
     void syncTabOverlay(activeAgentTabId, {
       mode: "running",
-      label: currentOverlayLabel(trBg("恢复执行中…", "Resuming…", "Melanjutkan eksekusi…")),
+      label: currentOverlayLabel(trBg( "Resuming…",  "Melanjutkan eksekusi…")),
     });
   }
   sendWs({
@@ -996,7 +1028,7 @@ async function handleServerMessage(msg) {
   }
   if (type === "auth_error") {
     connectionStatus = "auth_failed";
-    lastError = msg.error || trBg("密钥校验失败", "Invalid pair token", "Token pasangan tidak valid");
+    lastError = msg.error || trBg( "Invalid pair token",  "Token pasangan tidak valid");
     broadcastState();
     return;
   }
@@ -1024,7 +1056,7 @@ async function handleServerMessage(msg) {
         type: "snapshot_result",
         requestId,
         ok: false,
-        error: trBg("任务已取消", "Task cancelled", "Tugas dibatalkan"),
+        error: trBg( "Task cancelled",  "Tugas dibatalkan"),
       });
       return;
     }
@@ -1036,7 +1068,7 @@ async function handleServerMessage(msg) {
       });
       if (reqTaskId && cancelledTaskIds.has(reqTaskId)) {
         await cleanupAutomationSession();
-        sendWs({ type: "snapshot_result", requestId, ok: false, error: trBg("任务已取消", "Task cancelled", "Tugas dibatalkan") });
+        sendWs({ type: "snapshot_result", requestId, ok: false, error: trBg( "Task cancelled",  "Tugas dibatalkan") });
         return;
       }
       sendWs({ type: "snapshot_result", requestId, ok: true, snapshot: snap });
@@ -1065,7 +1097,7 @@ async function handleServerMessage(msg) {
         type: "action_result",
         requestId,
         ok: false,
-        error: trBg("任务已取消", "Task cancelled", "Tugas dibatalkan"),
+        error: trBg( "Task cancelled",  "Tugas dibatalkan"),
       });
       return;
     }
@@ -1076,7 +1108,7 @@ async function handleServerMessage(msg) {
       });
       if (reqTaskId && cancelledTaskIds.has(reqTaskId)) {
         await cleanupAutomationSession();
-        sendWs({ type: "action_result", requestId, ok: false, error: trBg("任务已取消", "Task cancelled", "Tugas dibatalkan") });
+        sendWs({ type: "action_result", requestId, ok: false, error: trBg( "Task cancelled",  "Tugas dibatalkan") });
         return;
       }
       sendWs({ type: "action_result", requestId, ...result });
@@ -1129,8 +1161,7 @@ async function handleServerMessage(msg) {
         void syncTabOverlay(activeAgentTabId, {
           mode: "takeover",
           label: trBg(
-            `高危操作待确认：${msg.approval?.actionLabel || ""}`,
-            `Approval needed: ${msg.approval?.actionLabel || ""}`,
+            `Approval needed: ${msg.approval?.actionLabel || ""}`, 
             `Aksi berisiko menunggu konfirmasi: ${msg.approval?.actionLabel || ""}`),
         });
       }
@@ -1151,16 +1182,14 @@ async function handleServerMessage(msg) {
         pendingUserPrompt:
           msg.message ||
           trBg(
-            "请在浏览器完成当前操作后点击继续。",
-            "Complete the step in the browser and click Continue.",
+            "Complete the step in the browser and click Continue.", 
             "Selesaikan langkah di browser lalu klik Lanjutkan."),
       };
       if (typeof activeAgentTabId === "number") {
         void syncTabOverlay(activeAgentTabId, {
           mode: "takeover",
           label: trBg(
-            "已暂停 AI · 人工接管中，操作完成后点「交还 AI 继续」",
-            "AI Paused · Manual takeover active — click Hand Back when done",
+            "AI Paused · Manual takeover active — click Hand Back when done", 
             "AI dijeda · Pengambilalihan manual aktif, klik 'Serahkan kembali ke AI' setelah selesai"),
         });
       }
@@ -1191,7 +1220,7 @@ async function handleServerMessage(msg) {
       activeTask = {
         ...activeTask,
         status: msg.cancelled ? "cancelled" : "error",
-        error: msg.error || trBg("执行失败", "Execution failed", "Eksekusi gagal"),
+        error: msg.error || trBg( "Execution failed",  "Eksekusi gagal"),
         pendingApproval: null,
         pendingUserPrompt: null,
       };
@@ -1277,7 +1306,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (connectionStatus !== "connected") {
       sendResponse({
         ok: false,
-        error: trBg("尚未连接到本地DL Akun Manager桌面端", "Not connected to DL Akun Manager Desktop", "Belum terhubung ke aplikasi desktop DL Akun Manager"),
+        error: trBg( "Not connected to DL Akun Manager Desktop",  "Belum terhubung ke aplikasi desktop DL Akun Manager"),
       });
       return false;
     }
@@ -1289,7 +1318,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     ) {
       sendResponse({
         ok: false,
-        error: trBg("当前已有执行中的任务，请等待完成或先停止", "Another task is running; wait or stop it first", "Ada tugas yang sedang berjalan; tunggu hingga selesai atau hentikan dulu"),
+        error: trBg( "Another task is running; wait or stop it first",  "Ada tugas yang sedang berjalan; tunggu hingga selesai atau hentikan dulu"),
       });
       return false;
     }
@@ -1382,7 +1411,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.approved && typeof activeAgentTabId === "number") {
         void syncTabOverlay(activeAgentTabId, {
           mode: "running",
-          label: currentOverlayLabel(trBg("已允许，继续执行…", "Approved, continuing…", "Disetujui, melanjutkan eksekusi…")),
+          label: currentOverlayLabel(trBg( "Approved, continuing…",  "Disetujui, melanjutkan eksekusi…")),
         });
       }
       broadcastState();
@@ -1446,24 +1475,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!bodyText) {
           sendResponse({
             ok: false,
-            error: trBg("当前网页未能提取到有效正文", "Could not extract readable text from this page", "Tidak dapat mengekstrak teks yang dapat dibaca dari halaman ini"),
+            error: trBg( "Could not extract readable text from this page",  "Tidak dapat mengekstrak teks yang dapat dibaca dari halaman ini"),
           });
           return;
         }
         const customTitle = String(message.title || "").trim();
-        const noteTitle = customTitle || snap.title || snap.url || trBg("网页剪藏", "Web Clip", "Klipping Web");
-        const contentMd = `${bodyText}\n\n---\n${trBg("来源", "Source", "Sumber")}: [${snap.title || snap.url}](${snap.url})`;
+        const noteTitle = customTitle || snap.title || snap.url || trBg( "Web Clip",  "Klipping Web");
+        const contentMd = `${bodyText}\n\n---\n${trBg( "Source",  "Sumber")}: [${snap.title || snap.url}](${snap.url})`;
         const isAppend = message.mode === "append" && Boolean(message.noteId);
         const res = await callNoteRpc({
           type: "save_note",
           noteId: isAppend ? message.noteId : null,
           title: noteTitle,
           content: contentMd,
-          tags: [trBg("网页剪藏", "Web Clip", "Klipping Web")],
+          tags: [trBg( "Web Clip",  "Klipping Web")],
           append: isAppend,
           sourceLabel: trBg(
-            `浏览器 · ${String(snap.title || "").slice(0, 28) || "剪藏"}`,
-            `Browser · ${String(snap.title || "").slice(0, 28) || "Clip"}`,
+            `Browser · ${String(snap.title || "").slice(0, 28) || "Clip"}`, 
             `Browser · ${String(snap.title || "").slice(0, 28) || "Klipping"}`),
         });
         sendResponse(res);
@@ -1480,7 +1508,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const tab = await resolveTargetTab();
         const text = String(message.text || "").trim();
         if (!text) {
-          sendResponse({ ok: false, error: trBg("回复内容为空", "Reply is empty", "Balasan kosong") });
+          sendResponse({ ok: false, error: trBg( "Reply is empty",  "Balasan kosong") });
           return;
         }
         const pageTitle = String(tab?.title || "").trim();
@@ -1488,21 +1516,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const firstLine =
           text.split("\n").map((l) => l.trim()).find(Boolean) ||
           pageTitle ||
-          trBg("网页问答摘录", "Page Q&A Note", "Catatan Tanya Jawab Halaman");
+          trBg( "Page Q&A Note",  "Catatan Tanya Jawab Halaman");
         const title =
           firstLine.replace(/^[#*\-\s]+/, "").slice(0, 40) ||
-          trBg("网页问答摘录", "Page Q&A Note", "Catatan Tanya Jawab Halaman");
+          trBg( "Page Q&A Note",  "Catatan Tanya Jawab Halaman");
         const content = isScriptableUrl(pageUrl)
-          ? `${text}\n\n---\n${trBg("来源", "Source", "Sumber")}: [${pageTitle || pageUrl}](${pageUrl})`
+          ? `${text}\n\n---\n${trBg( "Source",  "Sumber")}: [${pageTitle || pageUrl}](${pageUrl})`
           : text;
         const res = await callNoteRpc({
           type: "save_note",
           noteId: null,
           title,
           content,
-          tags: [trBg("网页问答", "Web Q&A", "Tanya Jawab Web")],
+          tags: [trBg( "Web Q&A",  "Tanya Jawab Web")],
           append: false,
-          sourceLabel: message.label || trBg("浏览器伴侣", "Browser Companion", "Pendamping Browser"),
+          sourceLabel: message.label || trBg( "Browser Companion",  "Pendamping Browser"),
         });
         sendResponse(res);
       } catch (err) {

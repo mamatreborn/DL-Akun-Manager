@@ -1,7 +1,7 @@
 (() => {
-  if (window.__diehaoOverlay) return;
+  if (window.__dlAkunManagerOverlay) return;
 
-  const HOST_ID = "__diehao_takeover_host";
+  const HOST_ID = "__dlakunmanager_takeover_host";
   let shadowRoot = null;
   let hostEl = null;
 
@@ -111,9 +111,9 @@
       <div class="bar" id="dh-bar">
         <span class="dot"></span>
         <span class="label" id="dh-label">DL Akun Manager sedang berjalan…</span>
-        <button class="btn warn" id="dh-takeover-btn" type="button">人工接管</button>
-        <button class="btn primary" id="dh-resume-btn" type="button" style="display:none;">交还 AI 继续</button>
-        <button class="btn danger" id="dh-stop-btn" type="button">停止</button>
+        <button class="btn warn" id="dh-takeover-btn" type="button">Ambil Alih</button>
+        <button class="btn primary" id="dh-resume-btn" type="button" style="display:none;">Serahkan ke AI</button>
+        <button class="btn danger" id="dh-stop-btn" type="button">Berhenti</button>
       </div>
     `;
 
@@ -135,10 +135,10 @@
     const root = ensureMounted();
     const takeover = state.mode === "takeover";
     const navLang = (navigator.language || "").toLowerCase();
-    const lang = state.lang === "en" || state.lang === "zh" || state.lang === "id"
+    const lang = state.lang === "en" || state.lang === "id"
       ? state.lang
       : navLang.startsWith("zh")
-        ? "zh"
+        ? "id"
         : "id";
     const isEn = lang === "en";
     const isId = lang === "id";
@@ -158,15 +158,15 @@
           ? "AI dijeda — ambil alih langsung di halaman"
           : isEn
             ? "AI paused — take over directly in the page"
-            : "已暂停 AI，你可直接操作页面"
+            : "AI dijeda — ambil alih langsung di halaman"
         : isId
           ? "DL Akun Manager sedang mengendalikan halaman…"
           : isEn
             ? "DL Akun Manager controlling page…"
-            : "DL Akun Manager 正在操控…");
-    takeBtn.textContent = isId ? "Ambil Alih" : isEn ? "Take Over" : "人工接管";
-    resBtn.textContent = isId ? "Serahkan ke AI" : isEn ? "Hand Back to AI" : "交还 AI 继续";
-    stopBtn.textContent = isId ? "Berhenti" : isEn ? "Stop" : "停止";
+            : "DL Akun Manager sedang mengendalikan halaman…");
+    takeBtn.textContent = isId ? "Ambil Alih" : "Take Over";
+    resBtn.textContent = isId ? "Serahkan ke AI" : "Hand Back to AI";
+    stopBtn.textContent = isId ? "Berhenti" : "Stop";
     takeBtn.style.display = takeover ? "none" : "inline-block";
     resBtn.style.display = takeover ? "inline-block" : "none";
   }
@@ -182,5 +182,5 @@
     }
   }
 
-  window.__diehaoOverlay = { show, hide };
+  window.__dlAkunManagerOverlay = { show, hide };
 })();

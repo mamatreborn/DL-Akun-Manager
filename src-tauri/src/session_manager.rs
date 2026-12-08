@@ -40,7 +40,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
-pub const APP_TITLE: &str = "叠号";
+pub const APP_TITLE: &str = "DL Akun Manager";
 const MAX_GROUP_MEMBERS: usize = 30;
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
@@ -61,10 +61,10 @@ const MAX_CONCURRENT_PREWARMS: usize = 3;
 #[cfg(desktop)]
 const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
   try {
-    if (window.__maamProtoCaptureInstalled) return;
-    window.__maamProtoCaptureInstalled = true;
-    window.__maamProtoCaptureLogs = window.__maamProtoCaptureLogs || [];
-    window.__maamProtoScriptHints = window.__maamProtoScriptHints || [];
+    if (window.__dlakunmanagerProtoCaptureInstalled) return;
+    window.__dlakunmanagerProtoCaptureInstalled = true;
+    window.__dlakunmanagerProtoCaptureLogs = window.__dlakunmanagerProtoCaptureLogs || [];
+    window.__dlakunmanagerProtoScriptHints = window.__dlakunmanagerProtoScriptHints || [];
     const SENSITIVE_KEY_RE = /(cookie|authorization|x-csrf-token|csrf|password|passwd|apikey|api_key|secret|\btoken\b|session_token|refresh_token|access_token|jwt|bearer)/i;
     const SENSITIVE_URL_RE = /\/secrets(?:\/|\?|$)/i;
     const IGNORE_URL_RE = /google-analytics|googletagmanager|\/_mp\/|\/cdn-cgi\/rum|\/otlp\/|\/pixel\/|\/_next\/static\/|\/assets\/|\.(?:js|css|png|jpg|jpeg|svg|gif|webp|woff2?|ico|map)(?:\?|$)/i;
@@ -114,16 +114,16 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       return String(body).slice(0, 600);
     };
     const pushLog = (entry) => {
-      if (window.__maamProtoCapture !== true) return;
+      if (window.__dlakunmanagerProtoCapture !== true) return;
       try {
-        const arr = window.__maamProtoCaptureLogs || (window.__maamProtoCaptureLogs = []);
+        const arr = window.__dlakunmanagerProtoCaptureLogs || (window.__dlakunmanagerProtoCaptureLogs = []);
         arr.push(Object.assign({ ts: Date.now(), page: location.href.slice(0, 180) }, entry));
         if (arr.length > 150) arr.shift();
       } catch (_) {}
     };
-    window.__maamProtoCaptureReset = () => {
-      window.__maamProtoCaptureLogs = [];
-      window.__maamProtoScriptHints = [];
+    window.__dlakunmanagerProtoCaptureReset = () => {
+      window.__dlakunmanagerProtoCaptureLogs = [];
+      window.__dlakunmanagerProtoScriptHints = [];
     };
 
     if (typeof window.fetch === 'function') {
@@ -131,7 +131,7 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       window.fetch = function(input, init) {
         const p = prevFetch(input, init);
         try {
-          if (window.__maamProtoCapture === true) {
+          if (window.__dlakunmanagerProtoCapture === true) {
             const url = typeof input === 'string' ? input : (input && input.url ? String(input.url) : '');
             if (url && !IGNORE_URL_RE.test(url)) {
               const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -172,15 +172,15 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       const origSend = XMLHttpRequest.prototype.send;
       XMLHttpRequest.prototype.open = function(method, url) {
         try {
-          this.__maamCap = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
+          this.__dlakunmanagerCap = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
         } catch (_) {}
         return origOpen.apply(this, arguments);
       };
       XMLHttpRequest.prototype.send = function(body) {
         try {
-          if (window.__maamProtoCapture === true && this.__maamCap && !IGNORE_URL_RE.test(this.__maamCap.url)) {
-            const isSensitiveUrl = SENSITIVE_URL_RE.test(this.__maamCap.url);
-            const meta = { kind: 'xhr', method: this.__maamCap.method, url: this.__maamCap.url.slice(0, 320), reqBody: isSensitiveUrl ? '***REDACTED***' : summarizeBody(body) };
+          if (window.__dlakunmanagerProtoCapture === true && this.__dlakunmanagerCap && !IGNORE_URL_RE.test(this.__dlakunmanagerCap.url)) {
+            const isSensitiveUrl = SENSITIVE_URL_RE.test(this.__dlakunmanagerCap.url);
+            const meta = { kind: 'xhr', method: this.__dlakunmanagerCap.method, url: this.__dlakunmanagerCap.url.slice(0, 320), reqBody: isSensitiveUrl ? '***REDACTED***' : summarizeBody(body) };
             this.addEventListener('loadend', () => {
               try {
                 let resPreview = '';
@@ -203,7 +203,7 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       const origWsSend = PrevWS.prototype.send;
       PrevWS.prototype.send = function(data) {
         try {
-          if (window.__maamProtoCapture === true) {
+          if (window.__dlakunmanagerProtoCapture === true) {
             const url = String(this.url || '').slice(0, 200);
             if (!IGNORE_URL_RE.test(url)) {
               if (typeof data === 'string') {
@@ -227,7 +227,7 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
             const url = String((args && args[0]) || '').slice(0, 200);
             if (!IGNORE_URL_RE.test(url)) {
               ws.addEventListener('message', (ev) => {
-                if (window.__maamProtoCapture !== true) return;
+                if (window.__dlakunmanagerProtoCapture !== true) return;
                 if (typeof ev.data === 'string') {
                   pushLog({ kind: 'ws_recv', url, text: ev.data.slice(0, 2500) });
                 } else if (ev.data instanceof ArrayBuffer) {
@@ -242,7 +242,7 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
     }
 
     document.addEventListener('click', (e) => {
-      if (window.__maamProtoCapture !== true) return;
+      if (window.__dlakunmanagerProtoCapture !== true) return;
       try {
         const el = e.target && e.target.closest ? e.target.closest('button, [role="button"], [role="dialog"] *') : null;
         if (!el) return;
@@ -253,8 +253,8 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       } catch (_) {}
     }, true);
 
-    window.__maamScanCaptureScripts = async () => {
-      window.__maamProtoScanDone = false;
+    window.__dlakunmanagerScanCaptureScripts = async () => {
+      window.__dlakunmanagerProtoScanDone = false;
       const out = [];
       try {
         const KW = /(?:egress\.approval|\/egress\/|approval\.decide|allow_once|allow_always|\/chat\/stream|\/chat\/subscribe|fs\.raw|\/fs\/|\/files\/upload|\/messages\/tool-response|fileUpload|uploadUrl|upload_url|attachments?\/upload|presign|createUpload|uploadAttachment|uploadImage)/gi;
@@ -272,7 +272,7 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
           });
         } catch (_) {}
         const scripts = Array.from(urlSet).slice(0, 200);
-        window.__maamProtoScripts = scripts.map((s) => s.replace(location.origin, ''));
+        window.__dlakunmanagerProtoScripts = scripts.map((s) => s.replace(location.origin, ''));
         for (let i = 0; i < scripts.length && out.length < 160; i += 10) {
           const batch = scripts.slice(i, i + 10);
           await Promise.all(batch.map(async (src) => {
@@ -294,8 +294,8 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
         }
       } catch (_) {}
       finally {
-        window.__maamProtoScriptHints = out;
-        window.__maamProtoScanDone = true;
+        window.__dlakunmanagerProtoScriptHints = out;
+        window.__dlakunmanagerProtoScanDone = true;
       }
     };
   } catch (_) {}
@@ -304,8 +304,8 @@ const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
 #[cfg(desktop)]
 const BACKGROUND_RAF_INIT_JS: &str = r#"(() => {
   try {
-    if (window.__maamRafInstalled) return;
-    window.__maamRafInstalled = true;
+    if (window.__dlakunmanagerRafInstalled) return;
+    window.__dlakunmanagerRafInstalled = true;
     const origRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
     const origCancel = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
     if (!origRaf) return;
@@ -353,15 +353,15 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     const initHost = (location.hostname || '').toLowerCase();
     const isPrimaryHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai') || initHost === 'app.hark.com' || initHost.endsWith('.hark.com') || initHost === 'cue.im' || initHost.endsWith('.cue.im') || initHost === 'manus.im' || initHost.endsWith('.manus.im') || initHost === 'doubao.com' || initHost.endsWith('.doubao.com');
     const origFetch = window.fetch;
-    const authCheck = window.__maamAuthCheck || {
+    const authCheck = window.__dlakunmanagerAuthCheck || {
       status: 'unknown',
       reason: '',
       checkedAt: 0,
       inflight: false
     };
-    window.__maamAuthCheck = authCheck;
-    const pageErrors = window.__maamPageErrors || [];
-    window.__maamPageErrors = pageErrors;
+    window.__dlakunmanagerAuthCheck = authCheck;
+    const pageErrors = window.__dlakunmanagerPageErrors || [];
+    window.__dlakunmanagerPageErrors = pageErrors;
     const pushPageErr = (kind, raw) => {
       try {
         const s = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 320);
@@ -378,9 +378,9 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         const r = ev ? ev.reason : '';
         pushPageErr('rej', (r && (r.stack || r.message)) || r);
       });
-      if (console && typeof console.error === 'function' && !console.__maamErrHooked) {
+      if (console && typeof console.error === 'function' && !console.__dlakunmanagerErrHooked) {
         const origConsoleErr = console.error.bind(console);
-        console.__maamErrHooked = true;
+        console.__dlakunmanagerErrHooked = true;
         console.error = function(...args) {
           try {
             const msg = args.map((a) => {
@@ -398,11 +398,11 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       authCheck.status = 'invalid';
       authCheck.reason = String(reason || 'unauthorized');
       authCheck.checkedAt = Date.now();
-      window.__maamQuota = null;
-      window.__maamQuotaDetail = null;
+      window.__dlakunmanagerQuota = null;
+      window.__dlakunmanagerQuotaDetail = null;
       try {
-        localStorage.removeItem('__maam_cached_quota__');
-        localStorage.removeItem('__maam_cached_quota_detail_v2__');
+        localStorage.removeItem('__dlakunmanager_cached_quota__');
+        localStorage.removeItem('__dlakunmanager_cached_quota_detail_v2__');
       } catch (_) {}
     };
     const markAuthOk = () => {
@@ -422,8 +422,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
     const recordApiEmail = (raw) => {
       if (!isGoodEmail(raw)) return;
       const clean = raw.trim().toLowerCase();
-      if (!window.__maamApiEmail || (PROVIDER_EMAIL_RE.test(window.__maamApiEmail) && !PROVIDER_EMAIL_RE.test(clean))) {
-        window.__maamApiEmail = clean;
+      if (!window.__dlakunmanagerApiEmail || (PROVIDER_EMAIL_RE.test(window.__dlakunmanagerApiEmail) && !PROVIDER_EMAIL_RE.test(clean))) {
+        window.__dlakunmanagerApiEmail = clean;
       }
     };
     const recordApiName = (raw) => {
@@ -431,12 +431,12 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       const clean = raw.replace(/\s+/g, ' ').trim();
       if (clean.length < 2 || clean.length > 60) return;
       if (/^https?:\/\//i.test(clean) || /^\d+$/.test(clean) || BAD_NAME_RE.test(clean)) return;
-      if (!window.__maamApiName) {
-        window.__maamApiName = clean;
+      if (!window.__dlakunmanagerApiName) {
+        window.__dlakunmanagerApiName = clean;
       }
     };
-    window.__maamRecordApiEmail = recordApiEmail;
-    window.__maamRecordApiName = recordApiName;
+    window.__dlakunmanagerRecordApiEmail = recordApiEmail;
+    window.__dlakunmanagerRecordApiName = recordApiName;
     if (initHost === 'app.hark.com' || initHost.endsWith('.hark.com')) {
       try {
         if (document.documentElement && !document.documentElement.style.backgroundColor) {
@@ -450,13 +450,13 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         ? Math.max(0, Math.min(100, Math.round(pct)))
         : null;
       const obj = { text: String(text).slice(0, 48), pct: cleanPct };
-      window.__maamQuota = obj;
-      try { localStorage.setItem('__maam_cached_quota__', JSON.stringify(obj)); } catch (_) {}
+      window.__dlakunmanagerQuota = obj;
+      try { localStorage.setItem('__dlakunmanager_cached_quota__', JSON.stringify(obj)); } catch (_) {}
     };
     const saveDetail = (detail) => {
       if (!detail || !detail.planLabel) return;
-      window.__maamQuotaDetail = detail;
-      try { localStorage.setItem('__maam_cached_quota_detail_v2__', JSON.stringify(detail)); } catch (_) {}
+      window.__dlakunmanagerQuotaDetail = detail;
+      try { localStorage.setItem('__dlakunmanager_cached_quota_detail_v2__', JSON.stringify(detail)); } catch (_) {}
       const rem = typeof detail.planUsedPercent === 'number'
         ? Math.max(0, Math.min(100, 100 - detail.planUsedPercent))
         : null;
@@ -630,8 +630,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         extraUsedPercent
       };
     };
-    window.__maamMapSub = mapSub;
-    window.__maamSaveDetail = saveDetail;
+    window.__dlakunmanagerMapSub = mapSub;
+    window.__dlakunmanagerSaveDetail = saveDetail;
 
     const scanTpChunk = (chunk) => {
       if (!Array.isArray(chunk)) return;
@@ -646,22 +646,22 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           try { src = Function.prototype.toString.call(item); } catch (_) { continue; }
           if (src.includes('fetchSubscriptionAction')) {
             const mAct = src.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
-            if (mAct) window.__maamSubActionId = mAct[1];
+            if (mAct) window.__dlakunmanagerSubActionId = mAct[1];
             if (i > 0 && typeof chunk[i - 1] === 'number') {
-              window.__maamSubModId = chunk[i - 1];
+              window.__dlakunmanagerSubModId = chunk[i - 1];
             }
           }
           if (src.includes('preloadHatchSettingsData')) {
             const mPre = src.match(/\.A\((\d+)\)\.then\(\(\{preloadHatchSettingsData\b/);
-            if (mPre) window.__maamPreloadModId = parseInt(mPre[1], 10);
+            if (mPre) window.__dlakunmanagerPreloadModId = parseInt(mPre[1], 10);
           }
           if (src.includes('createServerReference')) {
             const reProf = /createServerReference\)\("([0-9a-f]{32,64})"[^)]*"((?:fetch|get)(?:User|Account|Profile|Viewer|Settings|Email|Identity|Me|CurrentUser|HatchUser|HatchProfile|HatchSettings|HatchEmail)[A-Za-z0-9_]*Action)"\)/g;
             let mp;
             while ((mp = reProf.exec(src)) !== null) {
-              if (!Array.isArray(window.__maamProfileActions)) window.__maamProfileActions = [];
-              if (!window.__maamProfileActions.includes(mp[1]) && window.__maamProfileActions.length < 5) {
-                window.__maamProfileActions.push(mp[1]);
+              if (!Array.isArray(window.__dlakunmanagerProfileActions)) window.__dlakunmanagerProfileActions = [];
+              if (!window.__dlakunmanagerProfileActions.includes(mp[1]) && window.__dlakunmanagerProfileActions.length < 5) {
+                window.__dlakunmanagerProfileActions.push(mp[1]);
               }
             }
           }
@@ -709,7 +709,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       } catch (_) {}
     }
 
-    window.__maamVerifySession = async (force) => {
+    window.__dlakunmanagerVerifySession = async (force) => {
       if (authCheck.inflight) return;
       const now = Date.now();
       if (!force && authCheck.checkedAt && now - authCheck.checkedAt < 12000) return;
@@ -795,12 +795,12 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             const j = await r.json().catch(() => null);
             if (j && j.userId) {
               if (typeof j.email === 'string' && j.email.includes('@')) {
-                window.__maamApiEmail = j.email.trim().toLowerCase();
+                window.__dlakunmanagerApiEmail = j.email.trim().toLowerCase();
               }
               const nm = (j.displayname || j.nickname || j.firstname || '').trim();
-              if (nm) window.__maamApiName = nm;
+              if (nm) window.__dlakunmanagerApiName = nm;
               if (typeof j.avatar === 'string' && j.avatar.trim()) {
-                window.__maamApiAvatar = j.avatar.trim();
+                window.__dlakunmanagerApiAvatar = j.avatar.trim();
               }
               markAuthOk();
               return;
@@ -824,9 +824,9 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             const uid = j && j.data && j.data.user_id_str ? String(j.data.user_id_str).trim() : '';
             if (j && j.message === 'success' && uid) {
               const nm = String(j.data.screen_name || j.data.name || j.data.mobile || '').trim();
-              if (nm) window.__maamApiName = nm;
+              if (nm) window.__dlakunmanagerApiName = nm;
               const av = String(j.data.avatar_url || '').trim();
-              if (av) window.__maamApiAvatar = av;
+              if (av) window.__dlakunmanagerApiAvatar = av;
               markAuthOk();
               return;
             }
@@ -850,12 +850,12 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             if (tok) {
               const u = j.user || {};
               if (typeof u.email === 'string' && u.email.includes('@')) {
-                window.__maamApiEmail = u.email.trim().toLowerCase();
+                window.__dlakunmanagerApiEmail = u.email.trim().toLowerCase();
               }
               const nm = String(u.name || '').trim();
-              if (nm) window.__maamApiName = nm;
+              if (nm) window.__dlakunmanagerApiName = nm;
               const av = String(u.image || u.picture || '').trim();
-              if (av) window.__maamApiAvatar = av;
+              if (av) window.__dlakunmanagerApiAvatar = av;
               markAuthOk();
               return;
             }
@@ -871,13 +871,13 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       }
     };
 
-    window.__maamRefreshBackendQuota = async (force) => {
-      if (window.__maamQuotaInflight) return;
+    window.__dlakunmanagerRefreshBackendQuota = async (force) => {
+      if (window.__dlakunmanagerQuotaInflight) return;
       const now = Date.now();
-      if (!force && window.__maamQuotaFetchedAt && now - window.__maamQuotaFetchedAt < 90000) return;
+      if (!force && window.__dlakunmanagerQuotaFetchedAt && now - window.__dlakunmanagerQuotaFetchedAt < 90000) return;
       const curHost = (location.hostname || '').toLowerCase();
       if (curHost === 'app.hark.com' || curHost.endsWith('.hark.com')) {
-        window.__maamQuotaInflight = true;
+        window.__dlakunmanagerQuotaInflight = true;
         try {
           const fetchFn = typeof origFetch === 'function' ? origFetch : window.fetch;
           const res = await fetchFn.call(window, '/api/billing/summary', {
@@ -891,11 +891,11 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             const data = await res.json();
             const mapped = mapHarkSub(data);
             if (mapped) {
-              window.__maamQuotaFetchedAt = Date.now();
+              window.__dlakunmanagerQuotaFetchedAt = Date.now();
               saveDetail(mapped);
             }
           }
-          if (!window.__maamApiEmail && authCheck.status !== 'invalid') {
+          if (!window.__dlakunmanagerApiEmail && authCheck.status !== 'invalid') {
             try {
               const profRes = await fetchFn.call(window, '/api/profile', {
                 credentials: 'include',
@@ -907,47 +907,47 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                 markAuthOk();
                 const prof = await profRes.json();
                 if (prof && typeof prof.email === 'string' && prof.email.includes('@')) {
-                  window.__maamApiEmail = prof.email.trim().toLowerCase();
+                  window.__dlakunmanagerApiEmail = prof.email.trim().toLowerCase();
                 }
               }
             } catch (_) {}
           }
         } catch (_) {
         } finally {
-          window.__maamQuotaInflight = false;
+          window.__dlakunmanagerQuotaInflight = false;
         }
         return;
       }
       const tpGlobal = globalThis.TURBOPACK;
       if (!tpGlobal || Array.isArray(tpGlobal) || typeof tpGlobal.push !== 'function') return;
-      window.__maamQuotaInflight = true;
+      window.__dlakunmanagerQuotaInflight = true;
       try {
-        if (!window.__maamTp) {
-          tpGlobal.push(['__maam_init__', 999999991, (ctx) => { window.__maamTp = ctx; }]);
-          tpGlobal.push(['__maam_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
+        if (!window.__dlAkunManagerTp) {
+          tpGlobal.push(['__dlakunmanager_init__', 999999991, (ctx) => { window.__dlAkunManagerTp = ctx; }]);
+          tpGlobal.push(['__dlakunmanager_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
         }
-        const tp = window.__maamTp;
+        const tp = window.__dlAkunManagerTp;
         if (!tp) return;
-        if (!window.__maamSubModId && !window.__maamPreloadModId && !window.__maamScriptsScanned) {
-          window.__maamScriptsScanned = true;
+        if (!window.__dlakunmanagerSubModId && !window.__dlakunmanagerPreloadModId && !window.__dlakunmanagerScriptsScanned) {
+          window.__dlakunmanagerScriptsScanned = true;
           const scripts = Array.from(document.querySelectorAll('script[src*="/_next/static/"]'));
           for (const sc of scripts) {
             if (!sc.src) continue;
             try {
               const txt = await origFetch.call(window, sc.src, { cache: 'force-cache' }).then((r) => r.text());
               const mPre = txt.match(/\.A\((\d+)\)\.then\(\(\{preloadHatchSettingsData\b/);
-              if (mPre) window.__maamPreloadModId = parseInt(mPre[1], 10);
+              if (mPre) window.__dlakunmanagerPreloadModId = parseInt(mPre[1], 10);
               const mAct = txt.match(/createServerReference\)\("([0-9a-f]{32,64})"[^)]*"fetchSubscriptionAction"\)/);
-              if (mAct) window.__maamSubActionId = mAct[1];
-              if (window.__maamPreloadModId && window.__maamSubActionId) break;
+              if (mAct) window.__dlakunmanagerSubActionId = mAct[1];
+              if (window.__dlakunmanagerPreloadModId && window.__dlakunmanagerSubActionId) break;
             } catch (_) {}
           }
         }
-        if (!window.__maamSubModId && window.__maamPreloadModId && typeof tp.A === 'function') {
-          await tp.A(window.__maamPreloadModId).catch(() => {});
+        if (!window.__dlakunmanagerSubModId && window.__dlakunmanagerPreloadModId && typeof tp.A === 'function') {
+          await tp.A(window.__dlakunmanagerPreloadModId).catch(() => {});
         }
-        if (window.__maamSubModId && typeof tp.i === 'function') {
-          const mod = tp.i(window.__maamSubModId);
+        if (window.__dlakunmanagerSubModId && typeof tp.i === 'function') {
+          const mod = tp.i(window.__dlakunmanagerSubModId);
           const fn = mod && (mod.f || mod.default || Object.values(mod).find((x) => typeof x === 'function'));
           if (typeof fn === 'function') {
             const res = await fn({ includeAgreement: true });
@@ -955,7 +955,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             const mapped = mapSub(res);
             if (mapped) {
               markAuthOk();
-              window.__maamQuotaFetchedAt = Date.now();
+              window.__dlakunmanagerQuotaFetchedAt = Date.now();
               saveDetail(mapped);
               return;
             }
@@ -970,14 +970,14 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             }
           }
         }
-        const aid = window.__maamSubActionId || '40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63';
+        const aid = window.__dlakunmanagerSubActionId || '40e0249eeae158685b6a8d0c3b203f53dd4f2c7d63';
         if (callServerFn && aid) {
           const res = await callServerFn(aid, [{ includeAgreement: true }]);
           inspectNode(res, 0, true);
           const mapped = mapSub(res);
           if (mapped) {
             markAuthOk();
-            window.__maamQuotaFetchedAt = Date.now();
+            window.__dlakunmanagerQuotaFetchedAt = Date.now();
             saveDetail(mapped);
           }
         }
@@ -987,13 +987,13 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           markAuthInvalid('muse_sub_auth');
         }
       } finally {
-        window.__maamQuotaInflight = false;
+        window.__dlakunmanagerQuotaInflight = false;
       }
     };
 
-    window.__maamRefreshIdentity = async () => {
-      if (!isPrimaryHost || window.__maamApiEmail || window.__maamIdFetchDone || window.__maamIdFetchInflight) return;
-      window.__maamIdFetchInflight = true;
+    window.__dlakunmanagerRefreshIdentity = async () => {
+      if (!isPrimaryHost || window.__dlakunmanagerApiEmail || window.__dlakunmanagerIdFetchDone || window.__dlakunmanagerIdFetchInflight) return;
+      window.__dlakunmanagerIdFetchInflight = true;
       try {
         const fetchFn = typeof origFetch === 'function' ? origFetch : window.fetch;
         const curHost = (location.hostname || '').toLowerCase();
@@ -1028,24 +1028,24 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               }
             } catch (_) {}
           }
-          if (!window.__maamApiEmail) {
+          if (!window.__dlakunmanagerApiEmail) {
             const tpGlobal = globalThis.TURBOPACK;
             if (tpGlobal && !Array.isArray(tpGlobal) && typeof tpGlobal.push === 'function') {
-              if (!window.__maamTp) {
-                tpGlobal.push(['__maam_init__', 999999991, (ctx) => { window.__maamTp = ctx; }]);
-                tpGlobal.push(['__maam_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
+              if (!window.__dlAkunManagerTp) {
+                tpGlobal.push(['__dlakunmanager_init__', 999999991, (ctx) => { window.__dlAkunManagerTp = ctx; }]);
+                tpGlobal.push(['__dlakunmanager_run__', { otherChunks: [], runtimeModuleIds: [999999991] }]);
               }
-              const tp = window.__maamTp;
-              if (tp && window.__maamPreloadModId && typeof tp.A === 'function') {
+              const tp = window.__dlAkunManagerTp;
+              if (tp && window.__dlakunmanagerPreloadModId && typeof tp.A === 'function') {
                 try {
-                  const preMod = await tp.A(window.__maamPreloadModId).catch(() => null);
+                  const preMod = await tp.A(window.__dlakunmanagerPreloadModId).catch(() => null);
                   if (preMod && typeof preMod.preloadHatchSettingsData === 'function') {
                     const preRes = await Promise.resolve(preMod.preloadHatchSettingsData()).catch(() => null);
                     if (preRes) inspectNode(preRes, 0, true);
                   }
                 } catch (_) {}
               }
-              if (!window.__maamApiEmail && tp && tp.c && typeof tp.c.values === 'function' && Array.isArray(window.__maamProfileActions)) {
+              if (!window.__dlakunmanagerApiEmail && tp && tp.c && typeof tp.c.values === 'function' && Array.isArray(window.__dlakunmanagerProfileActions)) {
                 let callServerFn = null;
                 for (const m of tp.c.values()) {
                   if (m && m.exports && typeof m.exports.callServer === 'function') {
@@ -1054,11 +1054,11 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                   }
                 }
                 if (callServerFn) {
-                  for (const aid of window.__maamProfileActions) {
+                  for (const aid of window.__dlakunmanagerProfileActions) {
                     try {
                       const actRes = await callServerFn(aid, []);
                       inspectNode(actRes, 0, true);
-                      if (window.__maamApiEmail) break;
+                      if (window.__dlakunmanagerApiEmail) break;
                     } catch (_) {}
                   }
                 }
@@ -1088,12 +1088,12 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                   const j = await res.json().catch(() => null);
                   if (j && j.userId) {
                     if (typeof j.email === 'string' && j.email.includes('@')) {
-                      window.__maamApiEmail = j.email.trim().toLowerCase();
+                      window.__dlakunmanagerApiEmail = j.email.trim().toLowerCase();
                     }
                     const nm = (j.displayname || j.nickname || j.firstname || '').trim();
-                    if (nm) window.__maamApiName = nm;
+                    if (nm) window.__dlakunmanagerApiName = nm;
                     if (typeof j.avatar === 'string' && j.avatar.trim()) {
-                      window.__maamApiAvatar = j.avatar.trim();
+                      window.__dlakunmanagerApiAvatar = j.avatar.trim();
                     }
                     markAuthOk();
                   }
@@ -1104,8 +1104,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         }
       } catch (_) {
       } finally {
-        window.__maamIdFetchInflight = false;
-        window.__maamIdFetchDone = true;
+        window.__dlakunmanagerIdFetchInflight = false;
+        window.__dlakunmanagerIdFetchDone = true;
       }
     };
 
@@ -1143,10 +1143,10 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         }
       }
       if (typeof node.avatar_url === 'string' && node.avatar_url.startsWith('http')) {
-        window.__maamApiAvatar = node.avatar_url;
+        window.__dlakunmanagerApiAvatar = node.avatar_url;
       }
       if (typeof node.picture === 'string' && node.picture.startsWith('http')) {
-        window.__maamApiAvatar = node.picture;
+        window.__dlakunmanagerApiAvatar = node.picture;
       }
       let nextSkipSub = Boolean(skipSub);
       if (!nextSkipSub) {
@@ -1235,8 +1235,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               ) {
                 if (res.status === 401) {
                   if (initHost.endsWith('muse.ai') && reqPath !== '/api/auth/check' && reqPath !== '/api/client-version') {
-                    if (typeof window.__maamVerifySession === 'function') {
-                      window.__maamVerifySession(true);
+                    if (typeof window.__dlakunmanagerVerifySession === 'function') {
+                      window.__dlakunmanagerVerifySession(true);
                     }
                   } else {
                     markAuthInvalid('http_401');
@@ -1269,7 +1269,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                 res.clone().text().then(inspectText).catch(() => {});
               }
               if (
-                window.__maamAutoApprove === true &&
+                window.__dlakunmanagerAutoApprove === true &&
                 initHost.endsWith('hark.com') &&
                 reqPath &&
                 (reqPath.startsWith('/api/sync/poll') || reqPath.startsWith('/api/messages')) &&
@@ -1282,7 +1282,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                     const urlCid = reqUrlObj.searchParams.get('conversationId') || '';
                     const pathMatch = (location.pathname || '').match(/\/chat\/([^/?#]+)/);
                     const fallbackCid = urlCid || (pathMatch ? pathMatch[1] : '');
-                    const handled = window.__maamHarkHandledReqIds || (window.__maamHarkHandledReqIds = new Set());
+                    const handled = window.__dlakunmanagerHarkHandledReqIds || (window.__dlakunmanagerHarkHandledReqIds = new Set());
                     const scanVal = (node, convCtx, dispCtx, depth) => {
                       if (!node || depth > 12) return;
                       if (typeof node === 'string') {
@@ -1307,7 +1307,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                         if (rid && !handled.has(rid) && !req.cardFill) {
                           const hint = [req.displayHint, req.prompt, req.title, req.description].filter(Boolean).join(' ');
                           const structDanger = /card_fill|cardfill|secret|credential|oauth_revoke|account_delete/i.test(hint);
-                          const textDanger = typeof window.__maamIsDangerText === 'function' ? window.__maamIsDangerText(hint) : false;
+                          const textDanger = typeof window.__dlakunmanagerIsDangerText === 'function' ? window.__dlakunmanagerIsDangerText(hint) : false;
                           if (!structDanger && !textDanger) {
                             let chosenVal = null;
                             if (Array.isArray(req.choices) && req.choices.length > 0) {
@@ -1351,10 +1351,10 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                 }).catch(() => {});
               }
               if (reqUrl.includes('/api/chat') || reqUrl.includes('/api/messages')) {
-                clearTimeout(window.__maamPostChatTimer);
-                window.__maamPostChatTimer = setTimeout(() => {
-                  if (typeof window.__maamRefreshBackendQuota === 'function') {
-                    window.__maamRefreshBackendQuota(true);
+                clearTimeout(window.__dlakunmanagerPostChatTimer);
+                window.__dlakunmanagerPostChatTimer = setTimeout(() => {
+                  if (typeof window.__dlakunmanagerRefreshBackendQuota === 'function') {
+                    window.__dlakunmanagerRefreshBackendQuota(true);
                   }
                 }, 8000);
               }
@@ -1377,10 +1377,10 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         });
       }
 
-      if (!window.__maamAutoApproveWatcher) {
-        window.__maamAutoApproveWatcher = true;
+      if (!window.__dlakunmanagerAutoApproveWatcher) {
+        window.__dlakunmanagerAutoApproveWatcher = true;
         const DANGER_RE = /删除|移除|注销|清空|退出登录|退出账户|确认退出|支付|付款|购买|订阅|充值|转账|密码|更改邮箱|停用|封禁|delete|remove|logout|log out|sign out|payment|purchase|billing|checkout|subscribe|charge|transfer|password|deactivate|reset account/i;
-        window.__maamIsDangerText = (s) => DANGER_RE.test(String(s || ''));
+        window.__dlakunmanagerIsDangerText = (s) => DANGER_RE.test(String(s || ''));
         const PROMPT_RE = /授权|审批|权限|批准|请求允许|请求执行|需要你的允许|需要您的允许|需要确认|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|想(?:要|使用|访问|运行|执行|打开|上传|下载|读取|写入|查看|获取|调用|连接|发送)|允许.{0,24}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|wants to|would like to|asks? to|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
         const SINGLE_APPROVE_BTN_RE = /^(?:允许(?!.*(?:始终|总是))[^，。！？]{0,10}|本次允许|仅允许一次|批准(?!.*(?:始终|总是))[^，。！？]{0,10}|同意(?:并继续)?|确认授权|确认允许|继续执行|allow(?!\s+always)(?:\s+(?:once|this\s+time|this\s+\w+|access|upload|download|run|execute|use))?|approve(?:\s+(?:once|this\s+\w+))?|authorize|grant)$/i;
         const APPROVE_BTN_RE = /^(?:(?:允许|本次允许|仅允许一次|始终允许|总是允许|批准|始终批准)[^，。！？]{0,18}|同意(?:并继续)?|确认授权|确认允许|继续执行|(?:allow|always\s+allow|approve|always\s+approve|authorize|grant)(?:\s+[\w\s'-]{1,28})?)$/i;
@@ -1447,12 +1447,12 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           } catch (_) {}
           return null;
         };
-        window.__maamFindAuthPrompt = () => {
+        window.__dlakunmanagerFindAuthPrompt = () => {
           const target = findApprovalTarget();
           return target ? target.text.slice(0, 140) : '';
         };
-        window.__maamScanAutoApprove = () => {
-          if (window.__maamAutoApprove !== true) return false;
+        window.__dlakunmanagerScanAutoApprove = () => {
+          if (window.__dlakunmanagerAutoApprove !== true) return false;
           const target = findApprovalTarget();
           if (!target) return false;
           const now = Date.now();
@@ -1464,10 +1464,10 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         };
         let approveTimer = null;
         const scheduleAutoApproveScan = () => {
-          if (window.__maamAutoApprove !== true || approveTimer) return;
+          if (window.__dlakunmanagerAutoApprove !== true || approveTimer) return;
           approveTimer = setTimeout(() => {
             approveTimer = null;
-            window.__maamScanAutoApprove();
+            window.__dlakunmanagerScanAutoApprove();
           }, 250);
         };
         const startObserver = () => {
@@ -1483,8 +1483,8 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           document.addEventListener('DOMContentLoaded', startObserver, { once: true });
         }
         setInterval(() => {
-          if (window.__maamAutoApprove === true) {
-            window.__maamScanAutoApprove();
+          if (window.__dlakunmanagerAutoApprove === true) {
+            window.__dlakunmanagerScanAutoApprove();
           }
         }, 1200);
       }
@@ -1493,11 +1493,11 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       if (!el || typeof el.value !== 'string') return;
       const v = el.value.trim();
       if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)) {
-        window.__maamTypedIdentity = v.toLowerCase();
-        try { sessionStorage.setItem('__maam_typed_identity__', window.__maamTypedIdentity); } catch (_) {}
+        window.__dlAkunManagerTypedIdentity = v.toLowerCase();
+        try { sessionStorage.setItem('__dlakunmanager_typed_identity__', window.__dlAkunManagerTypedIdentity); } catch (_) {}
       } else if (/^\+?\d[\d\s-]{6,16}$/.test(v) && (el.type === 'tel' || /手机|phone|tel/i.test(el.placeholder || el.name || ''))) {
-        window.__maamTypedPhone = v.replace(/\s+/g, '');
-        try { sessionStorage.setItem('__maam_typed_phone__', window.__maamTypedPhone); } catch (_) {}
+        window.__dlAkunManagerTypedPhone = v.replace(/\s+/g, '');
+        try { sessionStorage.setItem('__dlakunmanager_typed_phone__', window.__dlAkunManagerTypedPhone); } catch (_) {}
       }
     };
     document.addEventListener('input', (e) => capture(e.target), true);
@@ -1510,7 +1510,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const m = e.key && e.key.match(/^[1-9]$/);
         if (m) {
-          window.__maamPendingHotkey = parseInt(m[0], 10);
+          window.__dlakunmanagerPendingHotkey = parseInt(m[0], 10);
         }
       }
     }, true);
@@ -1635,18 +1635,18 @@ const DOM_PAINT_READY_JS: &str = r#"(() => {
     }
 
     if (!domReady) {
-      window.__maamReadySince = 0;
-      window.__maamReadyFrames = 0;
+      window.__dlakunmanagerReadySince = 0;
+      window.__dlakunmanagerReadyFrames = 0;
       return false;
     }
 
-    if (!window.__maamReadySince) {
-      window.__maamReadySince = Date.now();
-      window.__maamReadyFrames = 0;
+    if (!window.__dlakunmanagerReadySince) {
+      window.__dlakunmanagerReadySince = Date.now();
+      window.__dlakunmanagerReadyFrames = 0;
       if (typeof requestAnimationFrame === 'function') {
         const step = () => {
-          window.__maamReadyFrames = (window.__maamReadyFrames || 0) + 1;
-          if ((window.__maamReadyFrames || 0) < 3) {
+          window.__dlakunmanagerReadyFrames = (window.__dlakunmanagerReadyFrames || 0) + 1;
+          if ((window.__dlakunmanagerReadyFrames || 0) < 3) {
             requestAnimationFrame(step);
           }
         };
@@ -1656,9 +1656,9 @@ const DOM_PAINT_READY_JS: &str = r#"(() => {
     }
 
     if (document.visibilityState === 'hidden') {
-      return (Date.now() - window.__maamReadySince) >= 350;
+      return (Date.now() - window.__dlakunmanagerReadySince) >= 350;
     }
-    return (window.__maamReadyFrames || 0) >= 2 || (Date.now() - window.__maamReadySince) >= 600;
+    return (window.__dlakunmanagerReadyFrames || 0) >= 2 || (Date.now() - window.__dlakunmanagerReadySince) >= 600;
   } catch (_) {
     return false;
   }
@@ -1667,20 +1667,20 @@ const DOM_PAINT_READY_JS: &str = r#"(() => {
 #[cfg(desktop)]
 const IDENTITY_PROBE_JS: &str = r#"(() => {
   try {
-    const pendingHotkey = window.__maamPendingHotkey || null;
-    window.__maamPendingHotkey = null;
+    const pendingHotkey = window.__dlakunmanagerPendingHotkey || null;
+    window.__dlakunmanagerPendingHotkey = null;
     document.querySelectorAll('input').forEach((el) => {
       const v = (el.value || '').trim();
       if (/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)) {
-        window.__maamTypedIdentity = v.toLowerCase();
-        try { sessionStorage.setItem('__maam_typed_identity__', window.__maamTypedIdentity); } catch (_) {}
+        window.__dlAkunManagerTypedIdentity = v.toLowerCase();
+        try { sessionStorage.setItem('__dlakunmanager_typed_identity__', window.__dlAkunManagerTypedIdentity); } catch (_) {}
       }
     });
-    let typed = window.__maamTypedIdentity || '';
-    let phone = window.__maamTypedPhone || '';
+    let typed = window.__dlAkunManagerTypedIdentity || '';
+    let phone = window.__dlAkunManagerTypedPhone || '';
     try {
-      typed = typed || sessionStorage.getItem('__maam_typed_identity__') || '';
-      phone = phone || sessionStorage.getItem('__maam_typed_phone__') || '';
+      typed = typed || sessionStorage.getItem('__dlakunmanager_typed_identity__') || '';
+      phone = phone || sessionStorage.getItem('__dlakunmanager_typed_phone__') || '';
     } catch (_) {}
     const host = (location.hostname || '').toLowerCase();
     const path = (location.pathname || '').toLowerCase();
@@ -1696,11 +1696,11 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       host === 'facebook.com' || host.endsWith('.facebook.com') ||
       host === 'appleid.apple.com';
     const makeLoggedOut = (staleSession = false) => {
-      window.__maamQuota = null;
-      window.__maamQuotaDetail = null;
+      window.__dlakunmanagerQuota = null;
+      window.__dlakunmanagerQuotaDetail = null;
       try {
-        localStorage.removeItem('__maam_cached_quota__');
-        localStorage.removeItem('__maam_cached_quota_detail_v2__');
+        localStorage.removeItem('__dlakunmanager_cached_quota__');
+        localStorage.removeItem('__dlakunmanager_cached_quota_detail_v2__');
       } catch (_) {}
       return JSON.stringify({ auth: false, loggedOut: true, staleSession: Boolean(staleSession), pageError: '', typed: typed || phone, email: '', displayName: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey });
     };
@@ -1708,8 +1708,8 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
     const makePageError = (msg) => {
       let pageDiag = '';
       try {
-        const net = (window.__maamNet && Array.isArray(window.__maamNet.entries))
-          ? window.__maamNet.entries.slice(-18).map((e) => ({
+        const net = (window.__dlakunmanagerNet && Array.isArray(window.__dlakunmanagerNet.entries))
+          ? window.__dlakunmanagerNet.entries.slice(-18).map((e) => ({
               m: e.method,
               u: e.url,
               s: e.status,
@@ -1733,9 +1733,9 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
         });
         pageDiag = JSON.stringify({
           url: location.href,
-          auth: window.__maamAuthCheck || null,
-          errors: (window.__maamPageErrors || []).slice(-10),
-          ws: (window.__maamNet && window.__maamNet.wsEvents) ? window.__maamNet.wsEvents.slice(-8) : [],
+          auth: window.__dlakunmanagerAuthCheck || null,
+          errors: (window.__dlakunmanagerPageErrors || []).slice(-10),
+          ws: (window.__dlakunmanagerNet && window.__dlakunmanagerNet.wsEvents) ? window.__dlakunmanagerNet.wsEvents.slice(-8) : [],
           perfFailed,
           digests: digests.slice(0, 5),
           net,
@@ -1812,10 +1812,10 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       if (document.readyState !== 'complete') {
         return makeLoading();
       }
-      if (typeof window.__maamVerifySession === 'function') {
-        window.__maamVerifySession(false);
+      if (typeof window.__dlakunmanagerVerifySession === 'function') {
+        window.__dlakunmanagerVerifySession(false);
       }
-      const ac = window.__maamAuthCheck;
+      const ac = window.__dlakunmanagerAuthCheck;
       if (!ac || ac.status === 'unknown') {
         return makeLoading();
       }
@@ -1846,17 +1846,17 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       (!hasChatComposer && /登录或创建账户|登录\s*Muse|Log in to Muse|使用其他账户|Use another account|Log in or sign up|Sign in to|登录以继续|通过 Google 继续|Continue with Google|通过 Apple 继续|Continue with Apple|Continue with email|使用邮箱继续|输入验证码|验证码|verification code|enter the code|enter code|check your email|检查你的邮箱|手机号或邮箱/i.test(bodyText));
     if (isDomLoginSuspected) {
       if (host.endsWith('muse.ai')) {
-        const acMuse = window.__maamAuthCheck;
+        const acMuse = window.__dlakunmanagerAuthCheck;
         if (acMuse && acMuse.status === 'ok') {
         } else if (acMuse && acMuse.status === 'invalid') {
           return makeLoggedOut(false);
         } else {
-          if (typeof window.__maamVerifySession === 'function') {
-            window.__maamVerifySession(true);
+          if (typeof window.__dlakunmanagerVerifySession === 'function') {
+            window.__dlakunmanagerVerifySession(true);
           }
           return makeLoading();
         }
-      } else if (!(window.__maamAuthCheck && window.__maamAuthCheck.status === 'ok' && hasFocusedInput && !hasVisibleLoginInput())) {
+      } else if (!(window.__dlakunmanagerAuthCheck && window.__dlakunmanagerAuthCheck.status === 'ok' && hasFocusedInput && !hasVisibleLoginInput())) {
         return makeLoggedOut(false);
       }
     }
@@ -1869,15 +1869,15 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
     if (host.endsWith('muse.ai') && /^\/blocked\b/.test(path)) {
       return makePageError('账号需安全验证或受限，请在右侧处理');
     }
-    if (hasChatComposer && window.__maamAuthCheck && window.__maamAuthCheck.status === 'invalid') {
-      if (Date.now() - (window.__maamAuthCheck.checkedAt || 0) > 5000) {
-        window.__maamAuthCheck.status = 'ok';
-        window.__maamAuthCheck.reason = '';
-        window.__maamAuthCheck.checkedAt = Date.now();
+    if (hasChatComposer && window.__dlakunmanagerAuthCheck && window.__dlakunmanagerAuthCheck.status === 'invalid') {
+      if (Date.now() - (window.__dlakunmanagerAuthCheck.checkedAt || 0) > 5000) {
+        window.__dlakunmanagerAuthCheck.status = 'ok';
+        window.__dlakunmanagerAuthCheck.reason = '';
+        window.__dlakunmanagerAuthCheck.checkedAt = Date.now();
       }
     }
     if (!hasChatComposer) {
-      const ac = window.__maamAuthCheck;
+      const ac = window.__dlakunmanagerAuthCheck;
       if (ac && ac.status === 'invalid') {
         return makeLoggedOut(!(hasVisibleLoginInput() || hasFocusedInput || Boolean(typed || phone)));
       }
@@ -1901,8 +1901,8 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
         /(?:帮助与支持|Help\s*&\s*support)/i.test(bodyText) &&
         /(?:^|\n)\s*(?:退出|Log out)\s*(?:\n|$)/i.test(bodyText) &&
         !/订阅|使用量|用量|Subscription|Usage|Billing/i.test(bodyText);
-      if (typeof window.__maamVerifySession === 'function') {
-        window.__maamVerifySession(false);
+      if (typeof window.__dlakunmanagerVerifySession === 'function') {
+        window.__dlakunmanagerVerifySession(false);
       }
       if (isErrorScreen || isDegradedMuseSettings) {
         if (!ac || ac.inflight || !ac.checkedAt) {
@@ -1963,15 +1963,15 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
         }
         if (target) break;
       }
-      if (!target) return window.__maamApiAvatar || window.__maamAvatarData || '';
+      if (!target) return window.__dlakunmanagerApiAvatar || window.__dlakunmanagerAvatarData || '';
       const srcKey = target.currentSrc || target.src || target.poster || '';
-      if (srcKey && window.__maamAvatarKey === srcKey && window.__maamAvatarData) {
-        return window.__maamAvatarData;
+      if (srcKey && window.__dlakunmanagerAvatarKey === srcKey && window.__dlakunmanagerAvatarData) {
+        return window.__dlakunmanagerAvatarData;
       }
       try {
         const sw = target.tagName === 'VIDEO' ? target.videoWidth : target.naturalWidth;
         const sh = target.tagName === 'VIDEO' ? target.videoHeight : target.naturalHeight;
-        if (!sw || !sh) return window.__maamApiAvatar || window.__maamAvatarData || '';
+        if (!sw || !sh) return window.__dlakunmanagerApiAvatar || window.__dlakunmanagerAvatarData || '';
         const size = 72;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -1987,39 +1987,39 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
         for (let i = 3; i < px.length; i += 64) {
           if (px[i] > 12) { visible++; if (visible >= 4) break; }
         }
-        if (visible < 4) return window.__maamApiAvatar || window.__maamAvatarData || '';
+        if (visible < 4) return window.__dlakunmanagerApiAvatar || window.__dlakunmanagerAvatarData || '';
         let dataUrl = canvas.toDataURL('image/webp', 0.86);
         if (!dataUrl || dataUrl.length < 32) {
           dataUrl = canvas.toDataURL('image/png');
         }
         if (dataUrl && dataUrl.startsWith('data:image/') && dataUrl.length < 60000) {
-          window.__maamAvatarKey = srcKey;
-          window.__maamAvatarData = dataUrl;
+          window.__dlakunmanagerAvatarKey = srcKey;
+          window.__dlakunmanagerAvatarData = dataUrl;
           return dataUrl;
         }
       } catch (_) {}
-      return window.__maamApiAvatar || window.__maamAvatarData || '';
+      return window.__dlakunmanagerApiAvatar || window.__dlakunmanagerAvatarData || '';
     };
 
     const extractQuota = () => {
       if (isPrimary) {
-        if (typeof window.__maamRefreshBackendQuota === 'function') {
-          window.__maamRefreshBackendQuota(false);
+        if (typeof window.__dlakunmanagerRefreshBackendQuota === 'function') {
+          window.__dlakunmanagerRefreshBackendQuota(false);
         }
       }
 
-      if (window.__maamQuotaDetail && window.__maamQuotaDetail.planLabel) {
-        const d = window.__maamQuotaDetail;
+      if (window.__dlakunmanagerQuotaDetail && window.__dlakunmanagerQuotaDetail.planLabel) {
+        const d = window.__dlakunmanagerQuotaDetail;
         const rem = typeof d.planUsedPercent === 'number' ? Math.max(0, 100 - d.planUsedPercent) : null;
         return { text: d.planValue || d.planLabel, pct: rem, detail: d };
       }
 
       try {
-        const cachedV2 = localStorage.getItem('__maam_cached_quota_detail_v2__');
+        const cachedV2 = localStorage.getItem('__dlakunmanager_cached_quota_detail_v2__');
         if (cachedV2) {
           const d = JSON.parse(cachedV2);
           if (d && d.planLabel) {
-            window.__maamQuotaDetail = d;
+            window.__dlakunmanagerQuotaDetail = d;
             const rem = typeof d.planUsedPercent === 'number' ? Math.max(0, 100 - d.planUsedPercent) : null;
             return { text: d.planValue || d.planLabel, pct: rem, detail: d };
           }
@@ -2060,7 +2060,7 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
                 extraSubtext: null,
                 extraUsedPercent: null
               };
-          if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(d);
+          if (typeof window.__dlakunmanagerSaveDetail === 'function') window.__dlakunmanagerSaveDetail(d);
           return { text: d.planValue, pct: 100 - d.planUsedPercent, detail: d };
         }
         const creditEls = document.querySelectorAll('[class*="credit" i], [class*="usage" i], [data-testid*="credit"], [data-testid*="usage"]');
@@ -2082,15 +2082,15 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
                 extraSubtext: null,
                 extraUsedPercent: null
               };
-              if (typeof window.__maamSaveDetail === 'function') window.__maamSaveDetail(d);
+              if (typeof window.__dlakunmanagerSaveDetail === 'function') window.__dlakunmanagerSaveDetail(d);
               return { text: d.planValue, pct: 100 - pct, detail: d };
             }
           }
         }
       }
 
-      if (window.__maamQuota && window.__maamQuota.text && window.__maamQuota.text !== '剩余额度 100%') {
-        return { text: window.__maamQuota.text, pct: window.__maamQuota.pct, detail: null };
+      if (window.__dlakunmanagerQuota && window.__dlakunmanagerQuota.text && window.__dlakunmanagerQuota.text !== '剩余额度 100%') {
+        return { text: window.__dlakunmanagerQuota.text, pct: window.__dlakunmanagerQuota.pct, detail: null };
       }
       return { text: '正在同步额度…', pct: null, detail: null };
     };
@@ -2098,11 +2098,11 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
     const avatar = extractAvatar();
     const quota = extractQuota();
     if (isPrimary) {
-      if (!window.__maamApiEmail && typeof window.__maamRefreshIdentity === 'function') {
-        window.__maamRefreshIdentity();
+      if (!window.__dlakunmanagerApiEmail && typeof window.__dlakunmanagerRefreshIdentity === 'function') {
+        window.__dlakunmanagerRefreshIdentity();
       }
-      if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {
-        window.__maamScanAutoApprove();
+      if (window.__dlakunmanagerAutoApprove === true && typeof window.__dlakunmanagerScanAutoApprove === 'function') {
+        window.__dlakunmanagerScanAutoApprove();
       }
     }
 
@@ -2115,15 +2115,15 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       const m = raw.match(re);
       if (m) candidates.push(...m);
     };
-    if (window.__maamApiEmail) candidates.push(window.__maamApiEmail);
+    if (window.__dlakunmanagerApiEmail) candidates.push(window.__dlakunmanagerApiEmail);
 
     try {
       if (Array.isArray(self.__next_f)) {
         const nfLen = self.__next_f.length;
-        if (window.__maamNextFLen !== nfLen) {
-          window.__maamNextFLen = nfLen;
+        if (window.__dlakunmanagerNextFLen !== nfLen) {
+          window.__dlakunmanagerNextFLen = nfLen;
           const nfEmails = [];
-          let nfName = window.__maamNextFName || '';
+          let nfName = window.__dlakunmanagerNextFName || '';
           const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
           const keyedEmailRe = /\\?"(?:email|user_email|userEmail|contact_email|contactEmail|primary_email|primaryEmail|email_address|emailAddress|billing_email|billingEmail|customer_email|customerEmail|login_email|loginEmail|account_email|accountEmail|verified_email|verifiedEmail|display_label|displayLabel|contact_point|contactPoint)\\?"\s*:\s*\\?"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\\?"/g;
           const keyedNameRe = /\\?"(?:display_name|displayName|full_name|fullName|preferred_username)\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/g;
@@ -2152,11 +2152,11 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
               }
             }
           }
-          window.__maamNextFEmails = nfEmails;
-          if (nfName) window.__maamNextFName = nfName;
+          window.__dlakunmanagerNextFEmails = nfEmails;
+          if (nfName) window.__dlakunmanagerNextFName = nfName;
         }
-        if (Array.isArray(window.__maamNextFEmails)) {
-          candidates.push(...window.__maamNextFEmails);
+        if (Array.isArray(window.__dlakunmanagerNextFEmails)) {
+          candidates.push(...window.__dlakunmanagerNextFEmails);
         }
       }
     } catch (_) {}
@@ -2204,7 +2204,7 @@ const IDENTITY_PROBE_JS: &str = r#"(() => {
       }
     }
     const foundEmail = validEmails.find((e) => !providerMail.test(e)) || validEmails[0] || '';
-    const displayName = (window.__maamApiName || window.__maamNextFName || '').trim();
+    const displayName = (window.__dlakunmanagerApiName || window.__dlakunmanagerNextFName || '').trim();
     return JSON.stringify({
       auth: true,
       loggedOut: false,
@@ -2787,8 +2787,8 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
     };
 
     const findAuthPrompt = () => {
-      if (typeof window.__maamFindAuthPrompt === 'function') {
-        const hit = window.__maamFindAuthPrompt();
+      if (typeof window.__dlakunmanagerFindAuthPrompt === 'function') {
+        const hit = window.__dlakunmanagerFindAuthPrompt();
         if (hit) return hit;
       }
       const containers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="authorize" i], [class*="consent" i]');
@@ -2808,8 +2808,8 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
       return '';
     };
 
-    if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {
-      if (window.__maamScanAutoApprove()) {
+    if (window.__dlakunmanagerAutoApprove === true && typeof window.__dlakunmanagerScanAutoApprove === 'function') {
+      if (window.__dlakunmanagerScanAutoApprove()) {
         return JSON.stringify({ ok: false, status: 'no_composer', error: '' });
       }
     }
@@ -2867,7 +2867,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
     }
 
     if (!composer) {
-      if ((window.__maamAuthCheck && window.__maamAuthCheck.status === 'invalid') || hasLoginForm || /^\/(login|signin|signup|auth)\b/.test(path)) {
+      if ((window.__dlakunmanagerAuthCheck && window.__dlakunmanagerAuthCheck.status === 'invalid') || hasLoginForm || /^\/(login|signin|signup|auth)\b/.test(path)) {
         return JSON.stringify({ ok: false, status: 'logged_out', error: '该账号登录态已失效，请前往重新登录' });
       }
       const bodyTxt = (document.body && document.body.innerText) || '';
@@ -3085,14 +3085,14 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
     const busyRe = /Researching\s+\w+|Searching\s+for\b|正在搜索|正在联网搜索|正在检索|正在读取|正在解析|正在加载|正在生成|正在处理|努力思考中|努力工作中/gi;
     const baselineBodyBusyCount = ((document.body && document.body.innerText) ? (document.body.innerText.match(busyRe) || []).length : 0);
 
-    if (window.__maamNet) {
-      window.__maamNet.esText = '';
-      window.__maamNet.wsText = '';
+    if (window.__dlakunmanagerNet) {
+      window.__dlakunmanagerNet.esText = '';
+      window.__dlakunmanagerNet.wsText = '';
     }
 
-    window.__maamGroupJobs = window.__maamGroupJobs || {};
-    if (window.__maamGroupJobs[jobId] && window.__maamGroupJobs[jobId].observer) {
-      try { window.__maamGroupJobs[jobId].observer.disconnect(); } catch (_) {}
+    window.__dlakunmanagerGroupJobs = window.__dlakunmanagerGroupJobs || {};
+    if (window.__dlakunmanagerGroupJobs[jobId] && window.__dlakunmanagerGroupJobs[jobId].observer) {
+      try { window.__dlakunmanagerGroupJobs[jobId].observer.disconnect(); } catch (_) {}
     }
     const jobRec = {
       jobId,
@@ -3117,7 +3117,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
       baselineNeedleCount,
       baselineHeadCount,
       baselineBodyBusyCount,
-      netStartSeq: (window.__maamNet && window.__maamNet.seq) || 0,
+      netStartSeq: (window.__dlakunmanagerNet && window.__dlakunmanagerNet.seq) || 0,
       netStartAt: Date.now(),
       startedAt: Date.now(),
       lastDomMutAt: Date.now(),
@@ -3134,7 +3134,7 @@ fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_text: &
         jobRec.observer = obs;
       }
     } catch (_) {}
-    window.__maamGroupJobs[jobId] = jobRec;
+    window.__dlakunmanagerGroupJobs[jobId] = jobRec;
 
     composer.focus();
     if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
@@ -3320,7 +3320,7 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
   try {
     const adapter = __ADAPTER__;
     const jobId = __JOB_ID__;
-    const job = window.__maamGroupJobs && window.__maamGroupJobs[jobId];
+    const job = window.__dlakunmanagerGroupJobs && window.__dlakunmanagerGroupJobs[jobId];
     if (!job) {
       return JSON.stringify({ state: 'error', text: '', error: '页面已刷新或任务上下文已丢失' });
     }
@@ -3398,8 +3398,8 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
     };
 
     const findAuthPrompt = () => {
-      if (typeof window.__maamFindAuthPrompt === 'function') {
-        const hit = window.__maamFindAuthPrompt();
+      if (typeof window.__dlakunmanagerFindAuthPrompt === 'function') {
+        const hit = window.__dlakunmanagerFindAuthPrompt();
         if (hit) {
           return {
             kind: 'webview_click',
@@ -3525,8 +3525,8 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
     if (interactiveInput) {
       return JSON.stringify({ state: 'waiting_approval', text: job.lastText || '', approval: interactiveInput });
     }
-    if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {
-      if (window.__maamScanAutoApprove()) {
+    if (window.__dlakunmanagerAutoApprove === true && typeof window.__dlakunmanagerScanAutoApprove === 'function') {
+      if (window.__dlakunmanagerScanAutoApprove()) {
         return JSON.stringify({ state: 'streaming', text: job.lastText || '' });
       }
     }
@@ -3948,7 +3948,7 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
 
     const now = Date.now();
     const isAsyncAgent = Boolean(adapter.asyncAgent);
-    const netState = window.__maamNet;
+    const netState = window.__dlakunmanagerNet;
     const apiPats = Array.isArray(adapter.chatApiPatterns)
       ? adapter.chatApiPatterns.map((p) => String(p || '').toLowerCase()).filter(Boolean)
       : [];
@@ -4055,7 +4055,7 @@ fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> String {
       if (job && job.observer) {
         try { job.observer.disconnect(); } catch (_) {}
       }
-      delete window.__maamGroupJobs[jobId];
+      delete window.__dlakunmanagerGroupJobs[jobId];
     };
 
     if (statusBusy) {
@@ -5685,9 +5685,9 @@ impl SessionManager {
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
       return if has_media {
-        "[收到图片/附件回复]".to_string()
+        "[Balasan gambar/lampiran diterima]".to_string()
       } else {
-        "收到新回复".to_string()
+        "Balasan baru diterima".to_string()
       };
     }
     let mut chars = trimmed.chars();
@@ -5871,7 +5871,7 @@ impl SessionManager {
           &acc.alias,
           &provider_label,
           "logged_out",
-          "登录态已失效，请在看板中重新登录或切换其他可用账号",
+          "Sesi login kedaluwarsa, silakan login ulang di dashboard atau beralih ke akun lain yang tersedia",
         )
         .await;
       return;
@@ -5887,7 +5887,7 @@ impl SessionManager {
           &acc.alias,
           &provider_label,
           "quota_depleted",
-          "当前账号额度已耗尽，建议在看板中一键切换到其他可用账号",
+          "Kuota akun saat ini habis, disarankan beralih ke akun lain yang tersedia di dashboard",
         )
         .await;
     } else {
@@ -5898,9 +5898,9 @@ impl SessionManager {
     if let Some(exp) = acc.cookie_expires_at_ms {
       if exp <= now || exp.saturating_sub(now) <= 24 * 3600 * 1000 {
         let msg = if exp <= now {
-          "Cookie 已过期，请及时刷新或重新登录"
+          "Cookie kedaluwarsa, segera segarkan atau login ulang"
         } else {
-          "Cookie 将在 24 小时内过期，建议提前续签"
+          "Cookie akan kedaluwarsa dalam 24 jam, disarankan memperbarui lebih awal"
         };
         self
           .maybe_emit_account_health_alert(
@@ -5925,12 +5925,12 @@ impl SessionManager {
     enable_sound: bool,
   ) -> Result<(), String> {
     if !enable_popup && !enable_sound {
-      return Err("请至少开启「系统弹窗通知」或「提示音」中的一项".to_string());
+      return Err("Aktifkan setidaknya salah satu dari \"Notifikasi popup sistem\" atau \"Suara notifikasi\"".to_string());
     }
     let payload = AiReplyNotificationPayload {
       kind: "test".to_string(),
-      title: "叠号 · 通知测试".to_string(),
-      body: "AI 回复通知已启用".to_string(),
+      title: "DL Akun Manager · Tes Notifikasi".to_string(),
+      body: "Notifikasi balasan AI telah diaktifkan".to_string(),
       provider_id: None,
       account_uuid: None,
       group_id: None,
@@ -5950,14 +5950,14 @@ impl SessionManager {
           perm = notif.request_permission().unwrap_or(PermissionState::Denied);
         }
         if perm != PermissionState::Granted {
-          return Err("系统通知权限未授予，请在系统设置中允许「叠号」发送通知".to_string());
+          return Err("Izin notifikasi sistem belum diberikan, izinkan \"DL Akun Manager\" mengirim notifikasi di pengaturan sistem".to_string());
         }
         notif
           .builder()
-          .title("叠号 · 通知测试")
-          .body("AI 回复通知已启用")
+          .title("DL Akun Manager · Tes Notifikasi")
+          .body("Notifikasi balasan AI telah diaktifkan")
           .show()
-          .map_err(|e| format!("发送测试通知失败: {e}"))
+          .map_err(|e| format!("Gagal mengirim notifikasi tes: {e}"))
       })
       .await
       .map_err(|e| format!("通知任务异常: {e}"))??;
@@ -15916,11 +15916,11 @@ impl SessionManager {
     {
       let flag = if enabled { "true" } else { "false" };
       let reset_part = if enabled {
-        "if (typeof window.__maamProtoCaptureReset === 'function') window.__maamProtoCaptureReset();"
+        "if (typeof window.__dlakunmanagerProtoCaptureReset === 'function') window.__dlakunmanagerProtoCaptureReset();"
       } else {
         ""
       };
-      let js = format!("(() => {{ try {{ window.__maamProtoCapture = {flag}; {reset_part} }} catch (_) {{}} }})()");
+      let js = format!("(() => {{ try {{ window.__dlakunmanagerProtoCapture = {flag}; {reset_part} }} catch (_) {{}} }})()");
       for label in wv_labels {
         if let Some(wv) = app.get_webview(&label) {
           let _ = wv.eval(&js);
@@ -15971,7 +15971,7 @@ impl SessionManager {
       for (_, _, label) in &targets {
         if let Some(wv) = app.get_webview(label) {
           let _ = wv.eval(
-            "(() => { try { if (typeof window.__maamScanCaptureScripts === 'function') window.__maamScanCaptureScripts(); } catch (_) {} })()",
+            "(() => { try { if (typeof window.__dlakunmanagerScanCaptureScripts === 'function') window.__dlakunmanagerScanCaptureScripts(); } catch (_) {} })()",
           );
         }
       }
@@ -15991,10 +15991,10 @@ impl SessionManager {
           try {
             return JSON.stringify({
               url: location.href,
-              logs: Array.isArray(window.__maamProtoCaptureLogs) ? window.__maamProtoCaptureLogs : [],
-              scriptHints: Array.isArray(window.__maamProtoScriptHints) ? window.__maamProtoScriptHints : [],
-              scripts: Array.isArray(window.__maamProtoScripts) ? window.__maamProtoScripts : [],
-              scanDone: window.__maamProtoScanDone === true
+              logs: Array.isArray(window.__dlakunmanagerProtoCaptureLogs) ? window.__dlakunmanagerProtoCaptureLogs : [],
+              scriptHints: Array.isArray(window.__dlakunmanagerProtoScriptHints) ? window.__dlakunmanagerProtoScriptHints : [],
+              scripts: Array.isArray(window.__dlakunmanagerProtoScripts) ? window.__dlakunmanagerProtoScripts : [],
+              scanDone: window.__dlakunmanagerProtoScanDone === true
             });
           } catch (e) {
             return JSON.stringify({ url: location.href, error: String(e), logs: [], scriptHints: [], scripts: [], scanDone: false });
@@ -16050,7 +16050,7 @@ impl SessionManager {
       std::fs::write(&app_data_file, pretty.as_bytes())
         .map_err(|e| format!("写入抓包日志失败: {e}"))?;
 
-      let filename = format!("maam-protocol-capture-{}.json", now_ms() / 1000);
+      let filename = format!("dlakunmanager-protocol-capture-{}.json", now_ms() / 1000);
       let base_dir = app
         .path()
         .download_dir()
@@ -16488,7 +16488,7 @@ impl SessionManager {
     #[cfg(desktop)]
     {
       let sync_js = format!(
-        "(() => {{ try {{ window.__maamAutoApprove = {}; if (window.__maamAutoApprove && typeof window.__maamScanAutoApprove === 'function') window.__maamScanAutoApprove(); }} catch (_) {{}} }})()",
+        "(() => {{ try {{ window.__dlakunmanagerAutoApprove = {}; if (window.__dlakunmanagerAutoApprove && typeof window.__dlakunmanagerScanAutoApprove === 'function') window.__dlakunmanagerScanAutoApprove(); }} catch (_) {{}} }})()",
         if next_auto_approve { "true" } else { "false" }
       );
       for label in &warm_labels {
@@ -18961,11 +18961,11 @@ impl SessionManager {
         if let Some(wv) = app.get_webview(&wv_label) {
           let _ = wv.eval(r#"(() => {
             try {
-              if (typeof window.__maamVerifySession === 'function') {
-                window.__maamVerifySession(true);
+              if (typeof window.__dlakunmanagerVerifySession === 'function') {
+                window.__dlakunmanagerVerifySession(true);
               }
-              if (typeof window.__maamRefreshBackendQuota === 'function') {
-                window.__maamRefreshBackendQuota(true);
+              if (typeof window.__dlakunmanagerRefreshBackendQuota === 'function') {
+                window.__dlakunmanagerRefreshBackendQuota(true);
               }
             } catch (_) {}
           })()"#);
@@ -19934,7 +19934,7 @@ impl SessionManager {
     .focused(false)
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     .initialization_script(&format!(
-      "window.__maamAutoApprove = {}; window.__maamProtoCapture = {};",
+      "window.__dlakunmanagerAutoApprove = {}; window.__dlakunmanagerProtoCapture = {};",
       if self.auto_approve.load(Ordering::SeqCst) {
         "true"
       } else {
@@ -19967,11 +19967,11 @@ impl SessionManager {
             if (testid === 'google-sign-in' || (onLogin && /google/i.test(label))) {
               e.preventDefault();
               e.stopImmediatePropagation();
-              location.assign('https://accounts.google.com/__maam_hark_external_oauth?provider=google');
+              location.assign('https://accounts.google.com/__dlakunmanager_hark_external_oauth?provider=google');
             } else if (testid === 'apple-sign-in' || (onLogin && /apple/i.test(label))) {
               e.preventDefault();
               e.stopImmediatePropagation();
-              location.assign('https://accounts.google.com/__maam_hark_external_oauth?provider=apple');
+              location.assign('https://accounts.google.com/__dlakunmanager_hark_external_oauth?provider=apple');
             }
           }, true);
         })();"#,
@@ -20747,7 +20747,7 @@ impl SessionManager {
     if !already_ready || reset_paint_state {
       if reset_paint_state {
         if let Some(wv) = app.get_webview(&wv_label) {
-          let _ = wv.eval("window.__maamReadySince = 0; window.__maamReadyFrames = 0;");
+          let _ = wv.eval("window.__dlakunmanagerReadySince = 0; window.__dlakunmanagerReadyFrames = 0;");
         }
       }
       let mut fg_wait_started: Option<std::time::Instant> = None;
