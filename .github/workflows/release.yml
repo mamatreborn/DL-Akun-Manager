@@ -158,7 +158,11 @@ jobs:
           if [ "$ok" -ne 1 ]; then
             exit 1
           fi
-          cp src-tauri/gen/android/app/build/outputs/apk/arm64-v8a/debug/*.apk "$RUNNER_TEMP/account-manager-debug.apk"
+          # v0.6.4-ID-fix4: folder hasil --split-per-abi bernama `arm64`,
+          # bukan `arm64-v8a` (log build: app-arm64-debug.apk ada di
+          # outputs/apk/arm64/debug/). Nama lama membuat `cp` gagal
+          # setelah APK berhasil dibuat.
+          cp src-tauri/gen/android/app/build/outputs/apk/arm64/debug/*.apk "$RUNNER_TEMP/account-manager-debug.apk"
       - name: Build release APK
         if: env.APK_VARIANT == 'release'
         run: |

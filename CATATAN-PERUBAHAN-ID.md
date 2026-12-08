@@ -14,6 +14,9 @@ Penyebabnya tiga kesalahan `cfg` dari v0.6.4 yang tidak terlihat dari `npm run b
 ## v0.6.4-ID-fix3 — cadangan folder Desktop dihapus dari jalur simpan media HP
 - Run fix1 di Android menyisakan satu error lagi (`E0599`): `save_cached_media_to_downloads` memakai `app.path().desktop_dir()` sebagai cadangan bila folder Download tidak ada — metode itu tidak ada di Android. Jalur cadangan kini dipisah per platform: desktop tetap memakai Download → Desktop → app data, HP memakai Download → app data. Sudah diperiksa: tidak ada metode `PathResolver` khusus desktop lain yang dipakai di jalur simpan HP (`download_dir()` ada di semua platform).
 
+## v0.6.4-ID-fix4 — jalur salin APK debug diperbaiki (`arm64`, bukan `arm64-v8a`)
+- Run fix3: kode Rust sudah lolos kompilasi dan 4 APK berhasil dibuat, tapi langkah `cp` di workflow gagal — folder hasil `--split-per-abi` bernama `arm64` (`outputs/apk/arm64/debug/app-arm64-debug.apk`), bukan `arm64-v8a` seperti yang ditulis di v0.6.4. Jalur salin diperbaiki ke `arm64/debug/*.apk`. Nama artifact tetap `android-arm64-debug`.
+
 ## v0.6.4-ID — yang diubah
 
 ### 1. Buku Catatan Global berbahasa Indonesia
