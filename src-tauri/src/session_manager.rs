@@ -19693,7 +19693,9 @@ impl SessionManager {
       .to_string()
   }
 
-  #[cfg(desktop)]
+  // v0.6.4-ID-fix1: tanpa #[cfg(desktop)] — dipakai juga oleh jalur simpan
+  // ke Download di HP (export_chat_markdown / save_cached_media_to_downloads).
+  // Isinya hanya memakai field recent_downloads yang ada di semua platform.
   fn record_recent_download(&self, download_id: u64, path: PathBuf) {
     let mut recent = self.recent_downloads.lock().unwrap();
     recent.insert(download_id, path);
@@ -19706,7 +19708,8 @@ impl SessionManager {
     }
   }
 
-  #[cfg(desktop)]
+  // v0.6.4-ID-fix1: tanpa #[cfg(desktop)] — fungsi string murni, dipakai juga
+  // oleh jalur simpan ke Download di HP.
   fn sanitize_download_filename(raw: &str) -> String {
     let cleaned: String = raw
       .trim()
@@ -21362,6 +21365,7 @@ impl SessionManager {
     list
   }
 
+  #[cfg(mobile)]
   async fn open_mobile_session(
     self: &Arc<Self>,
     app: &AppHandle,

@@ -2,6 +2,12 @@
 
 Basis: v0.6.3-ID. Versi naik ke **0.6.4** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tidak ada fitur baru lain.
 
+## v0.6.4-ID-fix1 — perbaikan kompilasi (build Actions v0.6.4 gagal di 4 platform)
+Penyebabnya tiga kesalahan `cfg` dari v0.6.4 yang tidak terlihat dari `npm run build` (npm tidak mengompilasi Rust):
+- `open_mobile_session` kehilangan `#[cfg(mobile)]`-nya karena fungsi baru `switchable_accounts_for_native_dialog` tersisip di antara atribut dan fungsi — di desktop `platform::mobile` tidak ada (`E0433` di Windows/macOS).
+- Jalur simpan ke Download yang disatukan untuk semua platform memanggil tiga fungsi yang masih `#[cfg(desktop)]` saja: `sanitize_download_filename`, `record_recent_download`, `reveal_path_in_file_manager` (`E0599`/`E0425` di Android/iOS).
+- Perbaikan: `#[cfg(mobile)]` dikembalikan ke `open_mobile_session`; dua fungsi murni (sanitasi nama file dan pencatat unduhan, isinya hanya string dan field yang ada di semua platform) dibuka untuk semua platform; `reveal_path_in_file_manager` diberi stub mobile yang mengembalikan error — pemanggil mengabaikan hasilnya, jadi menyimpan ke Download tetap berhasil. Tidak ada perubahan perilaku di desktop.
+
 ## v0.6.4-ID — yang diubah
 
 ### 1. Buku Catatan Global berbahasa Indonesia
