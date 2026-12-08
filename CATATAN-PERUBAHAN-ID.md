@@ -8,6 +8,12 @@ Penyebabnya tiga kesalahan `cfg` dari v0.6.4 yang tidak terlihat dari `npm run b
 - Jalur simpan ke Download yang disatukan untuk semua platform memanggil tiga fungsi yang masih `#[cfg(desktop)]` saja: `sanitize_download_filename`, `record_recent_download`, `reveal_path_in_file_manager` (`E0599`/`E0425` di Android/iOS).
 - Perbaikan: `#[cfg(mobile)]` dikembalikan ke `open_mobile_session`; dua fungsi murni (sanitasi nama file dan pencatat unduhan, isinya hanya string dan field yang ada di semua platform) dibuka untuk semua platform; `reveal_path_in_file_manager` diberi stub mobile yang mengembalikan error — pemanggil mengabaikan hasilnya, jadi menyimpan ke Download tetap berhasil. Tidak ada perubahan perilaku di desktop.
 
+## v0.6.4-ID-fix2 — stub mobile `reveal_path_in_file_manager` memakai path lengkap
+- Fix1 menyisakan satu error di iOS: stub mobile memakai tipe `Path` yang tidak diimpor di `platform.rs` untuk mobile (hanya impor desktop yang memilikinya). Stub kini memakai `&std::path::Path` lengkap — tidak perlu impor baru.
+
+## v0.6.4-ID-fix3 — cadangan folder Desktop dihapus dari jalur simpan media HP
+- Run fix1 di Android menyisakan satu error lagi (`E0599`): `save_cached_media_to_downloads` memakai `app.path().desktop_dir()` sebagai cadangan bila folder Download tidak ada — metode itu tidak ada di Android. Jalur cadangan kini dipisah per platform: desktop tetap memakai Download → Desktop → app data, HP memakai Download → app data. Sudah diperiksa: tidak ada metode `PathResolver` khusus desktop lain yang dipakai di jalur simpan HP (`download_dir()` ada di semua platform).
+
 ## v0.6.4-ID — yang diubah
 
 ### 1. Buku Catatan Global berbahasa Indonesia

@@ -3333,11 +3333,10 @@ pub fn reveal_path_in_file_manager(path: &Path) -> Result<(), String> {
   }
 }
 
-// v0.6.4-ID-fix1: stub untuk HP — di Android/iOS tidak ada file manager
-// desktop untuk dibuka. Pemanggil mengabaikan hasilnya (let _ = ...),
-// jadi menyimpan ke Download tetap berhasil.
+// v0.6.4-ID-fix2: pakai path lengkap — `Path` tidak diimpor di platform.rs
+// untuk mobile (impor desktop saja yang memilikinya).
 #[cfg(not(desktop))]
-pub fn reveal_path_in_file_manager(_path: &Path) -> Result<(), String> {
+pub fn reveal_path_in_file_manager(_path: &std::path::Path) -> Result<(), String> {
   Err("Membuka folder tidak didukung di platform ini".to_string())
 }
 

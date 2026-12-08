@@ -26803,12 +26803,23 @@ impl SessionManager {
       if !src_path.exists() {
         return Err("File cache sudah dibersihkan atau tidak ada".to_string());
       }
+      // v0.6.4-ID-fix3: desktop_dir() hanya ada di desktop — di Android
+      // metodenya tidak ada (E0599). Di HP, bila folder Download tidak
+      // ada, langsung jatuh ke app_data_dir.
+      #[cfg(desktop)]
       let dl_dir = app
         .path()
         .download_dir()
         .ok()
         .filter(|p| p.exists())
         .or_else(|| app.path().desktop_dir().ok())
+        .unwrap_or_else(|| app_data_dir.clone());
+      #[cfg(not(desktop))]
+      let dl_dir = app
+        .path()
+        .download_dir()
+        .ok()
+        .filter(|p| p.exists())
         .unwrap_or_else(|| app_data_dir.clone());
       let _ = std::fs::create_dir_all(&dl_dir);
 
