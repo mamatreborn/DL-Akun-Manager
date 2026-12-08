@@ -5469,9 +5469,11 @@ pub struct SessionManager {
   auth_sync_push_seq: AtomicU64,
   last_resume_pull_ms: AtomicU64,
   webdav_sync_lock: tokio::sync::Mutex<()>,
-  #[cfg(desktop)]
+  // v0.6.3-ID hotfix: field ini sebelumnya #[cfg(desktop)] sehingga
+  // export_sync_bundle / save_sync_bundle_file yang menulis file di mobile
+  // gagal kompilasi di Android/iOS (E0609). Tipe field tidak spesifik
+  // platform, jadi dibuat ada di semua platform.
   download_counter: AtomicU64,
-  #[cfg(desktop)]
   recent_downloads: std::sync::Mutex<HashMap<u64, PathBuf>>,
   #[cfg(desktop)]
   group_worker_semaphore: Arc<tokio::sync::Semaphore>,
@@ -5536,9 +5538,9 @@ impl SessionManager {
       auth_sync_push_seq: AtomicU64::new(0),
       last_resume_pull_ms: AtomicU64::new(0),
       webdav_sync_lock: tokio::sync::Mutex::new(()),
-      #[cfg(desktop)]
+      // v0.6.3-ID hotfix: lihat catatan di definisi field (sebelumnya
+      // #[cfg(desktop)], kini ada di semua platform).
       download_counter: AtomicU64::new(1),
-      #[cfg(desktop)]
       recent_downloads: std::sync::Mutex::new(HashMap::new()),
       #[cfg(desktop)]
       group_worker_semaphore: Arc::new(tokio::sync::Semaphore::new(GROUP_MAX_CONCURRENT_WORKERS)),

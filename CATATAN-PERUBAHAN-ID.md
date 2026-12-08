@@ -40,6 +40,12 @@ Basis: v0.6.2-ID. Versi naik ke **0.6.3** (`package.json`, `tauri.conf.json`, `C
 - Cek otomatis (3 detik setelah aplikasi dibuka) kini menampilkan toast Bahasa Indonesia saat ada pembaruan — "Pembaruan tersedia: v{0} — buka Pengaturan > Tentang untuk melihat catatan perubahan." — sekali per versi (disimpan di `localStorage`), badge di tombol Periksa pembaruan tetap ada sebagai pengingat. Modal pembaruan yang sudah ada tetap menampilkan catatan rilis dari GitHub.
 - Tab baru **Pengaturan → Tentang**: logo + versi aplikasi, pengembang **mamatreborn** dengan ikon GitHub kecil yang membuka https://github.com/mamatreborn, catatan perubahan v0.6.3 berbahasa Indonesia, dan tombol Periksa pembaruan.
 
+### Hotfix build (2026-12-08 — setelah run Actions #5 gagal)
+- Run #5 (commit `9554f8c`) gagal di SEMUA job (macOS, Windows, Android, iOS) karena 2 error kompilasi Rust yang tidak terlihat dari `npm run build` (tidak ada toolchain Rust lokal):
+  1. `error[E0425]` di `src-tauri/src/sync_bundle.rs:1325` — kode memakai `LEGACY_CLOUD_SYNC_CFG_PREFIX` (tunggal) yang tidak ada; konstanta yang benar adalah array `LEGACY_CLOUD_SYNC_CFG_PREFIXES` (berisi `dl.akunmanager-cloud-cfg://v1/` dan `maam-cloud-cfg://v1/`). Diperbaiki dengan mencoba tiap awalan (`find_map`). Ini satu-satunya error di desktop.
+  2. `error[E0609]`/`E0599` di mobile (iOS: 9 error) — `download_counter` dan `recent_downloads` di `SessionManager` tadinya `#[cfg(desktop)]`, jadi tidak ada di build Android/iOS, sementara `export_sync_bundle`/`save_sync_bundle_file` v0.6.3 memakainya tanpa syarat. Diperbaiki dengan menghapus `#[cfg(desktop)]` dari kedua field (definisi + inisialisasi) — tipenya tidak spesifik platform, dan tombol "Tampilkan lokasi file" tetap disembunyikan di HP.
+- Versi tetap **0.6.3** (hotfix build, bukan rilis baru).
+
 ### Verifikasi (yang bisa dicek lokal)
 - `npm run build` (tsc + vite) lolos setelah tiap tahap; katalog EN/ID identik 1.236 kunci; tidak ada lagi `maam` di luar jalur kompatibilitas legacy/migrasi; tidak ada kunci Mandarin tersisa di pemakaian `t()`/`tHtml()`.
 - Rust/Android/iOS TIDAK dikompilasi lokal (tanpa toolchain) — GitHub Actions tetap pemeriksa sebenarnya. Perilaku Ganti Akun dari modal cue-auth, tulis file di HP, dan toast update hanya bisa dipastikan lewat APK hasil build.

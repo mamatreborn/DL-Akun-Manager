@@ -1322,7 +1322,13 @@ pub fn decode_cloud_sync_config_uri(raw: &str) -> Result<CloudSyncSharePayload, 
   let trimmed = raw.trim();
   let encoded = trimmed
     .strip_prefix(CLOUD_SYNC_CFG_PREFIX)
-    .or_else(|| trimmed.strip_prefix(LEGACY_CLOUD_SYNC_CFG_PREFIX))
+    // v0.6.3-ID hotfix: konstanta lama LEGACY_CLOUD_SYNC_CFG_PREFIX (tunggal)
+    // sudah diganti array LEGACY_CLOUD_SYNC_CFG_PREFIXES — coba tiap awalan.
+    .or_else(|| {
+      LEGACY_CLOUD_SYNC_CFG_PREFIXES
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+    })
     .ok_or_else(|| "Format kode konfigurasi sinkronisasi cloud tidak valid (harus diawali dlam-cloud-cfg://v1/)".to_string())?;
   let bytes = URL_SAFE_NO_PAD
     .decode(encoded.trim())

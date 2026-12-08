@@ -72,6 +72,17 @@ Versi ini (**v0.6.3-ID**) adalah hasil penyesuaian dari Multi-Agent Account Mana
 
 Bahasa default adalah **Bahasa Indonesia**. Untuk mengganti: **Pengaturan → Bahasa Antarmuka** → pilih Bahasa Indonesia / English / Mandarin. Perubahan langsung berlaku, termasuk di layar login native Android/iOS.
 
+## Membangun APK Android (GitHub Actions)
+
+Cara ini sudah terbukti dan tidak butuh Android Studio maupun keystore untuk versi debug.
+
+### Versi debug (paling cepat, tanpa keystore)
+
+1. Buat repo baru di GitHub (misalnya `DL-Akun-Manager`), tanpa README.
+2. Upload seluruh isi folder ini ke repo tersebut (pastikan `package.json` dan folder `.github` ada di root).
+3. Buka tab **Actions** → workflow **Build installers** → **Run workflow** → pilih `android_variant: debug` → **Run workflow**.
+4. Tunggu sampai hijau (sekitar 10–30 menit untuk build pertama), lalu unduh artifact **`android-universal-debug`** dan install `account-manager-debug.apk` di HP.
+
 ### Versi release (bertanda tangan, untuk pemakaian jangka panjang)
 
 1. Buat keystore dan simpan 4 secret di repo (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) — jangan pernah membagikan keystore atau passwordnya.
@@ -79,6 +90,14 @@ Bahasa default adalah **Bahasa Indonesia**. Untuk mengganti: **Pengaturan → Ba
 3. **Penting:** APK debug dan release memakai tanda tangan berbeda sehingga tidak bisa saling menimpa. Sebelum uninstall versi debug, export dulu cadangan `.dlam` dari dalam aplikasi (**Saya → Sinkronisasi terenkripsi → Cadangan terenkripsi**), lalu setelah install versi release, impor cadangan tersebut.
 
 Pemeriksaan update di dalam aplikasi mengarah ke repo `mamatreborn/DL-Akun-Manager` — publikasikan Release di repo itu agar fitur update otomatis menemukan versi baru.
+
+## Catatan penting
+
+- **Identifier aplikasi `com.dl.akunmanager`** — identifier internal, nama paket Cargo (`dl-akun-manager`), nama library Rust (`dl_akun_manager_lib`), dan paket plugin Android (`com.dl.akunmanager`) sudah memakai identitas baru. **Dampaknya:** APK baru tidak bisa menimpa APK lama (identifier dan tanda tangan berbeda) — uninstall dulu APK lama setelah export cadangan `.dlam`, lalu install yang baru dan impor cadangannya. Data desktop lama di folder `com.ldjx.accountmanager` juga tidak terbawa otomatis; pakai cadangan `.dlam` untuk memindahkannya.
+- **Kunci bahasa & skema sinkronisasi baru** — kunci penyimpanan bahasa kini `dl.akunmanager_language` (pengaturan bahasa lama dari kunci `maam_language` dibaca sekali lalu dipindah otomatis) dan skema konfigurasi cloud kini `dlam-cloud-cfg://` (kode konfigurasi lama `maam-cloud-cfg://` tetap diterima saat impor).
+- **Grup lama yang sudah memakai skill bawaan** masih menyimpan instruksi skill versi lama (Mandarin). Skill baru yang ditambahkan dari preset akan memakai instruksi Bahasa Indonesia. Untuk memperbarui skill lama, hapus lalu tambahkan lagi dari preset.
+- **Bahasa sistem AI di dalam chat** mengikuti layanan masing-masing; yang di-Indonesia-kan adalah antarmuka aplikasi, pesan sistem, dan instruksi skill bawaan.
+- **Tidak ada komunitas/sponsor** — bila nanti ingin menambahkan grup atau donasi sendiri, tambahkan lewat pengaturan atau hubungi pengembang.
 
 ## Struktur repo
 
