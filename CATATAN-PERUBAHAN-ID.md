@@ -46,6 +46,10 @@ Basis: v0.6.2-ID. Versi naik ke **0.6.3** (`package.json`, `tauri.conf.json`, `C
   2. `error[E0609]`/`E0599` di mobile (iOS: 9 error) — `download_counter` dan `recent_downloads` di `SessionManager` tadinya `#[cfg(desktop)]`, jadi tidak ada di build Android/iOS, sementara `export_sync_bundle`/`save_sync_bundle_file` v0.6.3 memakainya tanpa syarat. Diperbaiki dengan menghapus `#[cfg(desktop)]` dari kedua field (definisi + inisialisasi) — tipenya tidak spesifik platform, dan tombol "Tampilkan lokasi file" tetap disembunyikan di HP.
 - Versi tetap **0.6.3** (hotfix build, bukan rilis baru).
 
+### Hotfix build 2 (2026-12-08 — setelah run Actions #6 gagal)
+- Run #6 (commit `60495bf`) gagal lagi di mobile (Android + iOS, 4 error) dengan `error[E0599]`: `no method named 'path' found for reference '&AppHandle'` di `src-tauri/src/session_manager.rs:17705` dan `:17709` (kode `app.path()` di `save_sync_bundle_file`; `export_sync_bundle` juga memakai pola yang sama). Penyebab: `use tauri::Manager;` di `session_manager.rs` tadinya `#[cfg(desktop)]`, jadi trait `Manager` yang menyediakan `path()` tidak ada di build mobile. Diperbaiki dengan menghapus `#[cfg(desktop)]` dari import tersebut — trait dipakai di semua platform sekarang.
+- Desktop (macOS/Windows) tidak kena error ini karena import-nya memang ada di desktop.
+
 ### Verifikasi (yang bisa dicek lokal)
 - `npm run build` (tsc + vite) lolos setelah tiap tahap; katalog EN/ID identik 1.236 kunci; tidak ada lagi `maam` di luar jalur kompatibilitas legacy/migrasi; tidak ada kunci Mandarin tersisa di pemakaian `t()`/`tHtml()`.
 - Rust/Android/iOS TIDAK dikompilasi lokal (tanpa toolchain) — GitHub Actions tetap pemeriksa sebenarnya. Perilaku Ganti Akun dari modal cue-auth, tulis file di HP, dan toast update hanya bisa dipastikan lewat APK hasil build.

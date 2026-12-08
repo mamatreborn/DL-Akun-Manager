@@ -33,7 +33,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::Arc;
-#[cfg(desktop)]
+// v0.6.3-ID hotfix 2: import ini sebelumnya #[cfg(desktop)] sehingga
+// app.path() di export_sync_bundle / save_sync_bundle_file gagal kompilasi
+// di Android/iOS (E0599, 4 error). Trait Manager dipakai di semua platform
+// sekarang, jadi import dibuat tanpa syarat.
 use tauri::Manager;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
