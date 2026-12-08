@@ -15,7 +15,9 @@ function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null 
 
 function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
-  return clean === "已登录账号" ? t("Akun yang sudah masuk") : (alias ?? "");
+  return clean === "已登录账号" || clean === "Akun sudah login"
+    ? t("Akun yang sudah masuk")
+    : (alias ?? "");
 }
 import "./styles.css";
 import type {
@@ -2226,7 +2228,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.3";
+const DL_APP_VERSION = "0.6.4";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -2397,7 +2399,7 @@ function buildSidebarQuotaSummary(
   }
 
   if (d) {
-    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly|minggu|bulan/i.test(d.extraLabel));
     if (extraIsCap) {
       const primaryPct =
         typeof d.planUsedPercent === "number"
@@ -2407,7 +2409,7 @@ function buildSidebarQuotaSummary(
         typeof d.extraUsedPercent === "number"
           ? Math.max(0, Math.min(100, d.extraUsedPercent))
           : null;
-      const primaryKey = /5小时|5h/i.test(d.planLabel) ? "5h {0}%" : "Hari {0}%";
+      const primaryKey = /5小时|5h|5 jam/i.test(d.planLabel) ? "5h {0}%" : "Hari {0}%";
       const secondaryKey = /周|weekly/i.test(d.extraLabel || "") ? "Mgg {0}%" : "Bln {0}%";
       const parts: string[] = [];
       if (primaryPct !== null) parts.push(t(primaryKey, primaryPct));
@@ -4233,11 +4235,13 @@ function resolveQuotaState(acc: AccountRecord): {
     const planDepleted =
       (planUsed !== null && planUsed >= 100) ||
       planVal.includes("用尽") ||
+      planVal.includes("Habis") ||
       planVal.includes("DEPLETED");
     const planLow =
       !planDepleted &&
       ((planUsed !== null && planUsed >= 85) ||
         planVal.includes("偏低") ||
+        planVal.includes("Kuota rendah") ||
         planVal.includes("LOW"));
     const hasExtra = Boolean(
       d.extraLabel || d.extraValue || d.extraUsedPercent !== null
@@ -4248,22 +4252,25 @@ function resolveQuotaState(acc: AccountRecord): {
       hasExtra &&
       ((extraUsed !== null && extraUsed >= 100) ||
         extraVal.includes("用尽") ||
+        extraVal.includes("Habis") ||
         extraVal.includes("耗尽") ||
         extraVal.includes("DEPLETED") ||
-        /剩余\s*0(\s|个|口|$)/.test(extraVal));
+        /剩余\s*0(\s|个|口|$)/.test(extraVal) ||
+        /sisa\s*0\b/i.test(extraVal));
     const extraLow =
       hasExtra &&
       !extraDepleted &&
       ((extraUsed !== null && extraUsed >= 85) ||
         extraVal.includes("偏低") ||
+        extraVal.includes("Kuota rendah") ||
         extraVal.includes("LOW"));
-    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly|minggu|bulan/i.test(d.extraLabel));
 
     if (extraIsCap) {
       if (planDepleted) {
         return {
           status: "critical",
-          label: /5小时|5h/i.test(d.planLabel) ? t("Batas tercapai") : t("Batas harian"),
+          label: /5小时|5h|5 jam/i.test(d.planLabel) ? t("Batas tercapai") : t("Batas harian"),
           extraDepleted,
         };
       }
@@ -4298,12 +4305,12 @@ function resolveQuotaState(acc: AccountRecord): {
     return { status: "normal", label: "", extraDepleted };
   }
 
-  if (acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽"))) {
+  if (acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽") || acc.quotaText?.includes("Habis"))) {
     return { status: "critical", label: t("Habis"), extraDepleted: false };
   }
   if (
     (typeof acc.quotaPercent === "number" && acc.quotaPercent <= 15) ||
-    Boolean(acc.quotaText?.includes("偏低"))
+    Boolean(acc.quotaText?.includes("偏低") || acc.quotaText?.includes("Kuota rendah"))
   ) {
     return { status: "low", label: t("Rendah"), extraDepleted: false };
   }
@@ -4330,7 +4337,7 @@ function scoreAccountAvailability(
     if (d.planUsedPercent === null && /无限|UNLIMITED/i.test(d.planValue)) {
       return { tier: 6, score: 100, available: true };
     }
-    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly/i.test(d.extraLabel));
+    const extraIsCap = Boolean(d.extraLabel && /月|周|monthly|weekly|minggu|bulan/i.test(d.extraLabel));
     if (q.status === "extra") {
       const extraRem =
         typeof d.extraUsedPercent === "number" ? Math.max(0, 100 - d.extraUsedPercent) : 50;
@@ -4391,9 +4398,9 @@ function formatShortExtraText(
     return null;
   }
   const prefix =
-    detail.extraLabel && /月|monthly/i.test(detail.extraLabel)
+    detail.extraLabel && /月|monthly|bulan/i.test(detail.extraLabel)
       ? t("Bulanan")
-      : detail.extraLabel && /周|weekly/i.test(detail.extraLabel)
+      : detail.extraLabel && /周|weekly|minggu/i.test(detail.extraLabel)
         ? t("Mgg")
         : t("Ekstra");
   if (extraDepleted) {
@@ -7578,11 +7585,11 @@ function renderAccountRowHtml(
       : t("Menyinkronkan detail kuota…");
     const quotaLabel = acc.quotaText ? tBackend(acc.quotaText) : fallbackLabel;
     const isEmpty =
-      acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽"));
+      acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽") || acc.quotaText?.includes("Habis"));
     const isLow =
       !isEmpty &&
       ((typeof acc.quotaPercent === "number" && acc.quotaPercent <= 20) ||
-        Boolean(acc.quotaText?.includes("偏低")));
+        Boolean(acc.quotaText?.includes("偏低") || acc.quotaText?.includes("Kuota rendah")));
     const subClass = isEmpty
       ? "account-sub quota-empty"
       : isLow
@@ -7622,7 +7629,7 @@ function renderAccountRowHtml(
     !hasPageError &&
     acc.authState === "authenticated" &&
     acc.autoAlias &&
-    acc.alias === "已登录账号";
+    (acc.alias === "已登录账号" || acc.alias === "Akun sudah login");
 
   return `
     <div class="${rowClass}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${!isMobile && canReorder ? `draggable="true"` : ""}>

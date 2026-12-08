@@ -20,6 +20,8 @@ data class AndroidAccountSessionSpec(
     val switchSeq: Long,
     val viewInstanceId: Long,
     val isColdStart: Boolean,
+    // v0.6.4-ID: daftar akun untuk dialog Ganti Akun di webview native.
+    val switchableAccounts: List<SwitchableAccountArg> = emptyList(),
 )
 
 object AccountSessionCoordinator {
@@ -242,6 +244,23 @@ object AccountSessionCoordinator {
             put("kind", "activityClosed")
             put("switchSeq", switchSeq)
             put("viewInstanceId", viewInstanceId)
+        }
+        ch.send(obj)
+    }
+
+    // v0.6.4-ID: pengguna memilih akun lain di dialog Ganti Akun webview.
+    fun emitSwitchAccountRequested(spec: AndroidAccountSessionSpec, providerId: String, uuid: String) {
+        val ch = synchronized(lock) {
+            if (!isCurrent(spec.switchSeq, spec.viewInstanceId)) return
+            eventChannel
+        } ?: return
+
+        val obj = JSObject().apply {
+            put("kind", "switchAccountRequested")
+            put("providerId", providerId)
+            put("uuid", uuid)
+            put("switchSeq", spec.switchSeq)
+            put("viewInstanceId", spec.viewInstanceId)
         }
         ch.send(obj)
     }

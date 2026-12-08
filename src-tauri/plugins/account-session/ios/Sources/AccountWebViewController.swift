@@ -18,6 +18,8 @@ struct MobileAccountSessionSpec {
   let switchSeq: UInt64
   let viewInstanceId: UInt64
   let isColdStart: Bool
+  // v0.6.4-ID: daftar akun untuk dialog Ganti Akun di webview native.
+  let switchableAccounts: [SwitchableAccountArg]
 }
 
 final class LegacyCookieVault {
@@ -399,6 +401,17 @@ final class AccountSessionCoordinator {
       "viewInstanceId": spec.viewInstanceId,
     ]))
   }
+
+  // v0.6.4-ID: pengguna memilih akun lain di dialog Ganti Akun webview.
+  func emitSwitchAccountRequested(spec: MobileAccountSessionSpec, providerId: String, uuid: String) {
+    sendEvent(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, [
+      "kind": "switchAccountRequested",
+      "providerId": providerId,
+      "uuid": uuid,
+      "switchSeq": spec.switchSeq,
+      "viewInstanceId": spec.viewInstanceId,
+    ])
+  }
 }
 
 final class AccountWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
@@ -483,7 +496,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     headerView.addSubview(spinner)
 
     switchAccountButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
-    switchAccountButton.addTarget(self, action: #selector(handleBackTapped), for: .touchUpInside)
+    switchAccountButton.addTarget(self, action: #selector(handleSwitchAccountTapped), for: .touchUpInside)
     switchAccountButton.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(switchAccountButton)
 
@@ -725,6 +738,50 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let spec = currentSpec
     AccountSessionCoordinator.shared.emitActivityClosed(spec: spec)
     dismiss(animated: true)
+  }
+
+  // v0.6.4-ID: dialog Ganti Akun di chat Webview — daftar akun yang pernah
+  // login (seperti tampilan pindah akun di grup chat); ketuk langsung pindah.
+  @objc private func handleSwitchAccountTapped() {
+    if !popupContainer.isHidden {
+      closePopupWebView()
+      return
+    }
+    let spec = currentSpec
+    let accounts = spec.switchableAccounts
+    if accounts.isEmpty {
+      handleBackTapped()
+      return
+    }
+    let sheet = UIAlertController(
+      title: AccountSessionLanguage.text("Switch Account", "Ganti Akun"),
+      message: nil,
+      preferredStyle: .actionSheet
+    )
+    for account in accounts {
+      let name = account.alias.isEmpty ? account.uuid : account.alias
+      sheet.addAction(UIAlertAction(title: name, style: .default) { _ in
+        AccountSessionCoordinator.shared.emitSwitchAccountRequested(
+          spec: spec, providerId: account.providerId, uuid: account.uuid
+        )
+      })
+    }
+    sheet.addAction(UIAlertAction(
+      title: AccountSessionLanguage.text("Account List", "Daftar Akun"),
+      style: .default
+    ) { [weak self] _ in
+      self?.handleBackTapped()
+    })
+    sheet.addAction(UIAlertAction(
+      title: AccountSessionLanguage.text("Cancel", "Batal"),
+      style: .cancel,
+      handler: nil
+    ))
+    if let popover = sheet.popoverPresentationController {
+      popover.sourceView = switchAccountButton
+      popover.sourceRect = switchAccountButton.bounds
+    }
+    present(sheet, animated: true)
   }
 
   @objc private func handleReloadTapped() {

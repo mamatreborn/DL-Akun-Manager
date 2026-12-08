@@ -142,9 +142,13 @@ jobs:
       - name: Build test APK
         if: env.APK_VARIANT == 'debug'
         run: |
+          # v0.6.4-ID: APK debug universal 4 arsitektur mencapai ~1 GB.
+          # --split-per-abi menghasilkan satu APK per arsitektur; yang
+          # diunduh hanya arm64 (dipakai hampir semua HP Android modern),
+          # sekitar seperempat ukuran sebelumnya.
           ok=0
           for attempt in 1 2 3; do
-            if npm run tauri -- android build --debug --apk --ci; then
+            if npm run tauri -- android build --debug --apk --split-per-abi --ci; then
               ok=1
               break
             fi
@@ -154,7 +158,7 @@ jobs:
           if [ "$ok" -ne 1 ]; then
             exit 1
           fi
-          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk "$RUNNER_TEMP/account-manager-debug.apk"
+          cp src-tauri/gen/android/app/build/outputs/apk/arm64-v8a/debug/*.apk "$RUNNER_TEMP/account-manager-debug.apk"
       - name: Build release APK
         if: env.APK_VARIANT == 'release'
         run: |
@@ -192,7 +196,9 @@ jobs:
         run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP"/account-manager-*.apk'
       - uses: actions/upload-artifact@v7
         with:
-          name: android-universal-${{ env.APK_VARIANT }}
+          # v0.6.4-ID: debug kini arm64 saja (lihat --split-per-abi di atas);
+          # release tetap universal.
+          name: ${{ env.APK_VARIANT == 'debug' && 'android-arm64-debug' || 'android-universal-release' }}
           path: ${{ runner.temp }}/account-manager-*.apk
           if-no-files-found: error
 

@@ -22,7 +22,7 @@ pub fn build_note_index_prompt(notes: &[NoteRecord]) -> String {
 
   let mut lines = Vec::new();
   if sorted.is_empty() {
-    lines.push("（当前笔记本为空）".to_string());
+    lines.push("(Buku Catatan saat ini kosong)".to_string());
   } else {
     for note in sorted.into_iter().take(30) {
       let tags_str = if note.tags.is_empty() {
@@ -47,14 +47,14 @@ pub fn build_note_index_prompt(notes: &[NoteRecord]) -> String {
       let snippet: String = flat.chars().take(60).collect();
       let pin_mark = if note.pinned { "★ " } else { "" };
       lines.push(format!(
-        "- [id:{}] {}{}{} | 摘要：{}",
+        "- [id:{}] {}{}{} | Ringkasan: {}",
         note.id, pin_mark, note.title, tags_str, snippet
       ));
     }
   }
 
   format!(
-    "[全局笔记本目录]\n{}\n\n[笔记本读写协议]\n当且仅当用户明确要求读取、记录、整理、修改或删除笔记，或需要把重要结论沉淀到笔记本时，可在回复中附带 ```note_action 代码块（普通问答不要随意修改笔记）：\n- 新建：{{\"action\":\"create\",\"title\":\"标题\",\"content\":\"Markdown正文\",\"tags\":[\"标签\"],\"pinned\":false}}\n- 追加：{{\"action\":\"append\",\"noteId\":\"笔记ID\",\"title\":\"或按标题匹配\",\"content\":\"追加内容\"}}\n- 改写（需用户确认）：{{\"action\":\"replace\",\"noteId\":\"笔记ID\",\"title\":\"可选新标题\",\"content\":\"完整新正文\",\"tags\":[\"可选\"]}}\n- 删除（需用户确认）：{{\"action\":\"delete\",\"noteId\":\"笔记ID\",\"title\":\"或按标题匹配\"}}\n- 读取全文（系统会自动把全文回喂给你继续作答）：{{\"action\":\"read\",\"noteId\":\"笔记ID\",\"title\":\"或按标题匹配\"}}\n支持单对象、JSON 数组或 {{\"actions\":[...]}}，单次回复最多执行 5 个动作。",
+    "[Direktori Buku Catatan Global]\n{}\n\n[Protokol baca-tulis Buku Catatan]\nHanya jika pengguna secara eksplisit meminta membaca, mencatat, merapikan, mengubah, atau menghapus catatan, atau perlu menyimpan kesimpulan penting ke Buku Catatan, sertakan blok kode ```note_action dalam balasanmu (jangan sembarangan mengubah catatan untuk tanya-jawab biasa):\n- Buat baru: {{\"action\":\"create\",\"title\":\"Judul\",\"content\":\"Isi Markdown\",\"tags\":[\"Tag\"],\"pinned\":false}}\n- Tambah: {{\"action\":\"append\",\"noteId\":\"ID Catatan\",\"title\":\"atau cocokkan dengan judul\",\"content\":\"Isi tambahan\"}}\n- Ubah (perlu konfirmasi pengguna): {{\"action\":\"replace\",\"noteId\":\"ID Catatan\",\"title\":\"judul baru (opsional)\",\"content\":\"isi lengkap yang baru\",\"tags\":[\"opsional\"]}}\n- Hapus (perlu konfirmasi pengguna): {{\"action\":\"delete\",\"noteId\":\"ID Catatan\",\"title\":\"atau cocokkan dengan judul\"}}\n- Baca selengkapnya (sistem akan mengirim isi lengkapnya kembali agar kamu bisa melanjutkan jawaban): {{\"action\":\"read\",\"noteId\":\"ID Catatan\",\"title\":\"atau cocokkan dengan judul\"}}\nMendukung satu objek, array JSON, atau {{\"actions\":[...]}}, maksimal 5 tindakan dalam satu balasan.",
     lines.join("\n")
   )
 }
@@ -264,7 +264,7 @@ pub fn build_read_followup_prompt(
   for (nid, title, content) in read_results.iter().take(2) {
     let trimmed = if content.chars().count() > 8000 {
       let cut: String = content.chars().take(8000).collect();
-      format!("{cut}\n…（正文过长已截断）")
+      format!("{cut}\n…(isi terlalu panjang, dipotong)")
     } else {
       content.clone()
     };
@@ -273,13 +273,13 @@ pub fn build_read_followup_prompt(
 
   let question = original_user_msg.trim();
   let q_part = if question.is_empty() {
-    "（见上文对话）".to_string()
+    "(lihat percakapan di atas)".to_string()
   } else {
     question.to_string()
   };
 
   format!(
-    "[系统回传：已为你读取以下笔记全文]\n{}\n\n[用户原问题]\n{}\n\n请基于以上笔记全文直接给出最终答复；如用户要求修改或保存内容，可按协议输出 create/append/replace/delete，不要再重复 read 同一篇笔记。",
+    "[Sistem: berikut isi lengkap catatan yang sudah dibacakan untukmu]\n{}\n\n[Pertanyaan asli pengguna]\n{}\n\nJawablah langsung berdasarkan isi lengkap catatan di atas; jika pengguna meminta mengubah atau menyimpan, keluarkan create/append/replace/delete sesuai protokol, jangan ulangi read pada catatan yang sama.",
     notes_sections.join("\n\n---\n\n"),
     q_part
   )
@@ -294,7 +294,7 @@ mod tests {
       id: id.to_string(),
       title: title.to_string(),
       content: content.to_string(),
-      tags: vec!["架构".to_string()],
+      tags: vec!["Arsitektur".to_string()],
       pinned,
       source_label: None,
       created_at_ms: 100,
@@ -305,53 +305,53 @@ mod tests {
   #[test]
   fn build_index_empty_and_non_empty() {
     let empty = build_note_index_prompt(&[]);
-    assert!(empty.contains("（当前笔记本为空）"));
+    assert!(empty.contains("(Buku Catatan saat ini kosong)"));
     assert!(empty.contains("```note_action"));
 
     let notes = vec![
-      sample_note("11111111-aaaa-bbbb-cccc-000000000001", "普通笔记", "普通正文", false, 300),
-      sample_note("22222222-aaaa-bbbb-cccc-000000000002", "置顶笔记", "置顶内容\n第二行", true, 200),
+      sample_note("11111111-aaaa-bbbb-cccc-000000000001", "Catatan biasa", "Isi biasa", false, 300),
+      sample_note("22222222-aaaa-bbbb-cccc-000000000002", "Catatan disematkan", "Isi disematkan\nBaris kedua", true, 200),
     ];
     let idx = build_note_index_prompt(&notes);
-    let pin_pos = idx.find("置顶笔记").unwrap();
-    let norm_pos = idx.find("普通笔记").unwrap();
+    let pin_pos = idx.find("Catatan disematkan").unwrap();
+    let norm_pos = idx.find("Catatan biasa").unwrap();
     assert!(pin_pos < norm_pos);
-    assert!(idx.contains("[id:22222222-aaaa-bbbb-cccc-000000000002] ★ 置顶笔记 #架构"));
+    assert!(idx.contains("[id:22222222-aaaa-bbbb-cccc-000000000002] ★ Catatan disematkan #Arsitektur"));
   }
 
   #[test]
   fn parse_single_array_envelope_and_limit() {
     let reply = r#"
-好的，已记录：
+Baik, sudah dicatat:
 
 ```NOTE_ACTION
-{"action":"create","title":"会议纪要","content":"第一条\n第二条","tags":["会议"],"pinned":true}
+{"action":"create","title":"Notulen rapat","content":"Baris pertama\nBaris kedua","tags":["Rapat"],"pinned":true}
 ```
 
-忽略普通 json：
+Abaikan json biasa:
 ```json
-{"action":"delete","title":"不应该被解析"}
+{"action":"delete","title":"Jangan diparsing"}
 ```
 
 ```note_action
 [
-  {"kind":"append","noteId":"abc12345","body":"追加一行"},
-  {"op":"replace","title":"旧标题","text":"新正文"},
+  {"kind":"append","noteId":"abc12345","body":"Tambah satu baris"},
+  {"op":"replace","title":"Judul lama","text":"Isi baru"},
   {"action":"delete","note_id":"del999"},
-  {"action":"read","title":"参考资料"},
-  {"action":"create","title":"第六条应被截断","content":"ignore"}
+  {"action":"read","title":"Bahan referensi"},
+  {"action":"create","title":"Entri keenam harus dipotong","content":"ignore"}
 ]
 ```
 "#;
     let parsed = parse_note_actions(reply);
     assert_eq!(parsed.len(), 5);
     assert_eq!(parsed[0].kind, AiNoteActionKind::Create);
-    assert_eq!(parsed[0].title.as_deref(), Some("会议纪要"));
+    assert_eq!(parsed[0].title.as_deref(), Some("Notulen rapat"));
     assert_eq!(parsed[0].pinned, Some(true));
 
     assert_eq!(parsed[1].kind, AiNoteActionKind::Append);
     assert_eq!(parsed[1].note_id.as_deref(), Some("abc12345"));
-    assert_eq!(parsed[1].content.as_deref(), Some("追加一行"));
+    assert_eq!(parsed[1].content.as_deref(), Some("Tambah satu baris"));
 
     assert_eq!(parsed[2].kind, AiNoteActionKind::Replace);
     assert_eq!(parsed[3].kind, AiNoteActionKind::Delete);
@@ -372,8 +372,8 @@ mod tests {
   #[test]
   fn resolve_note_by_exact_prefix_and_title() {
     let notes = vec![
-      sample_note("abcdef12-3456-7890-aaaa-000000000001", "Rust 学习", "内容1", false, 10),
-      sample_note("abcdef99-3456-7890-aaaa-000000000002", "API Design", "内容2", false, 20),
+      sample_note("abcdef12-3456-7890-aaaa-000000000001", "Belajar Rust", "Isi 1", false, 10),
+      sample_note("abcdef99-3456-7890-aaaa-000000000002", "API Design", "Isi 2", false, 20),
     ];
     assert_eq!(
       resolve_target_note(&notes, Some("ABCDEF12-3456-7890-AAAA-000000000001"), None).map(|n| n.id.as_str()),
@@ -383,10 +383,10 @@ mod tests {
       resolve_target_note(&notes, Some("abcdef99"), None).map(|n| n.title.as_str()),
       Some("API Design")
     );
-    // 歧义前缀不匹配，继续走标题匹配
+    // Awalan ambigu tidak cocok, lanjut pencocokan judul
     assert_eq!(
-      resolve_target_note(&notes, Some("abcdef"), Some("rust 学习")).map(|n| n.title.as_str()),
-      Some("Rust 学习")
+      resolve_target_note(&notes, Some("abcdef"), Some("belajar rust")).map(|n| n.title.as_str()),
+      Some("Belajar Rust")
     );
   }
 }

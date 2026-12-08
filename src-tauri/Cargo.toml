@@ -1,6 +1,6 @@
 [package]
 name = "dl-akun-manager"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2021"
 rust-version = "1.85"
 
@@ -10,6 +10,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 # v0.6.3-ID: perkecil ukuran APK/binari — buang simbol debug di build release.
 [profile.release]
+strip = true
+
+# v0.6.4-ID: APK debug 1 GB sebagian besar adalah simbol debug di file .so
+# (4 arsitektur x tanpa optimasi + simbol lengkap). Buang simbolnya juga di
+# build debug — aplikasi tetap berjalan normal, hanya stack trace crash
+# yang kurang detail (tidak dipakai di HP).
+[profile.dev]
 strip = true
 
 [build-dependencies]

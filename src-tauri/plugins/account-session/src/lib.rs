@@ -16,6 +16,15 @@ pub struct MobileSessionBridge<R: Runtime>(pub PluginHandle<R>);
 #[cfg(mobile)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SwitchableAccount {
+  pub provider_id: String,
+  pub uuid: String,
+  pub alias: String,
+}
+
+#[cfg(mobile)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenMobileAccountPayload {
   pub provider_id: String,
   pub provider_name: String,
@@ -30,6 +39,8 @@ pub struct OpenMobileAccountPayload {
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
+  // v0.6.4-ID: daftar akun untuk dialog Ganti Akun di webview native.
+  pub switchable_accounts: Vec<SwitchableAccount>,
 }
 
 #[cfg(mobile)]
@@ -107,6 +118,14 @@ pub enum MobileSessionEvent {
   },
   #[serde(rename_all = "camelCase")]
   SessionLoggedOut {
+    provider_id: String,
+    uuid: String,
+    switch_seq: u64,
+    view_instance_id: u64,
+  },
+  // v0.6.4-ID: pengguna memilih akun lain di dialog Ganti Akun webview native.
+  #[serde(rename_all = "camelCase")]
+  SwitchAccountRequested {
     provider_id: String,
     uuid: String,
     switch_seq: u64,

@@ -67,6 +67,13 @@ private struct SubscribeEventsArgs: Decodable {
   let channel: Channel
 }
 
+// v0.6.4-ID: tanpa `private` agar terlihat dari AccountWebViewController.swift.
+struct SwitchableAccountArg: Decodable {
+  let providerId: String
+  let uuid: String
+  let alias: String
+}
+
 private struct OpenSessionArgs: Decodable {
   let providerId: String
   let providerName: String
@@ -81,6 +88,8 @@ private struct OpenSessionArgs: Decodable {
   let switchSeq: UInt64
   let viewInstanceId: UInt64
   let isColdStart: Bool
+  // v0.6.4-ID: daftar akun untuk dialog Ganti Akun di webview native.
+  let switchableAccounts: [SwitchableAccountArg]?
 }
 
 private struct UpdateTitleArgs: Decodable {
@@ -404,7 +413,9 @@ public class AccountSessionPlugin: Plugin {
         timezoneInitScript: args.timezoneInitScript,
         switchSeq: args.switchSeq,
         viewInstanceId: args.viewInstanceId,
-        isColdStart: args.isColdStart
+        isColdStart: args.isColdStart,
+        // v0.6.4-ID: daftar akun untuk dialog Ganti Akun.
+        switchableAccounts: args.switchableAccounts ?? []
       )
       guard let parsedUuid = UUID(uuidString: spec.uuid) else {
         invoke.reject(AccountSessionLanguage.text( "Invalid account profile UUID",  "UUID profil akun tidak valid"))

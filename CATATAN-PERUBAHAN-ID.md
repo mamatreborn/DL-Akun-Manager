@@ -1,6 +1,42 @@
-# Catatan Perubahan — DL Akun Manager v0.6.3-ID
+# Catatan Perubahan — DL Akun Manager v0.6.4-ID
 
-Basis: v0.6.2-ID. Versi naik ke **0.6.3** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tidak ada fitur baru lain.
+Basis: v0.6.3-ID. Versi naik ke **0.6.4** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tidak ada fitur baru lain.
+
+## v0.6.4-ID — yang diubah
+
+### 1. Buku Catatan Global berbahasa Indonesia
+- `src-tauri/src/note_agent.rs`: seluruh prompt Direktori Buku Catatan Global (judul direktori, protokol baca-tulis, contoh aksi `note_action`, pesan "Buku Catatan saat ini kosong", penanda potongan, dan prompt balikan isi catatan) kini berbahasa Indonesia. Data uji di file yang sama juga diterjemahkan.
+- Catatan yang sudah tersimpan tidak diubah isinya — yang diterjemahkan adalah instruksi dan label yang dikirim ke AI.
+
+### 2. Simpan ke folder Download di HP (semua platform)
+- `export_chat_markdown` (Rust): sebelumnya cabang mobile mengembalikan `(None, None)` sehingga frontend jatuh ke unduhan blob yang gagal diam-diam di WebView. Kini file `.md` ditulis langsung ke folder Download di semua platform, sama seperti sinkronisasi terenkripsi di v0.6.3. Pemberitahuan: "Percakapan diekspor ke folder Download: {nama}".
+- `export_note_markdown`: ikut memakai jalur yang sama (ekspor catatan kini tersimpan ke Download); pemberitahuannya diganti menjadi "Catatan diekspor ke folder Download: {nama}".
+- `save_cached_media_to_downloads`: sebelumnya cabang mobile langsung mengembalikan error "platform tidak didukung". Kini media tersimpan ke folder Download di HP juga.
+- `export_protocol_capture`: tetap desktop saja — diagnosis ini memindai WebView Tauri desktop; di HP sesi berjalan di webview native sehingga laporannya akan kosong. Pesan error-nya kini berbahasa Indonesia.
+
+### 3. Periksa pembaruan berbahasa Indonesia
+- `src-tauri/src/updater.rs`: seluruh pesan dan error pemeriksa pembaruan (cek versi, unduh, verifikasi SHA-256, ekstrak, instal) diterjemahkan ke Bahasa Indonesia. Termasuk pesan "Repositori ini belum menerbitkan versi GitHub Release apa pun." yang tampil saat belum ada Release.
+
+### 4. Sisa bahasa Mandarin dihapus (sapu detail)
+- Hasil audit karakter CJK (`src/`, `src-tauri/src/`): **30.706 → 4.305 karakter (−86%)** di 21 file. `src/i18n.ts`: 159 kunci Mandarin mati dihapus dari peta terjemahan backend (sumber Rust-nya sudah Indonesia, jadi tidak pernah cocok lagi), 26 kunci dipertahankan, 34 pola mati dihapus per array. `npm run build` lolos setelah sapu.
+- Yang SENGAJA dipertahankan (4.305 karakter, bukan UI): pola pencocokan teks yang DATANG dari penyedia AI/OS/situs (label kuota, pesan error penyedia, kata kunci mention `@semua`, selector situs, nama interface Windows) — itu yang membuat teks Mandarin dari penyedia terdeteksi/diterjemahkan; menghapusnya merusak deteksi kuota dan keamanan. Termasuk klaster kosakata kuota internal di `session_manager.rs` (kontrak data antar-file dengan `protocol_*.rs`); tampilannya tetap Indonesia lewat `tBackend`, dan menerjemahkannya sepihak akan memutus deteksi kuota — perlu sapuan terkoordinasi bila mau diterjemahkan.
+- Perbaikan susulan setelah sapu: deteksi kuota di `src/main.ts` kini juga mencocokkan label Indonesia (`Habis`, `Kuota rendah`, `5 jam`, `minggu`/`bulan`) di samping pola Mandarin penyedia; alias placeholder baru `"Akun sudah login"` dikenali di samping `"已登录账号"` lama; dan `src/i18n.ts` mendapat entri English untuk 104 pesan guard "Hanya halaman pengelola akun…", 26 pesan Periksa pembaruan, plus 22 pola updater — supaya pengguna English tidak melihat teks Indonesia mentah untuk pesan-pesan itu.
+- Batasan yang masih ada: sebagian pesan error protokol (Cue/Hark/Muse/Xiaodou/Dot) untuk pengguna English masih tampil Bahasa Indonesia; dan perintah `/mode` di grup chat kini memakai kata Indonesia (`paralel`, `peninjauan`, `estafet`, `komandan`, atau angka 1–4) — kata Mandarin lama tidak lagi dikenali. Laporan sapu lengkap: `MANDARIN_SWEEP_REPORT.md` (di luar zip).
+
+### 5. APK debug lebih kecil + startup
+- Workflow (`.github/workflows/release.yml`): build debug memakai `--split-per-abi` — APK kini hanya arsitektur **arm64** (dipakai hampir semua HP Android modern), sekitar seperempat ukuran universal 4 arsitektur (~1 GB → sekitar 250 MB, perkiraan). Artifact debug berganti nama menjadi `android-arm64-debug`; release tetap universal (`android-universal-release`).
+- `src-tauri/Cargo.toml`: `[profile.dev] strip = true` — simbol debug juga dibuang di build debug (aplikasi tetap berjalan normal; hanya stack trace crash yang kurang detail).
+- Startup: diperiksa — tidak ada pekerjaan berat yang menghalangi tampilan pertama (hydrate media-cache sudah malas/async, cek pembaruan ditunda 3 detik, tidak ada polling berulang). Kecepatan buka aplikasi didominasi inisialisasi WebView/Rust yang tidak bisa dipangkas dari sisi web; tidak ada klaim perbaikan yang tidak terukur.
+
+### 6. Ganti Akun di chat Webview native
+- Tombol Ganti Akun di header webview native (Android `AccountWebActivity`, iOS `AccountWebViewController`) kini menampilkan **dialog daftar akun yang pernah login** — seperti tampilan pindah akun di grup chat. Ketuk satu akun langsung pindah; ada pilihan "Daftar Akun" (perilaku lama: kembali ke daftar) dan "Batal". Jika tidak ada akun lain, tombol langsung kembali ke daftar seperti sebelumnya.
+- Alurnya: Rust mengirim daftar akun di dalam payload sesi (`switchableAccounts`); native menampilkan dialog dan mengirim event baru `switchAccountRequested`; Rust menanganinya lewat jalur `switch_account` yang sama dengan popover Ganti Akun di web. Popup webview yang sedang terbuka tetap ditutup dulu (perilaku lama dipertahankan).
+
+### 7. Bar bawah grup chat ringkas saat keyboard muncul
+- `src/styles.css`: saat keyboard terbuka (`:root.ios-kb-open`), bilah mode dan chip target di composer grup disembunyikan sementara dan padding dipadatkan — hanya baris input + tombol kirim yang tampil, supaya daftar pesan tetap terlihat. Keduanya muncul lagi begitu keyboard ditutup.
+
+### 8. README diringkas
+- `README.md` dipangkas dari 112 baris menjadi sekitar 78 baris: riwayat v0.6.1–v0.6.3 diringkas ke satu bagian, tabel layanan dan fitur dipadatkan, dan baris kedaluwarsa "pilih Bahasa Indonesia / English / Mandarin" diperbaiki (Mandarin sudah dihapus di v0.6.2). Petunjuk build, peringatan identifier/cadangan, dan struktur repo tetap lengkap.
 
 ## v0.6.3-ID — yang diubah
 

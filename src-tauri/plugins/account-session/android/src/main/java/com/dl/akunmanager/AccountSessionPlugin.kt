@@ -111,6 +111,13 @@ class SubscribeEventsArgs {
 }
 
 @InvokeArg
+class SwitchableAccountArg {
+    var providerId: String = ""
+    var uuid: String = ""
+    var alias: String = ""
+}
+
+@InvokeArg
 class OpenSessionArgs {
     var providerId: String = ""
     var providerName: String = ""
@@ -125,6 +132,8 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
+    // v0.6.4-ID: daftar akun untuk dialog Ganti Akun di webview native.
+    var switchableAccounts: Array<SwitchableAccountArg> = emptyArray()
 }
 
 @InvokeArg
@@ -290,6 +299,8 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
+                        // v0.6.4-ID: daftar akun untuk dialog Ganti Akun.
+                        switchableAccounts = args.switchableAccounts.toList(),
                     )
 
                     val existing = AccountSessionCoordinator.beginSession(spec)

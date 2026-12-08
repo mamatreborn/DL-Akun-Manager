@@ -72,22 +72,22 @@ pub fn build_commander_system_instruction(
     let example_lines = if workers.len() >= 2 {
       let second_slot = workers[1].slot.as_str();
       format!(
-        "@{first_slot}: 给协作者{first_slot}的具体分工内容与产出要求\n@{second_slot}: 给协作者{second_slot}的具体分工内容与产出要求"
+        "@{first_slot}: Tugas dan persyaratan hasil spesifik untuk Kolaborator{first_slot}\n@{second_slot}: Tugas dan persyaratan hasil spesifik untuk Kolaborator{second_slot}"
       )
     } else {
-      format!("@{first_slot}: 给协作者{first_slot}的具体分工内容与产出要求")
+      format!("@{first_slot}: Tugas dan persyaratan hasil spesifik untuk Kolaborator{first_slot}")
     };
     let roster = workers
       .iter()
       .map(|w| match w.role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => format!("- 协作者{}（擅长：{}）", w.slot, r),
-        None => format!("- 协作者{}", w.slot),
+        Some(r) => format!("- Kolaborator{} (keahlian: {})", w.slot, r),
+        None => format!("- Kolaborator{}", w.slot),
       })
       .collect::<Vec<_>>()
       .join("\n");
 
     return format!(
-      "请帮我先把下面这个需求拆解成可并行推进的分工任务，分别交给我身边的同事去完成：\n\n需求：{goal_trim}\n\n可协助的同事：\n{roster}\n\n请按以下要求整理分工：\n1. 这一步只需要你拆解任务并分配给他们，不要代替他们直接把全部成品写出来。\n2. 请直接用以下格式逐行写出每个人的具体任务与产出要求：\n{example_lines}\n3. 仅当用户只是纯打招呼（例如「你好」）而没有任何实际需求时，才直接简短回复。"
+      "Tolong uraikan dulu kebutuhan di bawah ini menjadi tugas-tugas yang bisa dikerjakan paralel, lalu serahkan masing-masing kepada rekan di sekitar saya:\n\nKebutuhan: {goal_trim}\n\nRekan yang bisa membantu:\n{roster}\n\nSusun pembagian tugas dengan ketentuan berikut:\n1. Pada langkah ini, cukup uraikan tugas dan bagikan kepada mereka, jangan langsung menulis seluruh hasil akhir sebagai pengganti mereka.\n2. Tuliskan tugas dan persyaratan hasil tiap orang baris demi baris dengan format berikut:\n{example_lines}\n3. Hanya jika pengguna sekadar menyapa (misalnya \"Halo\") tanpa kebutuhan nyata apa pun, balas singkat saja."
     );
   }
 
@@ -108,10 +108,10 @@ pub fn build_commander_system_instruction(
   let example_lines = if workers.len() >= 2 {
     let second_tag = worker_tag(&workers[1]);
     format!(
-      "@{first_tag}: 给 {first_tag} 的具体分工内容与产出要求\n@{second_tag}: 给 {second_tag} 的具体分工内容与产出要求"
+      "@{first_tag}: Tugas dan persyaratan hasil spesifik untuk {first_tag}\n@{second_tag}: Tugas dan persyaratan hasil spesifik untuk {second_tag}"
     )
   } else {
-    format!("@{first_tag}: 给 {first_tag} 的具体分工内容与产出要求")
+    format!("@{first_tag}: Tugas dan persyaratan hasil spesifik untuk {first_tag}")
   };
 
   let roster = workers
@@ -119,7 +119,7 @@ pub fn build_commander_system_instruction(
     .map(|w| {
       let tag = worker_tag(w);
       match w.role.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => format!("- @{tag}（分工：{r}）"),
+        Some(r) => format!("- @{tag} (tugas: {r})"),
         None => format!("- @{tag}"),
       }
     })
@@ -127,7 +127,7 @@ pub fn build_commander_system_instruction(
     .join("\n");
 
   format!(
-    "请担任本次协作的任务统筹（第 {round}/{max_rounds} 轮），根据下方目标为团队成员拆解并分配并行子任务。\n\n用户目标：\n{goal_trim}\n\n可分配的协作者：\n{roster}\n\n执行规则：\n1. 这一步请重点做好拆解与分工，不要代替协作者直接把最终成品全部写完。\n2. 请按下面格式为每位被分配任务的协作者单独写一行指令（请原样保留 @ 后的完整成员标识，不要改用 A/B 等字母代号）：\n{example_lines}\n3. 仅当用户只是纯打招呼（例如「你好」）而没有任何实质任务时，才直接简短回复。"
+    "Bertindaklah sebagai koordinator tugas untuk kolaborasi ini (putaran {round}/{max_rounds}), uraikan dan bagikan subtugas paralel kepada anggota tim berdasarkan tujuan di bawah.\n\nTujuan pengguna:\n{goal_trim}\n\nKolaborator yang bisa ditugaskan:\n{roster}\n\nAturan pelaksanaan:\n1. Pada langkah ini, fokuslah pada penguraian dan pembagian tugas, jangan langsung menulis seluruh hasil akhir sebagai pengganti kolaborator.\n2. Tulis satu baris instruksi untuk setiap kolaborator yang ditugaskan dengan format di bawah (pertahankan identifikasi anggota lengkap setelah @ apa adanya, jangan diganti dengan kode huruf seperti A/B):\n{example_lines}\n3. Hanya jika pengguna sekadar menyapa (misalnya \"Halo\") tanpa tugas substantif apa pun, balas singkat saja."
   )
 }
 
@@ -141,11 +141,11 @@ pub fn build_worker_task_instruction(
   let task_clip: String = subtask.trim().chars().take(3000).collect();
   if is_hark {
     format!(
-      "整体需求：\n{goal_clip}\n\n请你重点完成下面这一部分任务：\n{task_clip}\n\n请直接输出完整、清晰的结果。"
+      "Kebutuhan keseluruhan:\n{goal_clip}\n\nFokuslah menyelesaikan bagian tugas berikut:\n{task_clip}\n\nLangsung keluarkan hasil yang lengkap dan jelas."
     )
   } else {
     format!(
-      "整体目标：\n{goal_clip}\n\n你负责的专项子任务：\n{task_clip}\n\n请专注完成你的子任务并给出清晰、完整的结果。"
+      "Tujuan keseluruhan:\n{goal_clip}\n\nSubtugas khusus yang menjadi tanggung jawabmu:\n{task_clip}\n\nFokuslah menyelesaikan subtugasmu dan berikan hasil yang jelas dan lengkap."
     )
   }
 }
@@ -161,13 +161,13 @@ pub fn build_commander_synthesis_instruction(
   let mut parts = Vec::with_capacity(results.len());
   for (slot, label, res) in results {
     let header = if is_hark {
-      format!("### 协作者{slot} 提交的内容")
+      format!("### Konten yang dikirim Kolaborator{slot}")
     } else {
       let clean_label = label.trim().trim_start_matches('@');
       if clean_label.is_empty() {
-        format!("### 协作者 @{slot} 产出")
+        format!("### Hasil Kolaborator @{slot}")
       } else {
-        format!("### @{clean_label} 产出")
+        format!("### Hasil @{clean_label}")
       }
     };
     match res {
@@ -176,7 +176,7 @@ pub fn build_commander_synthesis_instruction(
         parts.push(format!("{header}\n{body}"));
       }
       Err(err) => {
-        parts.push(format!("{header}\n[执行失败: {err}]"));
+        parts.push(format!("{header}\n[Eksekusi gagal: {err}]"));
       }
     }
   }
@@ -184,12 +184,12 @@ pub fn build_commander_synthesis_instruction(
 
   if is_hark {
     let round_hint = if round < max_rounds {
-      "如果以上内容已经足以回应需求，请直接为我整合成最终完整的成品答案（此时不要再写 `@A:` 分配行）；只有当某位同事执行失败或仍缺关键信息时，才用 `@A: 补充任务` 格式单独追补一句。"
+      "Jika konten di atas sudah cukup untuk menjawab kebutuhan, langsung gabungkan menjadi jawaban akhir yang lengkap (jangan lagi menulis baris penugasan `@A:`); hanya jika ada rekan yang gagal menjalankan tugas atau masih kekurangan informasi penting, tambahkan satu kalimat susulan dengan format `@A: tugas tambahan`."
     } else {
-      "请直接综合以上各位同事提交的内容，为我整理输出最终完整的成品答案（不要再写 `@A:` 分配行）。"
+      "Langsung gabungkan konten yang dikirim para rekan di atas dan susun menjadi jawaban akhir yang lengkap (jangan lagi menulis baris penugasan `@A:`)."
     };
     return format!(
-      "原始需求：\n{goal_clip}\n\n各位协作者提交的内容如下：\n{joined}\n\n{round_hint}"
+      "Kebutuhan awal:\n{goal_clip}\n\nKonten yang dikirim para kolaborator sebagai berikut:\n{joined}\n\n{round_hint}"
     );
   }
 
@@ -197,18 +197,18 @@ pub fn build_commander_synthesis_instruction(
     .first()
     .map(|(_, lbl, _)| lbl.trim().trim_start_matches('@'))
     .filter(|s| !s.is_empty())
-    .unwrap_or("成员名");
+    .unwrap_or("Nama anggota");
   let round_hint = if round < max_rounds {
     format!(
-      "当前为第 {round}/{max_rounds} 轮结果验收：若结果已齐备，请直接整合输出最终完整答案（不要再写 `@{first_example}:` 分配行）；仅当某位协作者执行失败或仍缺关键信息时，才用 `@{first_example}: 补充任务` 格式继续追派。"
+      "Saat ini adalah pemeriksaan hasil putaran {round}/{max_rounds}: jika hasil sudah lengkap, langsung gabungkan dan keluarkan jawaban akhir yang lengkap (jangan lagi menulis baris penugasan `@{first_example}:`); hanya jika ada kolaborator yang gagal menjalankan tugas atau masih kekurangan informasi penting, lanjutkan penugasan dengan format `@{first_example}: tugas tambahan`."
     )
   } else {
     format!(
-      "已达本轮协作上限（第 {round}/{max_rounds} 轮），请直接综合以上成员产出，向用户给出最终完整结论（不要再写 `@{first_example}:` 分配行）。"
+      "Batas putaran kolaborasi ini sudah tercapai (putaran {round}/{max_rounds}), langsung gabungkan hasil para anggota di atas dan berikan kesimpulan akhir yang lengkap kepada pengguna (jangan lagi menulis baris penugasan `@{first_example}:`)."
     )
   };
   format!(
-    "用户目标：\n{goal_clip}\n\n各协作者回传结果：\n{joined}\n\n{round_hint}"
+    "Tujuan pengguna:\n{goal_clip}\n\nHasil yang dikembalikan para kolaborator:\n{joined}\n\n{round_hint}"
   )
 }
 
@@ -265,7 +265,7 @@ fn match_worker<'a>(
   }
 
   let base_candidate = strip_trailing_parens(clean);
-  let slot_candidate = if let Some(rest) = base_candidate.strip_prefix("协作者") {
+  let slot_candidate = if let Some(rest) = base_candidate.strip_prefix("Kolaborator") {
     Some(rest.trim())
   } else if has_at || allow_bare_slot {
     Some(base_candidate)
@@ -273,7 +273,7 @@ fn match_worker<'a>(
     None
   };
 
-  // 1. Unique slot match (e.g. @A, 协作者A, @协作者A, or bare A when allow_bare_slot=true)
+  // 1. Pencocokan slot unik (mis. @A, KolaboratorA, @KolaboratorA, atau A saja saat allow_bare_slot=true)
   if let Some(slot_cand) = slot_candidate {
     if !slot_cand.is_empty() {
       if let Some(found) = workers
@@ -351,7 +351,7 @@ fn parse_directive_line<'a>(
 ) -> Option<(&'a CommanderWorker, String)> {
   let after_list = strip_list_prefix(raw_line);
   let s = after_list.trim_start_matches(['*', '_', '`']).trim_start();
-  if !(s.starts_with('@') || s.starts_with("协作者")) {
+  if !(s.starts_with('@') || s.starts_with("Kolaborator")) {
     return None;
   }
 
@@ -570,7 +570,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
         .unwrap_or(true);
       if prev_ok {
         let after_at = &rest[1..];
-        for prefix in ["协作者", ""] {
+        for prefix in ["Kolaborator", ""] {
           if let Some(after_prefix) = after_at.strip_prefix(prefix) {
             for (slot, rep) in &ordered {
               if after_prefix.starts_with(slot) {
@@ -594,7 +594,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
           }
         }
       }
-    } else if let Some(after_prefix) = rest.strip_prefix("协作者") {
+    } else if let Some(after_prefix) = rest.strip_prefix("Kolaborator") {
       for (slot, rep) in &ordered {
         if after_prefix.starts_with(slot) {
           let after_slot = &after_prefix[slot.len()..];
@@ -605,7 +605,7 @@ pub fn replace_slot_mentions_for_display(reply: &str, workers: &[CommanderWorker
             .unwrap_or(true);
           if next_ok {
             out.push_str(rep);
-            idx += "协作者".len() + slot.len();
+            idx += "Kolaborator".len() + slot.len();
             matched = true;
             break;
           }
@@ -672,18 +672,18 @@ mod tests {
     let w1 = mk(ProviderId::hark(), "2");
     let w2 = mk(ProviderId::cue(), "3#role_code");
     let workers = vec![
-      cw(w1.clone(), "A", "Hark调研", "Hark", None),
-      cw(w2.clone(), "B", "代码助手·Cue1", "Cue", None),
+      cw(w1.clone(), "A", "Riset Hark", "Hark", None),
+      cw(w2.clone(), "B", "Asisten Kode·Cue1", "Cue", None),
     ];
 
-    let reply = r#"我将把任务拆分为两块并行推进。
+    let reply = r#"Saya akan membagi tugas menjadi dua bagian dan menjalankannya secara paralel.
 ```dispatch
 {
   "tasks": [
-    {"member": "@Muse主帅", "task": "不该派给自己"},
-    {"member": "Hark调研", "task": "调研竞品价格"},
-    {"member": "@代码助手·Cue1", "task": "编写解析脚本"},
-    {"member": "Hark调研", "task": "重复派单应被忽略"}
+    {"member": "@Muse Komandan", "task": "Tidak boleh ditugaskan ke diri sendiri"},
+    {"member": "Riset Hark", "task": "Riset harga kompetitor"},
+    {"member": "@Asisten Kode·Cue1", "task": "Tulis skrip parser"},
+    {"member": "Riset Hark", "task": "Penugasan ganda harus diabaikan"}
   ]
 }
 ```"#;
@@ -691,14 +691,14 @@ mod tests {
     let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd) else {
       panic!("expected dispatch");
     };
-    assert_eq!(summary, "我将把任务拆分为两块并行推进。");
+    assert_eq!(summary, "Saya akan membagi tugas menjadi dua bagian dan menjalankannya secara paralel.");
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].target_member, w1);
     assert_eq!(tasks[0].target_slot, "A");
-    assert_eq!(tasks[0].instruction, "调研竞品价格");
+    assert_eq!(tasks[0].instruction, "Riset harga kompetitor");
     assert_eq!(tasks[1].target_member, w2);
     assert_eq!(tasks[1].target_slot, "B");
-    assert_eq!(tasks[1].instruction, "编写解析脚本");
+    assert_eq!(tasks[1].instruction, "Tulis skrip parser");
   }
 
   #[test]
@@ -707,20 +707,20 @@ mod tests {
     let w1 = mk(ProviderId::hark(), "2");
     let w2 = mk(ProviderId::dot(), "3");
     let workers = vec![
-      cw(w1.clone(), "A", "检索员", "Hark", None),
-      cw(w2.clone(), "B", "翻译官", "Dot", None),
+      cw(w1.clone(), "A", "Pencari", "Hark", None),
+      cw(w2.clone(), "B", "Penerjemah", "Dot", None),
     ];
 
-    let reply = "分工如下：\n- @检索员：整理 2026 Q4 关键数据\n@翻译官: 把摘要译成地道英文";
+    let reply = "Pembagian tugas sebagai berikut：\n- @Pencari：Rapikan data kunci Q4 2026\n@Penerjemah: Terjemahkan ringkasan ke bahasa Inggris yang natural";
     let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd) else {
       panic!("expected inline dispatch");
     };
-    assert_eq!(summary, "分工如下：");
+    assert_eq!(summary, "Pembagian tugas sebagai berikut：");
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].target_member, w1);
-    assert_eq!(tasks[0].instruction, "整理 2026 Q4 关键数据");
+    assert_eq!(tasks[0].instruction, "Rapikan data kunci Q4 2026");
     assert_eq!(tasks[1].target_member, w2);
-    assert_eq!(tasks[1].instruction, "把摘要译成地道英文");
+    assert_eq!(tasks[1].instruction, "Terjemahkan ringkasan ke bahasa Inggris yang natural");
   }
 
   #[test]
@@ -729,18 +729,18 @@ mod tests {
     let w_muse = mk(ProviderId::muse(), "2");
     let w_hark = mk(ProviderId::hark(), "3");
     let workers = vec![
-      cw(w_muse.clone(), "A", "brave.heart.jie@gmail.com", "Muse", Some("框架搭建")),
-      cw(w_hark.clone(), "B", "brave.heart.jie@gmail.com", "Hark", Some("资料检索")),
+      cw(w_muse.clone(), "A", "brave.heart.jie@gmail.com", "Muse", Some("Pembangunan Kerangka")),
+      cw(w_hark.clone(), "B", "brave.heart.jie@gmail.com", "Hark", Some("Pencarian Data")),
     ];
 
-    let reply = r#"拆解思路：先把框架搭出来，同时补充资料。
+    let reply = r#"Ide pembagian: bangun kerangkanya dulu, sambil melengkapi data.
 
 1. **@A（Muse）**：
-- 搭建 Rust CLI 骨架
-- 设计目录结构
-- **协作者B**：搜集主流 Rust 学习路径与踩坑点
+- Bangun kerangka CLI Rust
+- Rancang struktur direktori
+- **KolaboratorB**：Kumpulkan jalur belajar Rust yang populer dan jebakan umumnya
 
-请按分工推进。"#;
+Silakan lanjutkan sesuai pembagian."#;
 
     let CommanderPlan::Dispatch { summary, tasks } = parse_commander_plan(reply, &workers, &cmd) else {
       panic!("expected slot dispatch");
@@ -748,11 +748,11 @@ mod tests {
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].target_member, w_muse);
     assert_eq!(tasks[0].target_slot, "A");
-    assert_eq!(tasks[0].instruction, "- 搭建 Rust CLI 骨架\n- 设计目录结构");
+    assert_eq!(tasks[0].instruction, "- Bangun kerangka CLI Rust\n- Rancang struktur direktori");
     assert_eq!(tasks[1].target_member, w_hark);
     assert_eq!(tasks[1].target_slot, "B");
-    assert_eq!(tasks[1].instruction, "搜集主流 Rust 学习路径与踩坑点");
-    assert_eq!(summary, "拆解思路：先把框架搭出来，同时补充资料。\n请按分工推进。");
+    assert_eq!(tasks[1].instruction, "Kumpulkan jalur belajar Rust yang populer dan jebakan umumnya");
+    assert_eq!(summary, "Ide pembagian: bangun kerangkanya dulu, sambil melengkapi data.\nSilakan lanjutkan sesuai pembagian.");
   }
 
   #[test]
@@ -760,31 +760,31 @@ mod tests {
     let w1 = mk(ProviderId::muse(), "2");
     let w2 = mk(ProviderId::cue(), "3");
     let workers = vec![
-      cw(w1, "A", "brave.heart.jie@gmail.com", "Muse", Some("结构设计")),
+      cw(w1, "A", "brave.heart.jie@gmail.com", "Muse", Some("Desain Struktur")),
       cw(w2, "B", "ldjx.tc@gmail.com", "Cue", None),
     ];
 
-    let prompt = build_commander_system_instruction(1, 2, "帮我做一份Rust学习计划", &workers, true);
-    assert!(!prompt.contains("群聊"));
-    assert!(!prompt.contains("指挥官"));
-    assert!(!prompt.contains("派单"));
-    assert!(!prompt.contains("调度"));
+    let prompt = build_commander_system_instruction(1, 2, "Buatkan saya rencana belajar Rust", &workers, true);
+    assert!(!prompt.contains("obrolan grup"));
+    assert!(!prompt.contains("komandan"));
+    assert!(!prompt.contains("penugasan"));
+    assert!(!prompt.contains("penjadwalan"));
     assert!(!prompt.contains("dispatch"));
     assert!(!prompt.contains("@gmail.com"));
     assert!(!prompt.contains("Muse"));
     assert!(!prompt.contains("Cue"));
-    assert!(prompt.contains("协作者A（擅长：结构设计）"));
-    assert!(prompt.contains("协作者B"));
+    assert!(prompt.contains("KolaboratorA (keahlian: Desain Struktur)"));
+    assert!(prompt.contains("KolaboratorB"));
     assert!(prompt.contains("@A:"));
-    assert!(prompt.contains("帮我做一份Rust学习计划"));
+    assert!(prompt.contains("Buatkan saya rencana belajar Rust"));
   }
 
   #[test]
   fn plain_reply_with_bare_letter_colon_returns_final_answer() {
     let cmd = mk(ProviderId::muse(), "1");
     let w1 = mk(ProviderId::hark(), "2");
-    let workers = vec![cw(w1, "A", "执行者", "Hark", None)];
-    let reply = "综合各方意见：\nA: 方案一更稳妥\n建议选方案一。";
+    let workers = vec![cw(w1, "A", "Pelaksana", "Hark", None)];
+    let reply = "Merangkum berbagai pendapat:\nA: Opsi satu lebih aman\nSebaiknya pilih opsi satu.";
     assert_eq!(
       parse_commander_plan(reply, &workers, &cmd),
       CommanderPlan::FinalAnswer(reply.to_string())
@@ -802,14 +802,14 @@ mod tests {
         "brave.heart.jie@gmail.com",
         "Muse",
         "brave.heart.jie@gmail.com(Muse)",
-        Some("架构设计"),
+        Some("Desain Arsitektur"),
       ),
-      cwd(w2, "B", "小张", "Hark", "小张", None),
+      cwd(w2, "B", "Xiao Zhang", "Hark", "Xiao Zhang", None),
     ];
 
-    let prompt = build_commander_system_instruction(1, 2, "设计后端", &workers, false);
+    let prompt = build_commander_system_instruction(1, 2, "Rancang backend", &workers, false);
     assert!(prompt.contains("@brave.heart.jie@gmail.com(Muse)"));
-    assert!(prompt.contains("@小张"));
+    assert!(prompt.contains("@Xiao Zhang"));
     assert!(!prompt.contains("@A:"));
     assert!(!prompt.contains("@B:"));
   }
@@ -837,20 +837,20 @@ mod tests {
         "brave.heart.jie@gmail.com(Muse#000000-2)",
         None,
       ),
-      cwd(w3.clone(), "C", "我的研究号", "Hark", "我的研究号(Hark)", None),
+      cwd(w3.clone(), "C", "Akun Riset Saya", "Hark", "Akun Riset Saya (Hark)", None),
     ];
 
-    let reply = "拆解如下：\n@brave.heart.jie@gmail.com(Muse#000000): 写主模块\n- **@我的研究号（Hark）**：查资料";
+    let reply = "Pembagian sebagai berikut：\n@brave.heart.jie@gmail.com(Muse#000000): Tulis modul utama\n- **@Akun Riset Saya（Hark）**：Cari data";
     let CommanderPlan::Dispatch { tasks, .. } = parse_commander_plan(reply, &workers, &cmd) else {
       panic!("expected dispatch");
     };
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].target_member, w1);
     assert_eq!(tasks[0].target_display_tag, "brave.heart.jie@gmail.com(Muse#000000)");
-    assert_eq!(tasks[0].instruction, "写主模块");
+    assert_eq!(tasks[0].instruction, "Tulis modul utama");
     assert_eq!(tasks[1].target_member, w3);
-    assert_eq!(tasks[1].target_display_tag, "我的研究号(Hark)");
-    assert_eq!(tasks[1].instruction, "查资料");
+    assert_eq!(tasks[1].target_display_tag, "Akun Riset Saya (Hark)");
+    assert_eq!(tasks[1].instruction, "Cari data");
   }
 
   #[test]
@@ -859,14 +859,14 @@ mod tests {
     let w2 = mk(ProviderId::cue(), "3");
     let workers = vec![
       cwd(w1, "A", "brave.heart.jie@gmail.com", "Muse", "brave.heart.jie@gmail.com(Muse)", None),
-      cwd(w2, "B", "小李", "Cue", "小李", None),
+      cwd(w2, "B", "Xiao Li", "Cue", "Xiao Li", None),
     ];
 
-    let raw = "安排如下：\n@A: 负责框架\n@协作者B：负责文档\n请协作者A注意保留 @API 和 user@A.com 原样。";
+    let raw = "Pengaturan sebagai berikut:\n@A: Bertanggung jawab atas kerangka\n@KolaboratorB：Bertanggung jawab atas dokumentasi\nMohon KolaboratorA memperhatikan agar @API dan user@A.com tetap apa adanya.";
     let out = replace_slot_mentions_for_display(raw, &workers);
     assert_eq!(
       out,
-      "安排如下：\n@brave.heart.jie@gmail.com(Muse): 负责框架\n@小李：负责文档\n请@brave.heart.jie@gmail.com(Muse)注意保留 @API 和 user@A.com 原样。"
+      "Pengaturan sebagai berikut:\n@brave.heart.jie@gmail.com(Muse): Bertanggung jawab atas kerangka\n@Xiao Li：Bertanggung jawab atas dokumentasi\nMohon@brave.heart.jie@gmail.com(Muse) memperhatikan agar @API dan user@A.com tetap apa adanya."
     );
   }
 }

@@ -48,6 +48,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -1215,7 +1216,9 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        // v0.6.2-ID: tombol Ganti Akun di header chat — kembali ke daftar akun.
+        // v0.6.4-ID: tombol Ganti Akun di header chat — tampilkan dialog
+        // daftar akun (lihat showSwitchAccountDialog), bukan langsung
+        // kembali ke daftar akun.
         switchAccountBtn = Button(this).apply {
             textSize = 13f
             isAllCaps = false
@@ -1223,7 +1226,7 @@ class AccountWebActivity : AppCompatActivity() {
                 if (popupWebView != null) {
                     destroyPopupWebView()
                 } else {
-                    returnToAccountList()
+                    showSwitchAccountDialog()
                 }
             }
         }
@@ -2049,6 +2052,31 @@ class AccountWebActivity : AppCompatActivity() {
             AccountSessionCoordinator.emitActivityClosed(spec.switchSeq, spec.viewInstanceId)
         }
         finish()
+    }
+
+    // v0.6.4-ID: dialog Ganti Akun di chat Webview — tampilkan daftar akun
+    // yang pernah login (seperti tampilan pindah akun di grup chat); ketuk
+    // satu akun langsung pindah tanpa kembali ke daftar dulu. "Daftar Akun"
+    // mempertahankan perilaku lama (kembali ke daftar).
+    private fun showSwitchAccountDialog() {
+        val spec = currentSpec ?: return returnToAccountList()
+        val accounts = spec.switchableAccounts
+        if (accounts.isEmpty()) {
+            returnToAccountList()
+            return
+        }
+        val names = accounts.map { it.alias.ifBlank { it.uuid } }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(AccountSessionLanguage.text("Switch Account", "Ganti Akun"))
+            .setItems(names) { _, which ->
+                val chosen = accounts.getOrNull(which) ?: return@setItems
+                AccountSessionCoordinator.emitSwitchAccountRequested(spec, chosen.providerId, chosen.uuid)
+            }
+            .setNeutralButton(AccountSessionLanguage.text("Account List", "Daftar Akun")) { _, _ ->
+                returnToAccountList()
+            }
+            .setNegativeButton(AccountSessionLanguage.text("Cancel", "Batal"), null)
+            .show()
     }
 
     private fun cancelPendingFileChooser() {
