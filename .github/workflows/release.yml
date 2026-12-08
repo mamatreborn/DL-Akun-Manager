@@ -110,6 +110,12 @@ jobs:
       BUILD_TOOLS: 37.0.0
       APK_VARIANT: ${{ github.ref_type == 'tag' && 'release' || inputs.android_variant }}
     steps:
+      - name: Free disk space
+        run: |
+          echo "=== Sebelum ===" && df -h / | tail -n 1
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          echo "=== Sesudah ===" && df -h / | tail -n 1
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
