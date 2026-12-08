@@ -1,12 +1,16 @@
 [package]
 name = "dl-akun-manager"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2021"
 rust-version = "1.85"
 
 [lib]
 name = "dl_akun_manager_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# v0.6.3-ID: perkecil ukuran APK/binari — buang simbol debug di build release.
+[profile.release]
+strip = true
 
 [build-dependencies]
 tauri-build = { version = "=2.7.5", features = [] }

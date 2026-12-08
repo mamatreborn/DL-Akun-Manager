@@ -374,7 +374,7 @@ pub async fn check_session(
     .map(|s| s.trim().to_string())
     .filter(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("data:"));
 
-  let trace = std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1");
+  let trace = std::env::var("DLAM_CUE_TRACE").as_deref() == Ok("1");
   let credits_val = match cue_rpc_post(
     &client,
     cookie_header,
@@ -1475,7 +1475,7 @@ pub async fn send_and_stream_reply_with_meta(
       ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
       ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
     };
-  let trace = std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1");
+  let trace = std::env::var("DLAM_CUE_TRACE").as_deref() == Ok("1");
   if trace {
     eprintln!(
       "[cue-trace] session_uid={} thread_url={} token_len={}",

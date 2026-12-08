@@ -23,12 +23,14 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use url::Url;
 
-pub const SYNC_BUNDLE_MAGIC: &str = "MAAM_SYNC";
+pub const SYNC_BUNDLE_MAGIC: &str = "DLAM_SYNC";
+/// Magic cadangan lama (v0.6.2 ke bawah) — tetap diterima saat impor.
+pub const LEGACY_SYNC_BUNDLE_MAGIC: &str = "MAAM_SYNC";
 pub const SYNC_BUNDLE_VERSION: u32 = 1;
 pub const PBKDF2_ITERATIONS: u32 = 120_000;
 pub const MAX_SYNC_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RELAY_BODY_BYTES: usize = 2 * 1024 * 1024;
-pub const OFFICIAL_RELAY_URL: &str = match option_env!("MAAM_RELAY_URL") {
+pub const OFFICIAL_RELAY_URL: &str = match option_env!("DLAM_RELAY_URL") {
   Some(v) => v,
   None => "https://sync.ldjx7.qzz.io",
 };
@@ -86,6 +88,15 @@ pub struct ExportSyncBundleResponse {
   pub bundle_json: String,
   pub account_count: usize,
   pub cookie_account_count: usize,
+}
+
+// v0.6.3-ID: jawaban perintah save_sync_bundle_file (tombol Simpan File di mobile).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSyncBundleFileResponse {
+  pub filename: String,
+  pub saved_path: String,
+  pub download_id: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -212,53 +223,55 @@ pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Res
     account_count: payload.accounts.len(),
   };
 
-  serde_json::to_string(&env).map_err(|e| format!("生成加密包失败: {e}"))
+  serde_json::to_string(&env).map_err(|e| format!("Gagal membuat paket terenkripsi: {e}"))
 }
 
 pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBundlePayload, String> {
   let pass = validate_sync_passphrase(passphrase)?;
   let trimmed = bundle_json.trim();
   if trimmed.is_empty() {
-    return Err("同步备份内容不能为空".to_string());
+    return Err("Isi cadangan sinkronisasi tidak boleh kosong".to_string());
   }
   if trimmed.len() > MAX_SYNC_BODY_BYTES {
-    return Err("同步备份文件过大".to_string());
+    return Err("File cadangan sinkronisasi terlalu besar".to_string());
   }
   let env: EncryptedSyncEnvelope =
-    serde_json::from_str(trimmed).map_err(|_| "同步备份格式无效，请确认使用 .maam 加密文件".to_string())?;
-  if env.magic != SYNC_BUNDLE_MAGIC || env.version != SYNC_BUNDLE_VERSION {
-    return Err("不支持的同步备份版本".to_string());
+    serde_json::from_str(trimmed).map_err(|_| "Format cadangan sinkronisasi tidak valid, pastikan memakai file terenkripsi .dlam".to_string())?;
+  if (env.magic != SYNC_BUNDLE_MAGIC && env.magic != LEGACY_SYNC_BUNDLE_MAGIC)
+    || env.version != SYNC_BUNDLE_VERSION
+  {
+    return Err("Versi cadangan sinkronisasi tidak didukung".to_string());
   }
   if env.cipher != "aes-256-gcm" || env.kdf != "pbkdf2-sha256" {
-    return Err("不支持的加密算法".to_string());
+    return Err("Algoritma enkripsi tidak didukung".to_string());
   }
   if !(10_000..=1_000_000).contains(&env.iterations) {
-    return Err("同步备份加密参数无效".to_string());
+    return Err("Parameter enkripsi cadangan sinkronisasi tidak valid".to_string());
   }
 
   let salt = B64
     .decode(env.salt_b64.trim())
-    .map_err(|_| "同步备份数据损坏（salt）".to_string())?;
+    .map_err(|_| "Data cadangan sinkronisasi rusak (salt)".to_string())?;
   let nonce_bytes = B64
     .decode(env.nonce_b64.trim())
-    .map_err(|_| "同步备份数据损坏（nonce）".to_string())?;
+    .map_err(|_| "Data cadangan sinkronisasi rusak (nonce)".to_string())?;
   let ciphertext = B64
     .decode(env.ciphertext_b64.trim())
-    .map_err(|_| "同步备份数据损坏（ciphertext）".to_string())?;
+    .map_err(|_| "Data cadangan sinkronisasi rusak (ciphertext)".to_string())?;
   if nonce_bytes.len() != 12 {
-    return Err("同步备份 nonce 长度无效".to_string());
+    return Err("Panjang nonce cadangan sinkronisasi tidak valid".to_string());
   }
 
   let mut key = [0u8; 32];
   pbkdf2_hmac::<Sha256>(pass.as_bytes(), &salt, env.iterations, &mut key);
-  let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "初始化解密器失败".to_string())?;
+  let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| "Gagal menginisialisasi dekripsi".to_string())?;
   let nonce = Nonce::from_slice(&nonce_bytes);
   let plaintext = cipher
     .decrypt(nonce, ciphertext.as_ref())
-    .map_err(|_| "同步口令错误或备份文件已损坏".to_string())?;
+    .map_err(|_| "Kata sandi salah atau file cadangan rusak".to_string())?;
 
   serde_json::from_slice::<SyncBundlePayload>(&plaintext)
-    .map_err(|_| "同步备份内容解析失败".to_string())
+    .map_err(|_| "Gagal mengurai isi cadangan sinkronisasi".to_string())
 }
 
 pub fn generate_lan_pin() -> String {
@@ -270,7 +283,7 @@ pub fn generate_lan_pin() -> String {
 
 pub fn derive_lan_token(port: u16, passphrase: &str) -> String {
   let mut hasher = Sha256::new();
-  hasher.update(format!("maam-lan-v1:{port}:{}", passphrase.trim()).as_bytes());
+  hasher.update(format!("dlam-lan-v1:{port}:{}", passphrase.trim()).as_bytes());
   let digest = hasher.finalize();
   digest[..16]
     .iter()
@@ -482,7 +495,7 @@ pub fn parse_lan_target(
     addr_str = before_hash.trim().to_string();
   }
 
-  for prefix in ["maam-sync://", "http://", "https://"] {
+  for prefix in ["dlam-sync://", "maam-sync://", "http://", "https://"] {
     if let Some(rest) = addr_str.strip_prefix(prefix) {
       addr_str = rest.to_string();
       break;
@@ -494,19 +507,19 @@ pub fn parse_lan_target(
   let (host_str, port_str) = addr_str
     .trim()
     .rsplit_once(':')
-    .ok_or_else(|| "请输入有效的局域网同步地址（如 192.168.1.10:52345）".to_string())?;
+    .ok_or_else(|| "Masukkan alamat sinkronisasi LAN yang valid (mis. 192.168.1.10:52345)".to_string())?;
 
   let ip: Ipv4Addr = host_str
     .trim()
     .parse()
-    .map_err(|_| "仅支持局域网 IPv4 地址".to_string())?;
+    .map_err(|_| "Hanya alamat IPv4 LAN yang didukung".to_string())?;
   if !(ip.is_private() || ip.is_loopback() || ip.is_link_local()) {
-    return Err("出于安全考虑，局域网同步仅允许内网或本机 IPv4 地址".to_string());
+    return Err("Demi keamanan, sinkronisasi LAN hanya mengizinkan alamat IPv4 internal atau lokal".to_string());
   }
   let port: u16 = port_str
     .trim()
     .parse()
-    .map_err(|_| "同步端口号无效".to_string())?;
+    .map_err(|_| "Nomor port sinkronisasi tidak valid".to_string())?;
   if port == 0 {
     return Err("同步端口号无效".to_string());
   }
@@ -531,7 +544,7 @@ pub async fn spawn_lan_sync_server(
   let ip = detect_lan_ipv4()
     .ok_or_else(|| "未检测到可用的局域网 IPv4 地址，请确认设备已连接 Wi-Fi 或局域网".to_string())?;
   let address = format!("{ip}:{port}");
-  let sync_uri = format!("maam-sync://{address}#{}", percent_encode_component(&passphrase));
+  let sync_uri = format!("dlam-sync://{address}#{}", percent_encode_component(&passphrase));
   let qr_svg = render_qr_svg(&sync_uri)?;
   let expected_token = derive_lan_token(port, &passphrase);
   let expires_at_ms = now_ms() + ttl_secs.saturating_mul(1000);
@@ -794,7 +807,7 @@ pub fn prepare_relay_drop(
 
   let key_b64 = URL_SAFE_NO_PAD.encode(key);
   let sync_uri = format!(
-    "maam-sync://relay/{channel_id}?u={}#{key_b64}.{claim_token}",
+    "dlam-sync://relay/{channel_id}?u={}#{key_b64}.{claim_token}",
     percent_encode_component(&base_url)
   );
   let qr_svg = render_qr_svg(&sync_uri)?;
@@ -812,7 +825,8 @@ pub fn prepare_relay_drop(
 }
 
 pub fn is_relay_sync_uri(raw: &str) -> bool {
-  raw.trim().starts_with("maam-sync://relay/")
+  let trimmed = raw.trim();
+  trimmed.starts_with("dlam-sync://relay/") || trimmed.starts_with("maam-sync://relay/")
 }
 
 pub fn parse_relay_target(
@@ -830,8 +844,9 @@ pub fn parse_relay_target(
   }
 
   let rest = addr_str
-    .strip_prefix("maam-sync://relay/")
-    .ok_or_else(|| "中转同步串格式无效".to_string())?;
+    .strip_prefix("dlam-sync://relay/")
+    .or_else(|| addr_str.strip_prefix("maam-sync://relay/"))
+    .ok_or_else(|| "Format string sinkronisasi relay tidak valid".to_string())?;
   let (id_part, query_part) = match rest.split_once('?') {
     Some((id, q)) => (id.trim(), Some(q.trim())),
     None => (rest.trim(), None),
@@ -1105,21 +1120,24 @@ fn default_interval_flag() -> u16 {
   10
 }
 
-pub const CLOUD_SYNC_CFG_PREFIX: &str = "dl.akunmanager-cloud-cfg://v1/";
-// Kode konfigurasi lama (maam-cloud-cfg://) tetap diterima saat impor.
-const LEGACY_CLOUD_SYNC_CFG_PREFIX: &str = "maam-cloud-cfg://v1/";
+pub const CLOUD_SYNC_CFG_PREFIX: &str = "dlam-cloud-cfg://v1/";
+// Kode konfigurasi lama (dl.akunmanager-cloud-cfg:// dan maam-cloud-cfg://) tetap diterima saat impor.
+const LEGACY_CLOUD_SYNC_CFG_PREFIXES: &[&str] =
+  &["dl.akunmanager-cloud-cfg://v1/", "maam-cloud-cfg://v1/"];
 
 #[allow(dead_code)]
 pub fn is_cloud_sync_config_uri(raw: &str) -> bool {
   let trimmed = raw.trim();
   trimmed.starts_with(CLOUD_SYNC_CFG_PREFIX)
-    || trimmed.starts_with(LEGACY_CLOUD_SYNC_CFG_PREFIX)
+    || LEGACY_CLOUD_SYNC_CFG_PREFIXES
+      .iter()
+      .any(|prefix| trimmed.starts_with(prefix))
 }
 
 pub fn normalize_cloud_filename(raw: Option<&str>) -> String {
   let clean = raw.unwrap_or("").trim().trim_matches('/');
   if clean.is_empty() {
-    "maam-sync.maam".to_string()
+    "dlam-sync.dlam".to_string()
   } else {
     clean.to_string()
   }
@@ -1218,7 +1236,7 @@ pub fn normalize_cloudflare_slot_target(
 pub fn normalize_github_gist_filename(raw: Option<&str>) -> Result<String, String> {
   let name = normalize_cloud_filename(raw);
   if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
-    return Err("GitHub Gist 文件名只能为单级文件名（如 maam-sync.maam）".to_string());
+    return Err("Nama file GitHub Gist hanya boleh satu tingkat (mis. dlam-sync.dlam)".to_string());
   }
   Ok(name)
 }
@@ -1305,7 +1323,7 @@ pub fn decode_cloud_sync_config_uri(raw: &str) -> Result<CloudSyncSharePayload, 
   let encoded = trimmed
     .strip_prefix(CLOUD_SYNC_CFG_PREFIX)
     .or_else(|| trimmed.strip_prefix(LEGACY_CLOUD_SYNC_CFG_PREFIX))
-    .ok_or_else(|| "Format kode konfigurasi sinkronisasi cloud tidak valid (harus diawali dl.akunmanager-cloud-cfg://v1/)".to_string())?;
+    .ok_or_else(|| "Format kode konfigurasi sinkronisasi cloud tidak valid (harus diawali dlam-cloud-cfg://v1/)".to_string())?;
   let bytes = URL_SAFE_NO_PAD
     .decode(encoded.trim())
     .map_err(|_| "Kode konfigurasi sinkronisasi cloud rusak".to_string())?;
@@ -1319,7 +1337,7 @@ pub fn decode_cloud_sync_config_uri(raw: &str) -> Result<CloudSyncSharePayload, 
   }
   payload.auto_push_interval_mins = payload.auto_push_interval_mins.clamp(1, 1440);
   if payload.filename.trim().is_empty() {
-    payload.filename = "maam-sync.maam".to_string();
+    payload.filename = "dlam-sync.dlam".to_string();
   }
   let req_cfg = CloudSyncRequestConfig {
     provider: payload.provider,
@@ -1897,7 +1915,7 @@ pub fn normalize_webdav_target(
 
   let raw_file = raw_filename.unwrap_or("").trim();
   let mut clean_filename = if raw_file.is_empty() {
-    "maam-sync.maam".to_string()
+    "dlam-sync.dlam".to_string()
   } else {
     raw_file.trim_matches('/').to_string()
   };
@@ -1908,8 +1926,11 @@ pub fn normalize_webdav_target(
   clean_filename = parts.join("/");
 
   let path_str = parsed.path().trim_end_matches('/').to_string();
-  if path_str.to_ascii_lowercase().ends_with(".maam")
-    && (raw_file.is_empty() || raw_file.eq_ignore_ascii_case("maam-sync.maam"))
+  let lower_path = path_str.to_ascii_lowercase();
+  if (lower_path.ends_with(".dlam") || lower_path.ends_with(".maam"))
+    && (raw_file.is_empty()
+      || raw_file.eq_ignore_ascii_case("dlam-sync.dlam")
+      || raw_file.eq_ignore_ascii_case("maam-sync.maam"))
   {
     if let Some((parent, leaf)) = path_str.rsplit_once('/') {
       parsed.set_path(&format!("{}/", parent));
@@ -2215,24 +2236,31 @@ mod tests {
   #[test]
   fn parse_lan_target_supports_sync_uri_and_rejects_public_ip() {
     let (ip, port, pass) =
-      parse_lan_target("maam-sync://192.168.1.25:54321#123456", "").expect("parse uri");
+      parse_lan_target("dlam-sync://192.168.1.25:54321#123456", "").expect("parse uri");
+    assert_eq!(ip, Ipv4Addr::new(192, 168, 1, 25));
+    assert_eq!(port, 54321);
+    assert_eq!(pass, "123456");
+
+    // URI lama (maam-sync://) tetap diterima.
+    let (ip, port, pass) =
+      parse_lan_target("maam-sync://192.168.1.25:54321#123456", "").expect("parse legacy uri");
     assert_eq!(ip, Ipv4Addr::new(192, 168, 1, 25));
     assert_eq!(port, 54321);
     assert_eq!(pass, "123456");
 
     let err = parse_lan_target("8.8.8.8:8080", "123456").unwrap_err();
-    assert!(err.contains("内网"));
+    assert!(err.contains("internal"));
   }
 
   #[test]
   fn normalize_http_and_cloudflare_and_gist_validation() {
-    let s3_url = "https://bucket.example.com/sync/vault.maam?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc";
+    let s3_url = "https://bucket.example.com/sync/vault.dlam?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc";
     assert_eq!(
       normalize_http_sync_url(s3_url, "HTTP 同步端点").unwrap(),
       s3_url
     );
-    assert!(normalize_http_sync_url("http://8.8.8.8/vault.maam", "HTTP 同步端点").is_err());
-    assert!(normalize_http_sync_url("http://192.168.1.20:8080/vault.maam", "HTTP 同步端点").is_ok());
+    assert!(normalize_http_sync_url("http://8.8.8.8/vault.dlam", "HTTP 同步端点").is_err());
+    assert!(normalize_http_sync_url("http://192.168.1.20:8080/vault.dlam", "HTTP 同步端点").is_ok());
 
     let (header_k, header_v) = normalize_auth_header_pair("", "my-secret-token").unwrap().unwrap();
     assert_eq!(header_k, "Authorization");
@@ -2258,32 +2286,32 @@ mod tests {
     let inline_json = r#"{
       "id": "abc12345",
       "files": {
-        "maam-sync.maam": {
-          "content": "{\"magic\":\"MAAM_SYNC\"}",
+        "dlam-sync.dlam": {
+          "content": "{\"magic\":\"DLAM_SYNC\"}",
           "truncated": false,
-          "raw_url": "https://gist.githubusercontent.com/u/abc12345/raw/maam-sync.maam"
+          "raw_url": "https://gist.githubusercontent.com/u/abc12345/raw/dlam-sync.dlam"
         }
       }
     }"#;
-    let (c1, r1) = extract_github_gist_raw_or_content(inline_json, "maam-sync.maam").unwrap();
-    assert!(c1.unwrap().contains("MAAM_SYNC"));
+    let (c1, r1) = extract_github_gist_raw_or_content(inline_json, "dlam-sync.dlam").unwrap();
+    assert!(c1.unwrap().contains("DLAM_SYNC"));
     assert!(r1.is_none());
 
     let trunc_json = r#"{
       "id": "abc12345",
       "files": {
-        "maam-sync.maam": {
+        "dlam-sync.dlam": {
           "content": "partial",
           "truncated": true,
-          "raw_url": "https://gist.githubusercontent.com/u/abc12345/raw/maam-sync.maam"
+          "raw_url": "https://gist.githubusercontent.com/u/abc12345/raw/dlam-sync.dlam"
         }
       }
     }"#;
-    let (c2, r2) = extract_github_gist_raw_or_content(trunc_json, "maam-sync.maam").unwrap();
+    let (c2, r2) = extract_github_gist_raw_or_content(trunc_json, "dlam-sync.dlam").unwrap();
     assert!(c2.is_none());
     assert_eq!(
       r2.as_deref(),
-      Some("https://gist.githubusercontent.com/u/abc12345/raw/maam-sync.maam")
+      Some("https://gist.githubusercontent.com/u/abc12345/raw/dlam-sync.dlam")
     );
   }
 
@@ -2295,7 +2323,7 @@ mod tests {
       url: "https://my-sync.example.workers.dev".to_string(),
       username: String::new(),
       password: String::new(),
-      filename: "maam-sync.maam".to_string(),
+      filename: "dlam-sync.dlam".to_string(),
       auth_header_name: String::new(),
       auth_token: "slot-token-9988".to_string(),
       gist_id: String::new(),
@@ -2334,11 +2362,11 @@ mod tests {
   #[test]
   fn github_gist_raw_url_whitelist_rejects_untrusted_hosts() {
     assert!(validate_github_gist_raw_url(
-      "https://gist.githubusercontent.com/u/id/raw/maam-sync.maam"
+      "https://gist.githubusercontent.com/u/id/raw/dlam-sync.dlam"
     )
     .is_ok());
     assert!(validate_github_gist_raw_url(
-      "https://raw.githubusercontent.com/u/id/raw/maam-sync.maam"
+      "https://raw.githubusercontent.com/u/id/raw/dlam-sync.dlam"
     )
     .is_ok());
     assert!(validate_github_gist_raw_url("http://gist.githubusercontent.com/a").is_err());

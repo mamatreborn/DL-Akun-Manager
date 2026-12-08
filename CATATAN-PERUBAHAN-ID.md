@@ -1,6 +1,48 @@
-# Catatan Perubahan — DL Akun Manager v0.6.2-ID
+# Catatan Perubahan — DL Akun Manager v0.6.3-ID
 
-Basis: v0.6.1-ID. Versi naik ke **0.6.2** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tidak ada fitur baru lain.
+Basis: v0.6.2-ID. Versi naik ke **0.6.3** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tidak ada fitur baru lain.
+
+## v0.6.3-ID — yang diubah
+
+### 1. Kunci lookup Mandarin diganti Bahasa Indonesia (1.236 kunci)
+- `src/locales/en.ts` + `src/locales/id.ts`: semua 1.226 kunci yang tadinya Mandarin kini berbahasa Indonesia (9 kunci sudah non-Mandarin). Katalog EN/ID tetap identik: 1.236 kunci (tambah 1 kunci baru "File sudah tersimpan: {0}" + 6 kunci tab Tentang).
+- `src/main.ts`: 1.515 pemakaian `t()`/`tHtml()` + 7 pemakaian bentuk multi-baris/ternary ditulis ulang ke kunci baru, termasuk kunci yang disimpan di variabel (`"Hari {0}%"`, `"Bln {0}%"`, `"Mgg {0}%"`). Label harfiah yang tampil ke pengguna juga diterjemahkan: preset zona waktu, label suara notifikasi, pil filter akun, dan "Ollama Lokal".
+- Yang SENGAJA dipertahankan sebagai Mandarin: peta terjemahan pesan backend di `src/i18n.ts` (`BACKEND_EXACT_*`/`BACKEND_PATTERN_*`) — itu menerjemahkan string yang DATANG dari backend/penyedia (label kuota seperti `每日上限`, pesan error), jadi menghapusnya justru membuat teks Mandarin mentah tampil. Juga pola regex pencocokan teks kuota/error dari penyedia di `src/main.ts` (mis. `用尽`, `偏低`) dan kata kunci mention (`全体成员`, `所有人`) — itu pencocokan data, bukan kunci lookup. Parameter protokol ke penyedia (`locale: zh-CN`) tetap tidak diubah.
+
+### 2. Format cadangan .dlam, skema dlam-sync://, impor dlam-cloud-cfg://
+- File cadangan kini `.dlam` (`account-manager-sync-{ts}.dlam`), nama default sinkronisasi cloud `dlam-sync.dlam`, skema LAN/relay `dlam-sync://`, skema konfigurasi cloud `dlam-cloud-cfg://v1/`, magic bundle `DLAM_SYNC`.
+- **Kompatibilitas lama dijaga:** impor tetap menerima file `.maam`, magic `MAAM_SYNC`, URI `maam-sync://`, dan kode `maam-cloud-cfg://` maupun `dl.akunmanager-cloud-cfg://`. Pemilih file menerima `.dlam,.maam,.json`. WebDAV/Gist mengenali kedua nama file. Jadi cadangan `.maam` Vivi yang sudah ada tetap bisa dipakai.
+- Pesan error dekripsi/sinkronisasi di `src-tauri/src/sync_bundle.rs` kini Bahasa Indonesia di sumbernya, dengan terjemahan English di `BACKEND_EXACT_EN` (termasuk pola `Gagal membuat paket terenkripsi: {e}` dan `Gagal menyimpan file cadangan: {e}`).
+- Lainnya yang ikut diganti ke `dlam`: nama animasi CSS (`maam-spin` → `dlam-spin`, dst.), nama class ObjC iOS (`MaamNavigationDelegate*` → `Dlam*`), file `maam_network_security_config.xml` → `dlam_network_security_config.xml`, env var `MAAM_RELAY_URL`/`MAAM_CUE_TRACE`/`MAAM_PROTOCOL_SMOKE_TEST` → `DLAM_*`, salt LAN `maam-lan-v1` → `dlam-lan-v1` (kedua perangkat harus sama-sama v0.6.3 untuk sinkronisasi LAN).
+- Yang SENGAJA tidak diganti: kunci migrasi sekali-pakai yang membaca data lama (`maam_language`, `maam_*` di `src/i18n.ts`, `maam_ui_prefs` Android, `maam_ui_language`/`maam_ui_english` dan folder `maam_ios16_profiles` iOS) — mengubahnya justru memutus migrasi data lama.
+
+### 3. Tombol Ganti Akun di dalam chat diperbaiki
+- Penyebab: `openAccountSession()` menolak pindah akun bila ada modal terbuka (`modal.kind !== "none"`), sementara chat langsung di HP terbuka sebagai modal `cue-auth` — jadi ketukan akun di popover menutup popover tanpa berpindah. Tombol native Android/iOS dicek dan sudah berfungsi (Android: `setOnClickListener` kembali ke daftar akun; iOS: `handleBackTapped`).
+- Perbaikan web: pindah akun kini diizinkan saat modal-nya adalah chat itu sendiri (`cue-auth`); setelah berhasil, modal diganti ke akun baru bila akun baru memakai native stage, kalau tidak modal ditutup supaya tampilan normal yang membuka sesi.
+- Popover kini memakai daftar khusus `dlChatSwitchAccounts()` — semua akun yang pernah login dari provider aktif, TANPA filter cepat (filter "Siap dipakai" dsb. sebelumnya bisa membuat popover kosong). Item popover mendapat handler klik sendiri (`data-dl-chat-switch-pick`) dan dilewati binding baris umum supaya tidak dobel; backdrop transparan menutup popover saat ketuk di luar.
+
+### 4. Bug notifikasi saat diperluas
+- Penyebab: toast notifikasi (`#wx-top-toast`) tinggi tetap 32px dengan teks satu baris + ellipsis — teks panjang terpotong "..." tanpa cara membacanya.
+- Perbaikan: ketuk toast untuk memperluas (teks penuh multi-baris, maks. 40vh, bisa di-scroll) dan ketuk lagi untuk menciutkan; tombol × tetap menutup. Pemberitahuan pembaruan tampil 12 detik (bukan 2,8 detik) supaya sempat dibaca.
+
+### 5. Tombol Simpan File di Sinkronisasi terenkripsi diperbaiki
+- Penyebab: `export_sync_bundle` di Rust hanya menulis file ke folder Download pada `#[cfg(desktop)]`; di HP `saved_path`/`download_id` kosong, dan tombol "Simpan File" mengandalkan unduhan blob `<a download>` yang tidak berjalan di WebView Android/iOS — gagal diam-diam.
+- Perbaikan: Rust kini menulis file ke folder Download di semua platform (gagal tulis tetap fallback aman ke kosong). Perintah baru `save_sync_bundle_file` (Rust + `lib.rs`) untuk menyimpan ulang dari tombol. Di HP, tombol Simpan File: bila file sudah tersimpan saat ekspor, tampilkan lokasinya; bila belum, simpan lewat Rust dan tampilkan lokasi atau pesan error yang jelas. Tombol "Tampilkan lokasi file" disembunyikan di HP (reveal folder tidak didukung di sana; error-nya juga diterjemahkan ke Indonesia).
+
+### 6. Kecepatan, RAM/baterai, ukuran APK, tampilan HP, keamanan, library
+- Ukuran APK: `[profile.release] strip = true` di `src-tauri/Cargo.toml` (buang simbol debug). PDF sudah lazy-load (`dynamic import`), jadi tidak diubah. Tidak ada timer polling liar yang ditemukan (cek update 30 menit, status IM hanya saat tab Integrasi terbuka) — tidak ada yang perlu dimatikan.
+- Tampilan HP: tombol header 30px → 40px (mobile), tombol footer modal min. 42px, chip pindah cepat min. 36px, item popover Ganti Akun min. 44px; nama akun panjang di popover kini ellipsis rapi; path file panjang di modal bisa wrap.
+- Status loading/error lebih jelas: baris akun yang sedang beralih kini menampilkan spinner di avatar + denyut (sebelumnya hanya berubah warna latar).
+- Keamanan: audit — tidak ada token/password/cookie di `localStorage` (hanya state UI) dan tidak ada kredensial di log (satu-satunya `console.warn` hanya nama file cache media). Sesi/cookie tetap di penyimpanan sisi Rust; peringatan kedaluwarsa cookie yang sudah ada tidak diubah.
+- Library: `@tauri-apps/cli` 2.12.5 → 2.12.6 (patch, build lolos). `@tauri-apps/api` 2.12.5 sudah patch terbaru di lini 2.12.x. Yang SENGAJA tidak diambil: TypeScript 7.0.2, Vite 8.4.2, dan Tauri 2.13.0 — semuanya lompatan major yang butuh verifikasi kompilasi native (GitHub Actions) dan berisiko merusak build; `npm audit` juga tidak bisa dijalankan di sini (registry menolak: 403 policy_denied).
+
+### 7. Pemberitahuan update + catatan perubahan + info pengembang
+- Cek otomatis (3 detik setelah aplikasi dibuka) kini menampilkan toast Bahasa Indonesia saat ada pembaruan — "Pembaruan tersedia: v{0} — buka Pengaturan > Tentang untuk melihat catatan perubahan." — sekali per versi (disimpan di `localStorage`), badge di tombol Periksa pembaruan tetap ada sebagai pengingat. Modal pembaruan yang sudah ada tetap menampilkan catatan rilis dari GitHub.
+- Tab baru **Pengaturan → Tentang**: logo + versi aplikasi, pengembang **mamatreborn** dengan ikon GitHub kecil yang membuka https://github.com/mamatreborn, catatan perubahan v0.6.3 berbahasa Indonesia, dan tombol Periksa pembaruan.
+
+### Verifikasi (yang bisa dicek lokal)
+- `npm run build` (tsc + vite) lolos setelah tiap tahap; katalog EN/ID identik 1.236 kunci; tidak ada lagi `maam` di luar jalur kompatibilitas legacy/migrasi; tidak ada kunci Mandarin tersisa di pemakaian `t()`/`tHtml()`.
+- Rust/Android/iOS TIDAK dikompilasi lokal (tanpa toolchain) — GitHub Actions tetap pemeriksa sebenarnya. Perilaku Ganti Akun dari modal cue-auth, tulis file di HP, dan toast update hanya bisa dipastikan lewat APK hasil build.
 
 ## v0.6.2-ID — yang diubah
 

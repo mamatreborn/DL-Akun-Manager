@@ -597,7 +597,7 @@ fn find_current_app_bundle() -> Option<std::path::PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn has_write_permission(dir: &std::path::Path) -> bool {
-  let probe = dir.join(format!(".maam-write-probe-{}", std::process::id()));
+  let probe = dir.join(format!(".dlam-write-probe-{}", std::process::id()));
   match std::fs::OpenOptions::new()
     .write(true)
     .create_new(true)
@@ -735,7 +735,7 @@ while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do
   sleep 0.1
   i=$((i + 1))
 done
-backup="${dst_app}.maam-backup.$$"
+backup="${dst_app}.dlam-backup.$$"
 rm -rf "$backup" 2>/dev/null || true
 if [ -e "$dst_app" ]; then
   mv "$dst_app" "$backup" || exit 1

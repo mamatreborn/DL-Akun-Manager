@@ -2,7 +2,19 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.6.2-ID**) adalah hasil penyesuaian dari Multi-Agent Account Manager v0.6.0 khusus untuk pengguna berbahasa Indonesia: **seluruh antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, layout pindah akun yang lebih dinamis, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.6.3-ID**) adalah hasil penyesuaian dari Multi-Agent Account Manager v0.6.0 khusus untuk pengguna berbahasa Indonesia: **seluruh antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, layout pindah akun yang lebih dinamis, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.6.3-ID
+
+- **Kunci lookup Mandarin diganti Bahasa Indonesia** — 1.236 kunci teks antarmuka kini berbahasa Indonesia di sumbernya (dulu Mandarin). Pesan dari backend/penyedia yang masih Mandarin tetap diterjemahkan otomatis sebelum tampil.
+- **Format cadangan baru .dlam** — cadangan terenkripsi kini berekstensi `.dlam`, skema `dlam-sync://` dan `dlam-cloud-cfg://`. Cadangan `.maam` lama, tautan `maam-sync://`, dan kode `maam-cloud-cfg://` tetap bisa diimpor.
+- **Tombol Ganti Akun di dalam chat diperbaiki** — memilih akun di popover kini benar-benar berpindah (sebelumnya tidak bereaksi saat chat terbuka sebagai modal), daftar menampilkan semua akun yang pernah login, dan popover tertutup saat ketuk di luar.
+- **Notifikasi bisa diperluas** — ketuk toast notifikasi untuk membaca teks lengkap yang sebelumnya terpotong.
+- **Tombol Simpan File di Sinkronisasi terenkripsi diperbaiki** — file cadangan kini ditulis langsung ke folder Download HP (Android/iOS), bukan lagi unduhan blob yang gagal diam-diam di WebView.
+- **Tampilan HP dirapikan** — tombol header 40px sehingga mudah ditekan, nama akun panjang tidak terpotong di popover, dan status loading saat pindah akun kini terlihat (spinner + denyut).
+- **Lebih ringan** — simbol debug dihapus di build release sehingga APK lebih kecil; CLI Tauri diperbarui ke 2.12.6.
+- **Pemberitahuan pembaruan + tab Tentang** — aplikasi memberi tahu saat ada versi baru (sekali per versi), dan Pengaturan → Tentang menampilkan versi, pengembang **mamatreborn** (tautan GitHub), serta catatan perubahan berbahasa Indonesia.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.6.2-ID
 
@@ -41,7 +53,7 @@ Versi ini (**v0.6.2-ID**) adalah hasil penyesuaian dari Multi-Agent Account Mana
 - **Mode ringan native** — Muse/Hark bisa beralih ke chat ringan berbasis protokol (hemat memori, tanpa WebView); satu ketukan kembali ke mode web bila perlu.
 - **Pindah akun cerdas** — tombol **Pindah Cerdas** langsung beralih ke akun satu platform dengan sisa kuota terbanyak; **Urutkan Kuota**, **Perbarui Kuota**, dan **Total** ada di toolbar kontak. Pintasan `⌘1–9` / `Ctrl+1–9` dan `⌘↑`/`⌘↓` tetap berfungsi.
 - **Grup multi-AI** — gabungkan akun web, protokol, dan API/CLI dalam satu grup; mode **Paralel**, **Alur Review**, dan **Estafet A2A**; sebut `@anggota`, `@saluran`, atau `@semua`; peran Cue bisa diikat per anggota; konteks & skill bersama, simpulkan putaran, dan topik baru.
-- **Sinkronisasi terenkripsi multi-perangkat** — pilih akun yang disinkronkan, transfer LAN lewat pindai QR (AES-256-GCM), sinkronisasi cloud via WebDAV / Gist GitHub privat / Cloudflare Worker / endpoint HTTP kustom, plus file cadangan `.maam` terenkripsi.
+- **Sinkronisasi terenkripsi multi-perangkat** — pilih akun yang disinkronkan, transfer LAN lewat pindai QR (AES-256-GCM), sinkronisasi cloud via WebDAV / Gist GitHub privat / Cloudflare Worker / endpoint HTTP kustom, plus file cadangan `.dlam` terenkripsi.
 - **Proxy pool & jalur ganda** — tiap akun bisa memakai proxy HTTP/SOCKS5 sendiri; pool proxy mendukung langganan Clash/Base64 dan node `vmess / vless / ss / trojan / hysteria2 / tuic`, filter wilayah, uji kecepatan, node tetap per akun, dan rotasi otomatis saat gagal. Ada juga jalur depan global (proxy lapis kedua).
 - **Pengaturan lengkap** — bahasa antarmuka, skala font & tampilan (70%–150%), notifikasi & suara (4 suara bawaan + unggah sendiri), persetujuan otomatis untuk permintaan aman (tindakan berbahaya tetap diblokir), jaga akun di belakang layar, pintasan global, dan mode tray.
 - **Buku Catatan Global** — catatan Markdown yang bisa dibaca/ditulis AI di chat tunggal dan grup, tersinkronisasi antar perangkat.
@@ -64,7 +76,7 @@ Bahasa default adalah **Bahasa Indonesia**. Untuk mengganti: **Pengaturan → Ba
 
 1. Buat keystore dan simpan 4 secret di repo (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) — jangan pernah membagikan keystore atau passwordnya.
 2. Jalankan workflow yang sama dengan `android_variant: release`, lalu unduh artifact release-nya.
-3. **Penting:** APK debug dan release memakai tanda tangan berbeda sehingga tidak bisa saling menimpa. Sebelum uninstall versi debug, export dulu cadangan `.maam` dari dalam aplikasi (**Saya → Sinkronisasi terenkripsi → Cadangan terenkripsi**), lalu setelah install versi release, impor cadangan tersebut.
+3. **Penting:** APK debug dan release memakai tanda tangan berbeda sehingga tidak bisa saling menimpa. Sebelum uninstall versi debug, export dulu cadangan `.dlam` dari dalam aplikasi (**Saya → Sinkronisasi terenkripsi → Cadangan terenkripsi**), lalu setelah install versi release, impor cadangan tersebut.
 
 Pemeriksaan update di dalam aplikasi mengarah ke repo `mamatreborn/DL-Akun-Manager` — publikasikan Release di repo itu agar fitur update otomatis menemukan versi baru.
 

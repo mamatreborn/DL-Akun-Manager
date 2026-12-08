@@ -52,13 +52,13 @@ body,
   background: var(--list-bg);
 }
 
-@keyframes maam-spin {
+@keyframes dlam-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-@keyframes maam-progress {
+@keyframes dlam-progress {
   0% {
     transform: translateX(-100%);
   }
@@ -67,7 +67,7 @@ body,
   }
 }
 
-@keyframes maam-fade-in {
+@keyframes dlam-fade-in {
   from {
     opacity: 0;
     transform: translateY(3px);
@@ -557,6 +557,30 @@ body,
   border-color: #bfd8ff;
 }
 
+/* v0.6.3-ID: status loading yang jelas saat pindah akun — spinner di avatar
+   baris yang sedang beralih (sebelumnya hanya berubah warna latar). */
+.account-row.switching .avatar-wrap::after,
+.wx-chat-row.switching .wx-chat-avatar::after,
+.wx-contact-row.switching .wx-contact-avatar::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid rgba(21, 86, 232, 0.25);
+  border-top-color: #1556e8;
+  animation: dlam-spin 0.75s linear infinite;
+  pointer-events: none;
+}
+.account-row.switching,
+.wx-chat-row.switching,
+.wx-contact-row.switching {
+  animation: dlam-row-pulse 1.2s ease-in-out infinite;
+}
+@keyframes dlam-row-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.75; }
+}
+
 .account-header {
   display: flex;
   align-items: center;
@@ -630,7 +654,7 @@ body,
   border-radius: 10px;
   border: 2px solid rgba(0, 100, 224, 0.15);
   border-top-color: var(--primary);
-  animation: maam-spin 0.75s linear infinite;
+  animation: dlam-spin 0.75s linear infinite;
   pointer-events: none;
 }
 
@@ -1224,7 +1248,7 @@ body,
   font-size: 11.5px;
   color: var(--text-main);
   flex-shrink: 0;
-  animation: maam-fade-in 0.14s ease-out;
+  animation: dlam-fade-in 0.14s ease-out;
 }
 
 .download-toast.success {
@@ -1450,7 +1474,7 @@ body,
 }
 
 .inline-modal.animate-in {
-  animation: maam-fade-in 0.14s ease-out;
+  animation: dlam-fade-in 0.14s ease-out;
 }
 
 .modal-card {
@@ -1608,7 +1632,7 @@ body,
   border: 2.5px solid rgba(0, 100, 224, 0.13);
   border-top-color: var(--primary);
   border-right-color: rgba(0, 100, 224, 0.5);
-  animation: maam-spin 0.85s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
+  animation: dlam-spin 0.85s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
 }
 
 .stage-logo-tile {
@@ -1663,7 +1687,7 @@ body,
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, #60a5fa, var(--primary));
-  animation: maam-progress 1.1s ease-in-out infinite;
+  animation: dlam-progress 1.1s ease-in-out infinite;
 }
 
 .mobile-shell .account-list {
@@ -1956,7 +1980,7 @@ body,
   border-top: 1px solid var(--border);
 }
 
-@keyframes maam-update-pulse {
+@keyframes dlam-update-pulse {
   0% {
     transform: scale(1);
     opacity: 0.72;
@@ -2038,7 +2062,7 @@ body,
   inset: 0;
   border-radius: 999px;
   background: #ef4444;
-  animation: maam-update-pulse 2.2s ease-out infinite;
+  animation: dlam-update-pulse 2.2s ease-out infinite;
 }
 
 .warn-dot {
@@ -2155,7 +2179,7 @@ body,
 
 .update-progress-fill.indeterminate {
   width: 45%;
-  animation: maam-progress 1.1s ease-in-out infinite;
+  animation: dlam-progress 1.1s ease-in-out infinite;
 }
 
 .update-error-box {
@@ -6231,7 +6255,7 @@ body,
   flex-direction: column;
   gap: 2px;
   z-index: 45;
-  animation: maam-fade-in 0.14s ease;
+  animation: dlam-fade-in 0.14s ease;
 }
 
 .mobile-quick-item {
@@ -9043,7 +9067,7 @@ body,
   font-size: 12px;
   color: #1f2937;
   z-index: 95;
-  animation: maam-fade-in 0.16s ease-out;
+  animation: dlam-fade-in 0.16s ease-out;
 }
 
 :root[data-theme="dark"] .desktop-shell.wx-desktop > .wx-top-toast,
@@ -9097,6 +9121,34 @@ body,
 .wx-top-toast-close:hover {
   background: rgba(148, 163, 184, 0.18);
   color: var(--wx-text);
+}
+
+/* v0.6.3-ID: notifikasi bisa diperluas — ketuk toast untuk membaca teks lengkap. */
+.wx-top-toast {
+  cursor: pointer;
+}
+.wx-top-toast.expanded {
+  height: auto;
+  min-height: 32px;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  border-radius: 14px;
+  align-items: flex-start;
+}
+.wx-top-toast.expanded .wx-top-toast-text {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.wx-top-toast.expanded .wx-top-toast-dot {
+  margin-top: 5px;
+}
+.wx-top-toast.expanded .wx-top-toast-close {
+  margin-top: -1px;
 }
 
 /* ===== 移动端微信风格 (.wx-mobile) ===== */
@@ -9580,6 +9632,102 @@ body,
   top: calc(env(safe-area-inset-top, 0px) + 52px);
   transform: translateX(-50%);
   max-width: calc(100vw - 24px);
+}
+
+/* v0.6.3-ID: rapikan tampilan HP — target sentuh lebih besar, teks tidak terpotong. */
+.wx-mobile .wx-hdr-btn {
+  height: 40px;
+  min-width: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.wx-mobile .wx-hdr-btn.icon-only,
+.wx-mobile .wx-drawer-corner-btn {
+  width: 40px;
+  height: 40px;
+}
+.wx-mobile .modal-footer .btn {
+  min-height: 42px;
+  padding: 0 16px;
+}
+.wx-mobile .dl-quick-chip {
+  min-height: 36px;
+}
+.wx-mobile .dl-chat-switch-item {
+  min-height: 44px;
+  padding: 10px;
+}
+.dl-chat-switch-item .dl-quick-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal-hint code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+/* v0.6.3-ID: tab Tentang di Pengaturan — info pengembang + catatan perubahan. */
+.about-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.about-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+}
+.about-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+.about-ver {
+  font-size: 12px;
+  color: var(--muted, #666);
+  margin-top: 2px;
+}
+.about-dev-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.about-dev-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.about-github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.about-github-btn:hover {
+  border-color: var(--wx-accent, #1556e8);
+  color: var(--wx-accent, #1556e8);
+}
+.about-changelog {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .wx-pane-toggle-group {
@@ -11280,6 +11428,13 @@ body.wx-col-resizing * {
 /* v0.6.2-ID: tombol Ganti Akun di header chat + popover daftar akun. */
 .dl-chat-switch-wrap {
   position: relative;
+}
+/* v0.6.3-ID: lapisan penutup layar saat popover terbuka — ketuk di luar menutup popover. */
+.dl-chat-switch-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: transparent;
 }
 .dl-chat-switch-popover {
   position: absolute;

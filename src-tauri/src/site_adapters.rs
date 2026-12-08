@@ -699,7 +699,7 @@ mod tests {
   use uuid::Uuid;
 
   fn temp_dir(tag: &str) -> std::path::PathBuf {
-    let p = std::env::temp_dir().join(format!("maam-{tag}-{}", Uuid::new_v4().simple()));
+    let p = std::env::temp_dir().join(format!("dlam-{tag}-{}", Uuid::new_v4().simple()));
     fs::create_dir_all(&p).expect("create temp dir");
     p
   }

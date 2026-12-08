@@ -23,7 +23,7 @@ fn default_silent_sync_interval_mins() -> u16 {
 }
 
 fn default_webdav_filename() -> String {
-  "maam-sync.maam".to_string()
+  "dlam-sync.dlam".to_string()
 }
 
 fn default_auto_push_interval_mins() -> u16 {
@@ -3125,7 +3125,7 @@ mod tests {
   fn group_chat_message_media_and_remote_id_roundtrip() {
     use super::*;
     let base = "11111111-1111-4111-8111-111111111111";
-    let temp_dir = std::env::temp_dir().join(format!("maam-storage-media-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-storage-media-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).expect("create temp dir");
     let store_path = temp_dir.join("accounts.json");
 

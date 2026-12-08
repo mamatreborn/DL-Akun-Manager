@@ -558,6 +558,12 @@ export interface ExportSyncBundleResponse {
   cookieAccountCount: number;
 }
 
+export interface SaveSyncBundleFileResponse {
+  filename: string;
+  savedPath: string;
+  downloadId: number;
+}
+
 export interface SyncImportSummary {
   addedAccounts: number;
   updatedAccounts: number;

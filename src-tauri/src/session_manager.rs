@@ -16543,7 +16543,7 @@ impl SessionManager {
     #[cfg(not(desktop))]
     {
       let _ = download_id;
-      Err("当前平台不支持打开本地文件夹".to_string())
+      Err("Platform ini tidak mendukung membuka folder lokal".to_string())
     }
   }
 
@@ -17632,9 +17632,12 @@ impl SessionManager {
       .await?;
     let account_count = payload.accounts.len();
     let bundle_json = crate::sync_bundle::encrypt_sync_bundle(&payload, &passphrase)?;
-    let filename = format!("account-manager-sync-{}.maam", now_ms() / 1000);
+    let filename = format!("account-manager-sync-{}.dlam", now_ms() / 1000);
 
-    #[cfg(desktop)]
+    // v0.6.3-ID: tulis file ke folder Download di SEMUA platform, bukan
+    // hanya desktop. Sebelumnya mobile mengembalikan saved_path/download_id
+    // kosong sehingga tombol "Simpan File" di WebView (yang memakai unduhan
+    // blob <a download>) gagal diam-diam di Android/iOS.
     let (saved_path, download_id) = {
       let base_dir = app
         .path()
@@ -17655,11 +17658,6 @@ impl SessionManager {
         (None, None)
       }
     };
-    #[cfg(not(desktop))]
-    let (saved_path, download_id) = {
-      let _ = app;
-      (None, None)
-    };
 
     Ok(crate::sync_bundle::ExportSyncBundleResponse {
       filename,
@@ -17668,6 +17666,58 @@ impl SessionManager {
       bundle_json,
       account_count,
       cookie_account_count,
+    })
+  }
+
+  pub async fn save_sync_bundle_file(
+    &self,
+    app: &AppHandle,
+    bundle_json: String,
+    filename: String,
+  ) -> Result<crate::sync_bundle::SaveSyncBundleFileResponse, String> {
+    // v0.6.3-ID: cadangan untuk tombol "Simpan File" di mobile — tulis ulang
+    // isi bundle ke folder Download lewat Rust (unduhan blob <a download>
+    // tidak berjalan di WebView Android/iOS).
+    if bundle_json.trim().is_empty() {
+      return Err("Isi cadangan sinkronisasi tidak boleh kosong".to_string());
+    }
+    if bundle_json.len() > crate::sync_bundle::MAX_SYNC_BODY_BYTES {
+      return Err("File cadangan sinkronisasi terlalu besar".to_string());
+    }
+    let clean = filename
+      .trim()
+      .trim_matches('/')
+      .rsplit('/')
+      .next()
+      .unwrap_or("")
+      .to_string();
+    if clean.is_empty()
+      || clean.contains('\\')
+      || clean == "."
+      || clean == ".."
+      || !(clean.ends_with(".dlam") || clean.ends_with(".maam"))
+    {
+      return Err("Nama file cadangan tidak valid (harus .dlam)".to_string());
+    }
+    let base_dir = app
+      .path()
+      .download_dir()
+      .ok()
+      .filter(|p| p.exists())
+      .unwrap_or_else(|| app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let dest = base_dir.join(&clean);
+    std::fs::write(&dest, bundle_json.as_bytes())
+      .map_err(|e| format!("Gagal menyimpan file cadangan: {e}"))?;
+    let id = self.download_counter.fetch_add(1, Ordering::SeqCst);
+    self
+      .recent_downloads
+      .lock()
+      .unwrap()
+      .insert(id, dest.clone());
+    Ok(crate::sync_bundle::SaveSyncBundleFileResponse {
+      filename: clean,
+      saved_path: dest.to_string_lossy().to_string(),
+      download_id: id,
     })
   }
 
@@ -27511,7 +27561,7 @@ impl SessionManager {
   #[cfg(desktop)]
   pub async fn run_protocol_smoke_test(&self, app: &AppHandle) {
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    let only_cue = std::env::var("MAAM_PROTOCOL_SMOKE_TEST").as_deref() == Ok("cue");
+    let only_cue = std::env::var("DLAM_PROTOCOL_SMOKE_TEST").as_deref() == Ok("cue");
     let targets = {
       let locked = self.inner.lock().await;
       let mut picked = Vec::new();
@@ -30784,7 +30834,7 @@ mod tests {
 
   #[tokio::test]
   async fn reorder_accounts_updates_only_target_provider_and_validates() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-reorder-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-reorder-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let store_path = temp_dir.join("accounts.json");
 
@@ -30876,7 +30926,7 @@ mod tests {
 
   #[tokio::test]
   async fn group_chat_eligibility_and_member_validation() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-group-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-group-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let store_path = temp_dir.join("accounts.json");
 
@@ -31036,7 +31086,7 @@ mod tests {
   #[cfg(desktop)]
   #[tokio::test]
   async fn group_turn_prompt_differential_sync_relay_and_rename() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-group-prompt-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-group-prompt-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let store_path = temp_dir.join("accounts.json");
 
@@ -31317,7 +31367,7 @@ mod tests {
   #[cfg(desktop)]
   #[tokio::test]
   async fn hybrid_external_agents_a2a_anti_loop_and_thread_bindings() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-hybrid-group-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-hybrid-group-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let mgr = SessionManager::new(temp_dir.clone());
 
@@ -31519,7 +31569,7 @@ mod tests {
 
   #[tokio::test]
   async fn auto_channel_routing_sticky_quota_switch_cooldown_and_failover() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-auto-route-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-auto-route-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let mgr = SessionManager::new(temp_dir.clone());
 
@@ -31638,7 +31688,7 @@ mod tests {
 
   #[tokio::test]
   async fn resolve_group_dispatch_targets_enforces_same_channel_mutual_exclusion() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-auto-mutex-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-auto-mutex-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let mgr = SessionManager::new(temp_dir.clone());
 
@@ -31771,7 +31821,7 @@ mod tests {
 
   #[tokio::test]
   async fn page_error_state_tracks_excludes_group_members_and_clears_on_recovery_or_logout() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-page-err-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-page-err-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let store_path = temp_dir.join("accounts.json");
 
@@ -31933,7 +31983,7 @@ mod tests {
 
   #[tokio::test]
   async fn soft_identity_upgrades_to_strong_email_and_reverts_placeholder_on_logout() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-soft-id-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-soft-id-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let store_path = temp_dir.join("accounts.json");
 
@@ -32143,7 +32193,7 @@ mod tests {
 
   #[tokio::test]
   async fn synced_cookie_recovery_suppresses_pingpong_push() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-sync-pingpong-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-sync-pingpong-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let store_path = temp_dir.join("accounts.json");
 
@@ -32230,7 +32280,7 @@ mod tests {
 
   #[tokio::test]
   async fn cue_multi_roles_in_group_and_commander_default_dispatch() {
-    let temp_dir = std::env::temp_dir().join(format!("maam-cue-cmd-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-cue-cmd-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let mgr = SessionManager::new(temp_dir.clone());
 
@@ -32560,7 +32610,7 @@ mod tests {
       "ftp://muse.ai/a.png"
     ));
 
-    let temp_dir = std::env::temp_dir().join(format!("maam-prune-test-{}", Uuid::new_v4()));
+    let temp_dir = std::env::temp_dir().join(format!("dlam-prune-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_dir).expect("create prune dir");
     for i in 0..410 {
       let p = temp_dir.join(format!("old_{i}.bin"));

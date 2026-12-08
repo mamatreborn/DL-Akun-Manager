@@ -1616,7 +1616,7 @@ async fn export_sync_bundle(
   account_keys: Option<Vec<String>>,
 ) -> Result<ExportSyncBundleResponse, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可以导出同步备份".to_string());
+    return Err("Hanya halaman pengelola akun yang dapat mengekspor cadangan sinkronisasi".to_string());
   }
   mgr
     .export_sync_bundle(
@@ -1626,6 +1626,20 @@ async fn export_sync_bundle(
       account_keys,
     )
     .await
+}
+
+#[tauri::command]
+async fn save_sync_bundle_file(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  bundle_json: String,
+  filename: String,
+) -> Result<crate::sync_bundle::SaveSyncBundleFileResponse, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman pengelola akun yang dapat menyimpan cadangan sinkronisasi".to_string());
+  }
+  mgr.save_sync_bundle_file(&app, bundle_json, filename).await
 }
 
 #[tauri::command]
@@ -2466,7 +2480,7 @@ pub fn run() {
       let mgr_for_boot = Arc::clone(&session_mgr);
       #[cfg(desktop)]
       if matches!(
-        std::env::var("MAAM_PROTOCOL_SMOKE_TEST").as_deref(),
+        std::env::var("DLAM_PROTOCOL_SMOKE_TEST").as_deref(),
         Ok("1") | Ok("cue")
       ) {
         let app_smoke = app.handle().clone();
@@ -2591,6 +2605,7 @@ pub fn run() {
       window_control,
       open_external_url,
       export_sync_bundle,
+      save_sync_bundle_file,
       import_sync_bundle,
       start_lan_sync_share,
       start_relay_sync_share,

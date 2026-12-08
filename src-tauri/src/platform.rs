@@ -854,7 +854,7 @@ mod macos_nav_delegate {
   use objc2_foundation::NSError;
   use objc2_web_kit::WKWebView;
 
-  struct MaamNavigationDelegateIvars {
+  struct DlamNavigationDelegateIvars {
     inner: Option<Weak<AnyObject>>,
     on_fail: Box<dyn Fn()>,
   }
@@ -862,12 +862,12 @@ mod macos_nav_delegate {
   define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = MaamNavigationDelegateIvars]
-    struct MaamNavigationDelegateProxy;
+    #[ivars = DlamNavigationDelegateIvars]
+    struct DlamNavigationDelegateProxy;
 
-    unsafe impl NSObjectProtocol for MaamNavigationDelegateProxy {}
+    unsafe impl NSObjectProtocol for DlamNavigationDelegateProxy {}
 
-    impl MaamNavigationDelegateProxy {
+    impl DlamNavigationDelegateProxy {
       #[unsafe(method(respondsToSelector:))]
       fn responds_to_selector(&self, sel: Sel) -> Bool {
         let base: Bool = unsafe { msg_send![super(self), respondsToSelector: sel] };
@@ -978,12 +978,12 @@ mod macos_nav_delegate {
     let mtm = MainThreadMarker::new().ok_or_else(|| "当前不在 macOS 主线程".to_string())?;
     let prev: Option<Retained<AnyObject>> = msg_send![view, navigationDelegate];
     let inner = prev.as_deref().map(Weak::new);
-    let allocated = mtm.alloc::<MaamNavigationDelegateProxy>();
-    let set = allocated.set_ivars(MaamNavigationDelegateIvars {
+    let allocated = mtm.alloc::<DlamNavigationDelegateProxy>();
+    let set = allocated.set_ivars(DlamNavigationDelegateIvars {
       inner,
       on_fail: Box::new(on_failed),
     });
-    let proxy: Retained<MaamNavigationDelegateProxy> = msg_send![super(set), init];
+    let proxy: Retained<DlamNavigationDelegateProxy> = msg_send![super(set), init];
     objc2::ffi::objc_setAssociatedObject(
       (view as *const WKWebView) as *mut AnyObject,
       (&raw const PROXY_DELEGATE_ASSOC_KEY).cast::<std::ffi::c_void>(),
@@ -3109,11 +3109,11 @@ pub async fn authenticate_macos_web_session(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = AuthAnchorIvars]
-    struct MaamWebAuthAnchorProvider;
+    struct DlamWebAuthAnchorProvider;
 
-    unsafe impl NSObjectProtocol for MaamWebAuthAnchorProvider {}
+    unsafe impl NSObjectProtocol for DlamWebAuthAnchorProvider {}
 
-    impl MaamWebAuthAnchorProvider {
+    impl DlamWebAuthAnchorProvider {
       #[unsafe(method(presentationAnchorForWebAuthenticationSession:))]
       fn presentation_anchor(&self, _session: *mut AnyObject) -> *mut AnyObject {
         self.ivars().window_ptr as *mut AnyObject
@@ -3168,9 +3168,9 @@ pub async fn authenticate_macos_web_session(
         return;
       }
 
-      let anchor = mtm.alloc::<MaamWebAuthAnchorProvider>();
+      let anchor = mtm.alloc::<DlamWebAuthAnchorProvider>();
       let anchor = anchor.set_ivars(AuthAnchorIvars { window_ptr: win_ptr });
-      let anchor: Retained<MaamWebAuthAnchorProvider> = unsafe { msg_send![super(anchor), init] };
+      let anchor: Retained<DlamWebAuthAnchorProvider> = unsafe { msg_send![super(anchor), init] };
 
       let session_ptr_cell = std::sync::Arc::new(std::sync::Mutex::new((0usize, 0usize)));
       let session_ptr_cleanup = session_ptr_cell.clone();
@@ -3209,7 +3209,7 @@ pub async fn authenticate_macos_web_session(
               let _ = Retained::from_raw(raw_sess as *mut AnyObject);
             }
             if raw_anchor != 0 {
-              let _ = Retained::from_raw(raw_anchor as *mut MaamWebAuthAnchorProvider);
+              let _ = Retained::from_raw(raw_anchor as *mut DlamWebAuthAnchorProvider);
             }
           });
         }
@@ -3253,7 +3253,7 @@ pub async fn authenticate_macos_web_session(
             let _ = Retained::from_raw(s_ptr as *mut AnyObject);
           }
           if a_ptr != 0 {
-            let _ = Retained::from_raw(a_ptr as *mut MaamWebAuthAnchorProvider);
+            let _ = Retained::from_raw(a_ptr as *mut DlamWebAuthAnchorProvider);
           }
         }
         if let Some(s) = tx_cell.lock().unwrap().take() {

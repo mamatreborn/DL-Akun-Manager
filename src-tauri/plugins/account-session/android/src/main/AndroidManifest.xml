@@ -10,7 +10,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <application android:networkSecurityConfig="@xml/maam_network_security_config">
+    <application android:networkSecurityConfig="@xml/dlam_network_security_config">
         <activity
             android:name="com.dl.akunmanager.AccountWebActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
