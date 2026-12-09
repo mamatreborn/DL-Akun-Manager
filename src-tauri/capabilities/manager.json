@@ -115,6 +115,7 @@
     "allow-download-and-install-update",
     "allow-window-control",
     "allow-open-external-url",
+    "allow-open-light-browser",
     "allow-export-sync-bundle",
     "allow-import-sync-bundle",
     "allow-start-lan-sync-share",

@@ -2,7 +2,10 @@
 
 Basis: v0.6.5-ID-fix1. Versi naik ke **0.6.6** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tombol Browser ringan di bilah bawah HP. Tidak ada fitur baru lain.
 
-## v0.6.6-ID — browser ringan di bilah bawah HP
+## v0.6.6-ID-fix1 — tombol Browser menampilkan "Command not found"
+
+- Masalah: tab Browser tampil, tapi mengetuk Buka/tautan cepat menampilkan toast `open_light_browser not allowed. Command not found`. Penyebabnya: perintah Rust `open_light_browser` sudah terdaftar di `invoke_handler`, tapi belum masuk daftar izin Tauri (`src-tauri/capabilities/manager.json`) — di Tauri 2, perintah yang tidak ada di daftar itu ditolak dari webview meski kodenya ada dan build berhasil.
+- Perbaikan: tambah `"allow-open-light-browser"` ke `manager.json`, tepat setelah `"allow-open-external-url"`. Tidak ada perubahan lain. Pelajaran untuk rilis berikutnya: perintah Tauri baru wajib didaftarkan di capabilities, bukan hanya di `invoke_handler`.
 
 - Tombol baru **Browser** (ikon globe) di bilah bawah HP, di antara Pesan dan Kontak. Tab-nya berisi bilah alamat, tautan cepat, dan riwayat.
 - Bilah alamat ala browser: ketik URL langsung (tanpa `https://` pun bisa — ditambahkan otomatis) atau ketik kata kunci, yang akan dicari di Google. Tombol Buka atau tombol Enter membuka halaman.
