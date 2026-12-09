@@ -632,6 +632,30 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    // v0.6.7-ID: browser ringan di dalam aplikasi — WebView sendiri
+    // (BrowserActivity), bukan Chrome Custom Tabs yang membuka UI Chrome.
+    @Command
+    fun openBrowserWebView(invoke: Invoke) {
+        val args = invoke.parseArgs(OpenExternalUrlArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val uri = Uri.parse(args.url)
+                val scheme = uri.scheme?.lowercase() ?: ""
+                if (scheme != "http" && scheme != "https") {
+                    invoke.reject(AccountSessionLanguage.text( "Only http/https URLs are allowed",  "Hanya tautan http/https yang boleh dibuka"))
+                    return@runOnUiThread
+                }
+                val intent = Intent(activity, BrowserActivity::class.java).apply {
+                    putExtra(BrowserActivity.EXTRA_URL, args.url)
+                }
+                activity.startActivity(intent)
+                invoke.resolve(JSObject())
+            } catch (t: Throwable) {
+                invoke.reject(t.message ?: AccountSessionLanguage.text( "Unable to open browser",  "Tidak dapat membuka browser"))
+            }
+        }
+    }
+
     @Command
     fun fetchText(invoke: Invoke) {
         val args = invoke.parseArgs(FetchTextArgs::class.java)

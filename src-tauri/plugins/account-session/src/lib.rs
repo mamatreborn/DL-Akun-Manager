@@ -420,14 +420,15 @@ pub async fn open_auth_tab(app: &AppHandle, url: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-// v0.6.6-ID: browser ringan — iOS memakai SFSafariViewController (in-app).
-#[cfg(target_os = "ios")]
-pub async fn open_browser_tab(app: &AppHandle, url: &str) -> Result<(), String> {
+// v0.6.7-ID: browser di dalam aplikasi — WebView milik aplikasi (Android:
+// BrowserActivity; iOS: BrowserViewController), bukan Custom Tabs/Safari.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub async fn open_browser_webview(app: &AppHandle, url: &str) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge
     .0
     .run_mobile_plugin_async::<serde_json::Value>(
-      "openBrowserTab",
+      "openBrowserWebView",
       serde_json::json!({ "url": url }),
     )
     .await

@@ -2194,8 +2194,10 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
   updater::open_external_url(&app, &url).await
 }
 
-// v0.6.6-ID: browser ringan — buka URL di browser in-app (Android: Chrome Custom
-// Tabs lewat open_auth_tab yang sudah ada; iOS: SFSafariViewController).
+// v0.6.7-ID: browser ringan yang tetap di dalam aplikasi — WebView milik
+// aplikasi sendiri (Android: BrowserActivity; iOS: BrowserViewController).
+// Bukan lagi Chrome Custom Tabs / Safari (v0.6.6): keduanya membuka UI
+// browser sistem dan terasa pindah ke aplikasi lain.
 // Frontend sudah menormalisasi input (tambah https:// / pencarian Google);
 // di sini hanya diterima URL http/https absolut.
 fn normalize_light_browser_url(raw: &str) -> Result<String, String> {
@@ -2215,13 +2217,9 @@ fn normalize_light_browser_url(raw: &str) -> Result<String, String> {
 #[tauri::command]
 async fn open_light_browser(app: AppHandle, url: String) -> Result<(), String> {
   let normalized = normalize_light_browser_url(&url)?;
-  #[cfg(target_os = "android")]
+  #[cfg(any(target_os = "android", target_os = "ios"))]
   {
-    crate::platform::mobile::open_auth_tab(&app, &normalized).await
-  }
-  #[cfg(target_os = "ios")]
-  {
-    crate::platform::mobile::open_browser_tab(&app, &normalized).await
+    crate::platform::mobile::open_browser_webview(&app, &normalized).await
   }
   #[cfg(not(any(target_os = "android", target_os = "ios")))]
   {

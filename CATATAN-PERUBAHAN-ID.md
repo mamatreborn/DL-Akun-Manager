@@ -1,6 +1,13 @@
-# Catatan Perubahan — DL Akun Manager v0.6.6-ID
+# Catatan Perubahan — DL Akun Manager v0.6.7-ID
 
-Basis: v0.6.5-ID-fix1. Versi naik ke **0.6.6** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tombol Browser ringan di bilah bawah HP. Tidak ada fitur baru lain.
+Basis: v0.6.6-ID-fix2. Versi naik ke **0.6.7** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — browser kini tetap di dalam aplikasi. Tidak ada fitur baru lain.
+
+## v0.6.7-ID — browser tetap di dalam aplikasi
+
+- Masalah: di v0.6.6, mengetuk Buka membuka Chrome Custom Tabs (Android) / Safari (iOS) — tampilannya UI browser sistem dan terasa pindah ke aplikasi lain.
+- Perbaikan: halaman kini dibuka di WebView milik aplikasi sendiri — Android: `BrowserActivity` baru (WebView + bilah alamat, tombol kembali/maju/muat ulang/tutup, bilah progres, unduhan via DownloadManager ke folder Download); iOS: `BrowserViewController` baru (WKWebView + bilah alat yang sama). Navigasi http/https tetap di WebView; tautan skema lain (mis. `tel:`, `mailto:`) dibuka ke aplikasi terkait.
+- Perintah `open_light_browser` kini memanggil metode plugin baru `openBrowserWebView` di kedua platform; jalur login `open_auth_tab` (Custom Tabs untuk OAuth) tidak diubah. Metode iOS lama `openBrowserTab` (Safari) dihapus.
+- Batasan: cookie/sesi browser ini terpisah dari sesi akun (tidak memakai profil akun); iOS belum menangani unduhan (WebView tidak mengunduh otomatis).
 
 ## v0.6.6-ID-fix2 — build gagal di semua platform: izin `allow-open-light-browser` tidak ada
 
@@ -12,7 +19,7 @@ Basis: v0.6.5-ID-fix1. Versi naik ke **0.6.6** (`package.json`, `tauri.conf.json
 
 - Tombol baru **Browser** (ikon globe) di bilah bawah HP, di antara Pesan dan Kontak. Tab-nya berisi bilah alamat, tautan cepat, dan riwayat.
 - Bilah alamat ala browser: ketik URL langsung (tanpa `https://` pun bisa — ditambahkan otomatis) atau ketik kata kunci, yang akan dicari di Google. Tombol Buka atau tombol Enter membuka halaman.
-- Halaman dibuka di browser ringan di dalam aplikasi, bukan iframe (sebagian besar situs memblokir iframe): Android memakai Chrome Custom Tabs (lewat `openAuthTab` yang sudah ada), iOS memakai SFSafariViewController (metode plugin baru `openBrowserTab`). Keduanya punya bilah alamat dan navigasi bawaan. Hanya URL http/https yang dibuka; alamat lain ditolak dengan pesan error.
+- Halaman dibuka di browser ringan di dalam aplikasi, bukan iframe (sebagian besar situs memblokir iframe): Android memakai Chrome Custom Tabs (lewat `openAuthTab` yang sudah ada), iOS memakai SFSafariViewController (metode plugin baru `openBrowserTab`). Keduanya punya bilah alamat dan navigasi bawaan. Hanya URL http/https yang dibuka; alamat lain ditolak dengan pesan error. **Diganti di v0.6.7**: browser kini memakai WebView aplikasi sendiri — Custom Tabs/Safari membuka UI browser sistem dan terasa pindah ke aplikasi lain.
 - Tautan cepat: Google, Muse, GitHub. Riwayat: 8 URL terakhir (tersimpan di `localStorage`, bisa dihapus).
 - Desktop: tab Browser hanya ada di HP; perintah `open_light_browser` di desktop mengembalikan error yang jelas ("hanya tersedia di HP").
 - Batasan: riwayat dan draf alamat hanya tersimpan di perangkat (localStorage); tidak ada sinkronisasi antar-perangkat. Login/sesi di browser ringan terpisah dari sesi akun (Custom Tabs/Safari tidak memakai cookie akun DL Akun Manager).

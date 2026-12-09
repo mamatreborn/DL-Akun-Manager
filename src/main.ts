@@ -2291,7 +2291,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.6";
+const DL_APP_VERSION = "0.6.7";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -6003,9 +6003,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <span class="setting-label">${tHtml("Catatan perubahan v{0}", escapeHtml(displayVersion))}</span>
           </div>
           <ul class="about-changelog">
-            <li>Tab Browser baru di bilah bawah HP (ikon globe, di antara Pesan dan Kontak).</li>
+            <li>Tab Browser baru di bilah bawah HP (ikon globe, di antara Pesan dan Kontak) — halamannya tetap dibuka di dalam aplikasi (WebView sendiri, bukan Chrome/Safari).</li>
             <li>Bilah alamat: ketik URL atau kata kunci — kata kunci dicari di Google.</li>
-            <li>Halaman dibuka di browser ringan di dalam aplikasi (Android: Chrome Custom Tabs; iOS: Safari).</li>
+            <li>Browser di dalam aplikasi punya tombol kembali/maju/muat ulang, bilah alamat, dan tombol tutup; di Android unduhan masuk ke folder Download.</li>
             <li>Tautan cepat (Google, Muse, GitHub) + 8 riwayat terakhir yang bisa dihapus.</li>
             <li>Widget Muse di obrolan grup tidak lagi tampil sebagai teks mentah — ada tombol lompat ke chat langsung.</li>
             <li>Boot tidak lagi blank bila backend tidak membalas: timeout 10 detik + layar error dengan tombol Coba lagi.</li>
@@ -8295,7 +8295,7 @@ function renderMobileBrowserTab(): string {
         <input id="browser-url-input" class="mobile-search-input browser-url-input" type="url" inputmode="url" placeholder="${tHtml("Ketik alamat web atau kata kunci…")}" value="${escapeHtml(browserUrlDraft)}" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <button id="browser-open-btn" class="btn primary" type="button">${tHtml("Buka")}</button>
       </div>
-      <div class="browser-hint">${tHtml("Halaman dibuka di browser ringan di dalam aplikasi. Ketik kata kunci untuk mencari di Google.")}</div>
+      <div class="browser-hint">${tHtml("Halaman dibuka di browser di dalam aplikasi — tetap di sini, tidak pindah ke Chrome/Safari. Ketik kata kunci untuk mencari di Google.")}</div>
       <div class="me-section-title">${tHtml("Tautan cepat")}</div>
       <div class="me-section">
         ${BROWSER_QUICK_LINKS.map(

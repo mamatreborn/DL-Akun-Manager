@@ -1,6 +1,5 @@
 import AuthenticationServices
 import Foundation
-import SafariServices
 import Tauri
 import UIKit
 import WebKit
@@ -831,10 +830,9 @@ public class AccountSessionPlugin: Plugin {
     }
   }
 
-  // v0.6.6-ID: browser ringan — SFSafariViewController (in-app, ada bilah alamat
-  // dan navigasi bawaan Safari). Bukan ASWebAuthenticationSession: itu butuh
-  // callback URL dan hanya untuk login.
-  @objc public func openBrowserTab(_ invoke: Invoke) {
+  // v0.6.7-ID: browser ringan di dalam aplikasi — WKWebView sendiri
+  // (BrowserViewController), bukan SFSafariViewController yang membuka UI Safari.
+  @objc public func openBrowserWebView(_ invoke: Invoke) {
     do {
       let args = try invoke.parseArgs(OpenExternalUrlArgs.self)
       guard let url = URL(string: args.url),
@@ -848,8 +846,9 @@ public class AccountSessionPlugin: Plugin {
           invoke.reject(AccountSessionLanguage.text( "Unable to find root view controller",  "Tidak dapat menemukan view controller root iOS"))
           return
         }
-        let safari = SFSafariViewController(url: url)
-        presenter.present(safari, animated: true) {
+        let browser = BrowserViewController(url: url)
+        browser.modalPresentationStyle = .fullScreen
+        presenter.present(browser, animated: true) {
           invoke.resolve()
         }
       }
