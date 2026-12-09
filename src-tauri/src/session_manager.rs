@@ -6425,6 +6425,10 @@ impl SessionManager {
       interval.tick().await;
       loop {
         interval.tick().await;
+        // v0.6.5-ID: jeda sinkronisasi latar saat jendela tidak fokus (hemat baterai).
+        if !mgr_periodic.main_window_focused.load(Ordering::SeqCst) {
+          continue;
+        }
         let interval_mins = {
           let locked = mgr_periodic.inner.lock().await;
           locked.store.settings.silent_sync_interval_mins
@@ -6492,7 +6496,9 @@ impl SessionManager {
     let mgr_prewarm = Arc::clone(self);
     let app_prewarm = app.clone();
     tauri::async_runtime::spawn(async move {
-      tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+      // v0.6.5-ID: pre-warm ditunda 3 dtk (sebelumnya 600 ms) agar tidak
+      // berebut CPU dengan pembukaan akun pertama saat startup.
+      tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
       mgr_prewarm.prewarm_next_cold_account(&app_prewarm).await;
       if !had_startup_candidate {
         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
@@ -9358,7 +9364,7 @@ impl SessionManager {
       .filter(|s| !s.is_empty());
 
     let (target_uuid, waiter) = {
-      let mut state = self.cue_login_state.lock().unwrap();
+      let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
       if let Some(ref nonce) = parsed_nonce {
         if let Some((uuid, tx_opt)) = state.nonces.get_mut(nonce) {
           (Some(uuid.clone()), tx_opt.take())
@@ -9422,7 +9428,7 @@ impl SessionManager {
     oauth_url: &str,
   ) {
     {
-      let mut state = self.cue_login_state.lock().unwrap();
+      let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
       let now = now_ms();
       if let Some((ref prev_uuid, prev_ms)) = state.last_browser_open {
         if prev_uuid == uuid && now.saturating_sub(prev_ms) < 2500 {
@@ -9481,7 +9487,7 @@ impl SessionManager {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
     #[cfg(any(desktop, target_os = "android"))]
     {
-      let mut state = self.cue_login_state.lock().unwrap();
+      let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
       state.nonces.retain(|_, (u, _)| u != &uuid);
       #[cfg(desktop)]
       {
@@ -9515,7 +9521,7 @@ impl SessionManager {
     payload: platform::HarkOAuthCallbackPayload,
   ) {
     let entry = {
-      let mut state = self.hark_login_state.lock().unwrap();
+      let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
       let picked = payload
         .nonce
         .as_deref()
@@ -9556,7 +9562,7 @@ impl SessionManager {
       {
         Ok(cookies_json) => {
           {
-            let mut state = self.hark_login_state.lock().unwrap();
+            let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
             state.last_oauth_urls.remove(&uuid);
           }
           match self
@@ -9607,7 +9613,7 @@ impl SessionManager {
 
     if let Some(raw_cookie) = payload.cookie.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
       {
-        let mut state = self.hark_login_state.lock().unwrap();
+        let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state.last_oauth_urls.remove(&uuid);
       }
       match self
@@ -9742,7 +9748,7 @@ impl SessionManager {
 
     let browser_url = started.browser_url.clone();
     {
-      let mut state = self.hark_login_state.lock().unwrap();
+      let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
       state.nonces.insert(
         started.pkce.nonce.clone(),
         (uuid.to_string(), started.pkce.verifier, started.region),
@@ -9799,7 +9805,7 @@ impl SessionManager {
     {
       let _ = app;
       let url = {
-        let state = self.hark_login_state.lock().unwrap();
+        let state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state
           .last_oauth_urls
           .get(&uuid)
@@ -9813,7 +9819,7 @@ impl SessionManager {
     #[cfg(target_os = "android")]
     {
       let url = {
-        let state = self.hark_login_state.lock().unwrap();
+        let state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state
           .last_oauth_urls
           .get(&uuid)
@@ -9836,7 +9842,7 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
     {
-      let mut state = self.hark_login_state.lock().unwrap();
+      let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
       state.last_oauth_urls.remove(&uuid);
       state.nonces.retain(|_, (u, _, _)| u != &uuid);
     }
@@ -9979,7 +9985,7 @@ impl SessionManager {
       };
       if let Some(oauth_url) = waiting_oauth_url {
         {
-          let mut state = self.cue_login_state.lock().unwrap();
+          let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
           state.latest_uuid = Some(uuid.clone());
         }
         tokio::task::spawn_blocking(move || platform::open_external_browser(&oauth_url))
@@ -9990,7 +9996,7 @@ impl SessionManager {
 
       let (tx, rx) = tokio::sync::oneshot::channel();
       {
-        let mut state = self.cue_login_state.lock().unwrap();
+        let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state.nonces.insert(nonce.clone(), (uuid.clone(), Some(tx)));
         state.latest_uuid = Some(uuid.clone());
       }
@@ -10028,7 +10034,7 @@ impl SessionManager {
     {
       let (tx, rx) = tokio::sync::oneshot::channel();
       {
-        let mut state = self.cue_login_state.lock().unwrap();
+        let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state.nonces.insert(nonce.clone(), (uuid.clone(), Some(tx)));
         state.latest_uuid = Some(uuid.clone());
       }
@@ -10043,7 +10049,7 @@ impl SessionManager {
         self.emit_snapshot(app, &snap);
       }
       if let Err(err) = platform::mobile::open_auth_tab(app, &auth_url).await {
-        let mut state = self.cue_login_state.lock().unwrap();
+        let mut state = self.cue_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state.nonces.remove(&nonce);
         return Err(err);
       }
@@ -11566,7 +11572,7 @@ impl SessionManager {
   }
 
   fn cancel_pending_dot_oauth_for_uuid(&self, uuid: &str) {
-    let mut guard = self.dot_oauth_pending.lock().unwrap();
+    let mut guard = self.dot_oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
     if guard.as_ref().is_some_and(|p| p.uuid == uuid) {
       if let Some(mut pending) = guard.take() {
         if let Some(tx) = pending.cancel_tx.take() {
@@ -11577,7 +11583,7 @@ impl SessionManager {
   }
 
   fn take_all_pending_dot_oauth(&self) {
-    let mut guard = self.dot_oauth_pending.lock().unwrap();
+    let mut guard = self.dot_oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut pending) = guard.take() {
       if let Some(tx) = pending.cancel_tx.take() {
         let _ = tx.send(());
@@ -11742,7 +11748,7 @@ impl SessionManager {
 
     let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
     {
-      let mut guard = self.dot_oauth_pending.lock().unwrap();
+      let mut guard = self.dot_oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
       *guard = Some(DotOAuthPending {
         uuid: uuid.clone(),
         state: oauth_state.clone(),
@@ -11777,7 +11783,7 @@ impl SessionManager {
           _ = &mut cancel_rx => break,
           _ = tokio::time::sleep_until(deadline) => {
             {
-              let mut guard = mgr_task.dot_oauth_pending.lock().unwrap();
+              let mut guard = mgr_task.dot_oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
               if guard.as_ref().is_some_and(|p| p.uuid == uuid_task && p.state == expected_state) {
                 *guard = None;
               }
@@ -11898,7 +11904,7 @@ impl SessionManager {
             let _ = stream.write_all(resp.as_bytes()).await;
             let _ = stream.shutdown().await;
             {
-              let mut guard = mgr_task.dot_oauth_pending.lock().unwrap();
+              let mut guard = mgr_task.dot_oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
               if guard.as_ref().is_some_and(|p| p.uuid == uuid_task && p.state == expected_state) {
                 *guard = None;
               }
@@ -12001,7 +12007,7 @@ impl SessionManager {
       }
       crate::protocol_dot::DotManualCallbackInput::AuthCode { code, state } => {
         let pending = {
-          let guard = self.dot_oauth_pending.lock().unwrap();
+          let guard = self.dot_oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
           guard
             .as_ref()
             .filter(|p| p.uuid == uuid)
@@ -15847,6 +15853,74 @@ impl SessionManager {
     Ok(snap)
   }
 
+  /// v0.6.4-ID-fix7: simpan bytes ke folder Unduhan, kembalikan jalur
+  /// sebenarnya. Di Android lewat MediaStore (plugin Kotlin) karena tulis
+  /// langsung ke jalur Download publik diblokir scoped storage; bytes
+  /// ditulis dulu ke file sementara di data aplikasi lalu dipindahkan
+  /// lewat MediaStore, dan file sementara dihapus. Di platform lain tulis
+  /// langsung ke folder Download (nama dideduplikasi dengan stempel waktu
+  /// bila sudah ada, seperti sebelumnya). Bila MediaStore gagal, jatuh ke
+  /// data aplikasi agar file tidak hilang.
+  async fn save_bytes_to_downloads(
+    &self,
+    app: &AppHandle,
+    filename: &str,
+    bytes: &[u8],
+    mime_type: &str,
+  ) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+      let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+      let tmp_name = format!(".tmp-unduhan-{}-{}", now_ms(), filename);
+      let tmp_path = app_data_dir.join(&tmp_name);
+      std::fs::write(&tmp_path, bytes)
+        .map_err(|e| format!("Gagal menulis file sementara: {e}"))?;
+      let result = crate::platform::mobile::save_to_downloads(
+        app,
+        &tmp_path.to_string_lossy(),
+        filename,
+        mime_type,
+      )
+      .await;
+      let _ = std::fs::remove_file(&tmp_path);
+      match result {
+        Ok(public_path) => Ok(public_path),
+        Err(e) => {
+          let fallback = app_data_dir.join(filename);
+          std::fs::write(&fallback, bytes).map_err(|_| e)?;
+          Ok(fallback.to_string_lossy().to_string())
+        }
+      }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+      let base_dir = app
+        .path()
+        .download_dir()
+        .ok()
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| {
+          app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+        });
+      let mut dest = base_dir.join(filename);
+      if dest.exists() {
+        let (stem, ext) = match filename.rsplit_once('.') {
+          Some((s, e)) => (s.to_string(), format!(".{e}")),
+          None => (filename.to_string(), String::new()),
+        };
+        dest = base_dir.join(format!("{stem}-{}{ext}", now_ms() / 1000));
+      }
+      std::fs::write(&dest, bytes).map_err(|e| format!("Gagal menyimpan file: {e}"))?;
+      Ok(dest.to_string_lossy().to_string())
+    }
+  }
+
   pub async fn export_chat_markdown(
     &self,
     app: &AppHandle,
@@ -15864,34 +15938,29 @@ impl SessionManager {
       cleaned
     };
 
+    // v0.6.4-ID-fix7: simpan lewat helper — di Android via MediaStore
+    // agar benar-benar masuk folder Unduhan publik.
     let (saved_path, download_id) = {
-      let base_dir = app
-        .path()
-        .download_dir()
-        .ok()
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")));
-      let mut dest = base_dir.join(&filename);
-      if dest.exists() {
-        let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("chat");
-        dest = base_dir.join(format!("{stem}-{}.md", now_ms() / 1000));
-      }
-      if std::fs::write(&dest, content.as_bytes()).is_ok() {
-        let id = self.download_counter.fetch_add(1, Ordering::SeqCst);
-        self.record_recent_download(id, dest.clone());
-        let saved_name = dest
-          .file_name()
-          .and_then(|s| s.to_str())
-          .unwrap_or(&filename)
-          .to_string();
-        let mut locked = self.inner.lock().await;
-        locked.notice = Some(format!("Percakapan diekspor ke folder Download: {saved_name}"));
-        let snap = Self::snapshot_from_locked(&locked);
-        drop(locked);
-        self.emit_snapshot(app, &snap);
-        (Some(dest.to_string_lossy().to_string()), Some(id))
-      } else {
-        (None, None)
+      match self
+        .save_bytes_to_downloads(app, &filename, content.as_bytes(), "text/markdown")
+        .await
+      {
+        Ok(public_path) => {
+          let id = self.download_counter.fetch_add(1, Ordering::SeqCst);
+          self.record_recent_download(id, PathBuf::from(&public_path));
+          let saved_name = PathBuf::from(&public_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&filename)
+            .to_string();
+          let mut locked = self.inner.lock().await;
+          locked.notice = Some(format!("Percakapan diekspor ke folder Download: {saved_name}"));
+          let snap = Self::snapshot_from_locked(&locked);
+          drop(locked);
+          self.emit_snapshot(app, &snap);
+          (Some(public_path), Some(id))
+        }
+        Err(_) => (None, None),
       }
     };
 
@@ -16016,7 +16085,7 @@ impl SessionManager {
         })()"#;
         if wv
           .eval_with_callback(eval_script, move |raw| {
-            if let Some(sender) = tx_inner.lock().unwrap().take() {
+            if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
               let _ = sender.send(raw);
             }
           })
@@ -17652,24 +17721,20 @@ impl SessionManager {
     // hanya desktop. Sebelumnya mobile mengembalikan saved_path/download_id
     // kosong sehingga tombol "Simpan File" di WebView (yang memakai unduhan
     // blob <a download>) gagal diam-diam di Android/iOS.
+    // v0.6.4-ID-fix7: simpan lewat helper — di Android via MediaStore
+    // agar benar-benar masuk folder Unduhan publik.
     let (saved_path, download_id) = {
-      let base_dir = app
-        .path()
-        .download_dir()
-        .ok()
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")));
-      let dest = base_dir.join(&filename);
-      if std::fs::write(&dest, bundle_json.as_bytes()).is_ok() {
-        let id = self.download_counter.fetch_add(1, Ordering::SeqCst);
-        self
-          .recent_downloads
-          .lock()
-          .unwrap()
-          .insert(id, dest.clone());
-        (Some(dest.to_string_lossy().to_string()), Some(id))
-      } else {
-        (None, None)
+      match self
+        .save_bytes_to_downloads(app, &filename, bundle_json.as_bytes(), "application/octet-stream")
+        .await
+      {
+        Ok(public_path) => {
+          let id = self.download_counter.fetch_add(1, Ordering::SeqCst);
+          // v0.6.5-ID: lewat record_recent_download agar dipangkas ke 32 entri.
+          self.record_recent_download(id, PathBuf::from(&public_path));
+          (Some(public_path), Some(id))
+        }
+        Err(_) => (None, None),
       }
     };
 
@@ -17713,24 +17778,18 @@ impl SessionManager {
     {
       return Err("Nama file cadangan tidak valid (harus .dlam)".to_string());
     }
-    let base_dir = app
-      .path()
-      .download_dir()
-      .ok()
-      .filter(|p| p.exists())
-      .unwrap_or_else(|| app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let dest = base_dir.join(&clean);
-    std::fs::write(&dest, bundle_json.as_bytes())
+    // v0.6.4-ID-fix7: simpan lewat helper — di Android via MediaStore
+    // agar benar-benar masuk folder Unduhan publik.
+    let saved_path = self
+      .save_bytes_to_downloads(app, &clean, bundle_json.as_bytes(), "application/octet-stream")
+      .await
       .map_err(|e| format!("Gagal menyimpan file cadangan: {e}"))?;
     let id = self.download_counter.fetch_add(1, Ordering::SeqCst);
-    self
-      .recent_downloads
-      .lock()
-      .unwrap()
-      .insert(id, dest.clone());
+    // v0.6.5-ID: lewat record_recent_download agar dipangkas ke 32 entri.
+    self.record_recent_download(id, PathBuf::from(&saved_path));
     Ok(crate::sync_bundle::SaveSyncBundleFileResponse {
       filename: clean,
-      saved_path: dest.to_string_lossy().to_string(),
+      saved_path,
       download_id: id,
     })
   }
@@ -19697,7 +19756,7 @@ impl SessionManager {
   // ke Download di HP (export_chat_markdown / save_cached_media_to_downloads).
   // Isinya hanya memakai field recent_downloads yang ada di semua platform.
   fn record_recent_download(&self, download_id: u64, path: PathBuf) {
-    let mut recent = self.recent_downloads.lock().unwrap();
+    let mut recent = self.recent_downloads.lock().unwrap_or_else(|e| e.into_inner());
     recent.insert(download_id, path);
     while recent.len() > 32 {
       if let Some(&oldest_id) = recent.keys().min() {
@@ -19899,7 +19958,7 @@ impl SessionManager {
       }
       tauri::webview::DownloadEvent::Finished { url, path, success } => {
         let entry = {
-          let mut map = pending.lock().unwrap();
+          let mut map = pending.lock().unwrap_or_else(|e| e.into_inner());
           let popped = map.get_mut(url.as_str()).and_then(VecDeque::pop_front);
           if map.get(url.as_str()).is_some_and(VecDeque::is_empty) {
             map.remove(url.as_str());
@@ -20753,7 +20812,7 @@ impl SessionManager {
     let tx_inner = Arc::clone(&tx_cell);
     if webview
       .eval_with_callback(DOM_PAINT_READY_JS, move |raw| {
-        if let Some(sender) = tx_inner.lock().unwrap().take() {
+        if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = sender.send(raw);
         }
       })
@@ -21479,7 +21538,7 @@ impl SessionManager {
     oauth_url: &str,
   ) {
     {
-      let mut state = self.hark_login_state.lock().unwrap();
+      let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
       let now = now_ms();
       if let Some((ref prev_uuid, prev_ms)) = state.last_browser_open {
         if prev_uuid == uuid && now.saturating_sub(prev_ms) < 2500 {
@@ -21552,7 +21611,7 @@ impl SessionManager {
         payload.nonce = Some(started.pkce.nonce.clone());
       }
       {
-        let mut state = self.hark_login_state.lock().unwrap();
+        let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state.nonces.insert(
           started.pkce.nonce.clone(),
           (uuid.to_string(), started.pkce.verifier, started.region),
@@ -21598,7 +21657,7 @@ impl SessionManager {
 
       let browser_url = started.browser_url.clone();
       {
-        let mut state = self.hark_login_state.lock().unwrap();
+        let mut state = self.hark_login_state.lock().unwrap_or_else(|e| e.into_inner());
         state.nonces.insert(
           started.pkce.nonce.clone(),
           (uuid.to_string(), started.pkce.verifier, started.region),
@@ -22543,7 +22602,7 @@ impl SessionManager {
     let tx_inner = Arc::clone(&tx_cell);
     webview
       .eval_with_callback(IDENTITY_PROBE_JS, move |raw| {
-        if let Some(sender) = tx_inner.lock().unwrap().take() {
+        if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = sender.send(raw);
         }
       })
@@ -25270,7 +25329,7 @@ impl SessionManager {
     let tx_inner = Arc::clone(&tx_cell);
     webview
       .eval_with_callback(js, move |raw| {
-        if let Some(sender) = tx_inner.lock().unwrap().take() {
+        if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = sender.send(raw);
         }
       })
@@ -26783,6 +26842,27 @@ impl SessionManager {
     })
   }
 
+  /// v0.6.4-ID-fix5: tipe MIME untuk MediaStore Android berdasarkan ekstensi.
+  fn media_mime_type_for_extension(ext: &str) -> &'static str {
+    match ext.to_ascii_lowercase().as_str() {
+      "png" => "image/png",
+      "jpg" | "jpeg" => "image/jpeg",
+      "gif" => "image/gif",
+      "webp" => "image/webp",
+      "bmp" => "image/bmp",
+      "mp4" => "video/mp4",
+      "mov" => "video/quicktime",
+      "webm" => "video/webm",
+      "mkv" => "video/x-matroska",
+      "mp3" => "audio/mpeg",
+      "wav" => "audio/wav",
+      "ogg" => "audio/ogg",
+      "pdf" => "application/pdf",
+      "md" | "txt" => "text/plain",
+      _ => "application/octet-stream",
+    }
+  }
+
   pub async fn save_cached_media_to_downloads(
     &self,
     app: &AppHandle,
@@ -26847,6 +26927,23 @@ impl SessionManager {
           .and_then(|s| s.to_str())
           .unwrap_or(ext);
         dest = dl_dir.join(format!("{stem}-{}.{dest_ext}", now_ms() / 1000));
+      }
+      // v0.6.4-ID-fix5: di Android, tulis langsung ke jalur Download
+      // tidak bisa — scoped storage memblokirnya, sehingga file diam-diam
+      // jatuh ke data aplikasi privat (toast "folder Unduhan" jadi bohong).
+      // Lewat MediaStore (plugin Kotlin) file benar-benar masuk folder
+      // Unduhan publik. Cabang ini kembali lebih awal; salin di bawah
+      // hanya untuk desktop/iOS.
+      #[cfg(target_os = "android")]
+      {
+        let saved = crate::platform::mobile::save_to_downloads(
+          app,
+          &src_path.to_string_lossy(),
+          &clean_name,
+          Self::media_mime_type_for_extension(ext),
+        )
+        .await?;
+        return Ok(saved);
       }
       std::fs::copy(&src_path, &dest).map_err(|e| format!("Gagal menyimpan file: {e}"))?;
       let _ = platform::reveal_path_in_file_manager(&dest);
@@ -27370,7 +27467,7 @@ impl SessionManager {
     } else if member_key.provider_id.is_cue() {
       self.cancel_group_cue_watcher_for_account(&base_key.uuid);
       let cue_lock = {
-        let mut locks = self.cue_account_turn_locks.lock().unwrap();
+        let mut locks = self.cue_account_turn_locks.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(
           locks
             .entry(base_key.uuid.clone())

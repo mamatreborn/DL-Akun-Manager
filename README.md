@@ -2,7 +2,16 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.6.4-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.6.5-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.6.5-ID
+
+- **Boot tidak lagi blank** — bila backend tidak membalas dalam 10 detik, tampil layar error dengan tombol Coba lagi (sebelumnya layar kosong tanpa tombol apa pun).
+- **Tombol tidak lagi diam-diam mati** — perintah yang sedang berjalan kini dilacak per perintah; satu perintah lambat tidak lagi membekukan semua tombol lain.
+- **Pencarian chat lebih ringan** — ketikan di-debounce 150 ms; file data disimpan sebagai JSON compact (~30–40% lebih kecil).
+- **Hemat baterai** — sinkronisasi latar 60 detik dijeda saat aplikasi tidak fokus; pre-warm akun ditunda 3 detik setelah buka.
+- **Tombol QR WeChat, Hapus Pool, dan polling status IM** — flag yang macet dibersihkan; polling tidak menumpuk.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.6.4-ID
 

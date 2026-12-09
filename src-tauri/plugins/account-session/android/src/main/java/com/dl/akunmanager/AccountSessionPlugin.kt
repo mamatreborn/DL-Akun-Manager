@@ -4,11 +4,14 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PersistableBundle
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
@@ -212,6 +215,13 @@ class DownloadApkArgs {
     var sha256: String? = null
     var filename: String = ""
     var userAgent: String = ""
+}
+
+@InvokeArg
+class SaveToDownloadsArgs {
+    var sourcePath: String = ""
+    var fileName: String = ""
+    var mimeType: String = ""
 }
 
 @TauriPlugin
@@ -963,6 +973,61 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             return conn
         }
         throw IllegalStateException(AccountSessionLanguage.text( "Too many network redirects",  "Terlalu banyak pengalihan jaringan"))
+    }
+
+    @Command
+    fun saveToDownloads(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveToDownloadsArgs::class.java)
+        thread(name = "dlakunmanager-save-downloads") {
+            try {
+                val rawName = args.fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+                val safeName = rawName
+                    .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+                    .trimStart('.')
+                    .ifEmpty { "file" }
+                val src = File(args.sourcePath)
+                if (!src.exists()) {
+                    throw IllegalStateException(AccountSessionLanguage.text("Source file not found", "File sumber tidak ditemukan"))
+                }
+                // MediaStore adalah satu-satunya cara resmi menyimpan ke folder
+                // Unduhan publik di Android 11+ (scoped storage memblokir
+                // tulis langsung ke jalur /storage/emulated/0/Download).
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, args.mimeType.ifEmpty { "application/octet-stream" })
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val resolver = activity.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException(AccountSessionLanguage.text("Failed to create download entry", "Gagal membuat entri unduhan"))
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        FileInputStream(src).use { input -> input.copyTo(out) }
+                    } ?: throw IllegalStateException(AccountSessionLanguage.text("Failed to write download file", "Gagal menulis file unduhan"))
+                } catch (t: Throwable) {
+                    // Hapus entri setengah jadi agar tidak meninggalkan file rusak di Unduhan.
+                    try { resolver.delete(uri, null, null) } catch (_: Throwable) {}
+                    throw t
+                }
+                // Baca kembali nama tampilan sebenarnya — MediaStore menambah
+                // angka bila nama sudah ada (mis. "nama (1).png").
+                var displayName = safeName
+                try {
+                    resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val idx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                            if (idx >= 0) displayName = cursor.getString(idx) ?: safeName
+                        }
+                    }
+                } catch (_: Throwable) {}
+                val ret = JSObject().apply {
+                    put("path", "/storage/emulated/0/Download/$displayName")
+                }
+                invoke.resolve(ret)
+            } catch (t: Throwable) {
+                invoke.reject(t.message ?: AccountSessionLanguage.text("Failed to save to Downloads", "Gagal menyimpan ke Unduhan"))
+            }
+        }
     }
 
     @Command

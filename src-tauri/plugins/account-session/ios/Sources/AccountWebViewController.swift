@@ -750,7 +750,28 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let spec = currentSpec
     let accounts = spec.switchableAccounts
     if accounts.isEmpty {
-      handleBackTapped()
+      // v0.6.4-ID-fix8: jangan langsung kembali ke daftar akun — tombol
+      // Ganti Akun jadi tidak ada bedanya dengan tombol Akun. Tampilkan
+      // dialog penjelas; hanya pindah ke daftar bila pengguna memilihnya.
+      let currentName = spec.alias.isEmpty ? spec.uuid : spec.alias
+      let alert = UIAlertController(
+        title: AccountSessionLanguage.text("Switch Account", "Ganti Akun"),
+        message: AccountSessionLanguage.text(
+          "No other accounts have logged in on this device yet. Active account: \(currentName).",
+          "Belum ada akun lain yang pernah login di perangkat ini. Akun aktif: \(currentName)."
+        ),
+        preferredStyle: .alert
+      )
+      alert.addAction(UIAlertAction(
+        title: AccountSessionLanguage.text("Account List", "Daftar Akun"),
+        style: .default
+      ) { [weak self] _ in self?.handleBackTapped() })
+      alert.addAction(UIAlertAction(
+        title: AccountSessionLanguage.text("Cancel", "Batal"),
+        style: .cancel,
+        handler: nil
+      ))
+      present(alert, animated: true)
       return
     }
     let sheet = UIAlertController(

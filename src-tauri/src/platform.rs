@@ -1236,7 +1236,7 @@ pub async fn configure_windows_timezone(
       let core = match platform_wv.controller().CoreWebView2() {
         Ok(core) => core,
         Err(e) => {
-          if let Some(sender) = tx_slot.lock().unwrap().take() {
+          if let Some(sender) = tx_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(Err(format!("Gagal mendapatkan CoreWebView2: {e}")));
           }
           return;
@@ -1253,7 +1253,7 @@ pub async fn configure_windows_timezone(
           } else {
             Err(format!("Gagal mengatur zona waktu WebView2: {err_code:?}"))
           };
-          if let Some(sender) = tx_cb.lock().unwrap().take() {
+          if let Some(sender) = tx_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(outcome);
           }
           Ok(())
@@ -1262,7 +1262,7 @@ pub async fn configure_windows_timezone(
       let method_ptr = PCWSTR(method_w.as_ptr());
       let params_ptr = PCWSTR(params_w.as_ptr());
       if let Err(e) = core.CallDevToolsProtocolMethod(method_ptr, params_ptr, &handler) {
-        if let Some(sender) = tx_slot.lock().unwrap().take() {
+        if let Some(sender) = tx_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = sender.send(Err(format!("Gagal memanggil antarmuka zona waktu WebView2: {e}")));
         }
       }
@@ -2527,14 +2527,14 @@ pub async fn delete_desktop_profile(
 
         let ns_str = NSString::from_str(&uuid_formatted);
         let Some(ns_uuid) = NSUUID::initWithUUIDString(NSUUID::alloc(), &ns_str) else {
-          if let Some(sender) = tx_cell.lock().unwrap().take() {
+          if let Some(sender) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(Err("Gagal membuat NSUUID".to_string()));
           }
           return;
         };
 
         let Some(mtm) = objc2::MainThreadMarker::new() else {
-          if let Some(sender) = tx_cell.lock().unwrap().take() {
+          if let Some(sender) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(Err("Saat ini tidak berada di thread utama macOS".to_string()));
           }
           return;
@@ -2554,7 +2554,7 @@ pub async fn delete_desktop_profile(
               Err(format!("Gagal menghapus WKWebsiteDataStore: {msg}"))
             }
           };
-          if let Some(sender) = tx_inner.lock().unwrap().take() {
+          if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = sender.send(outcome);
           }
         });
@@ -3128,19 +3128,19 @@ pub async fn authenticate_macos_web_session(
   app
     .run_on_main_thread(move || {
       let Some(mtm) = MainThreadMarker::new() else {
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Saat ini tidak berada di thread utama macOS".to_string()));
         }
         return;
       };
       let Some(nsurl_cls) = AnyClass::get(c"NSURL") else {
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Tidak dapat memuat NSURL".to_string()));
         }
         return;
       };
       let Some(auth_cls) = AnyClass::get(c"ASWebAuthenticationSession") else {
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Sistem tidak mendukung ASWebAuthenticationSession".to_string()));
         }
         return;
@@ -3149,7 +3149,7 @@ pub async fn authenticate_macos_web_session(
       let ns_url: Option<Retained<AnyObject>> =
         unsafe { msg_send![nsurl_cls, URLWithString: &*ns_url_str] };
       let Some(ns_url) = ns_url else {
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Alamat login Cue tidak valid".to_string()));
         }
         return;
@@ -3162,7 +3162,7 @@ pub async fn authenticate_macos_web_session(
         .map(|p| p as usize)
         .unwrap_or(0);
       if win_ptr == 0 {
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Tidak dapat menemukan jendela utama untuk menampilkan pop-up otorisasi sistem".to_string()));
         }
         return;
@@ -3193,12 +3193,12 @@ pub async fn authenticate_macos_web_session(
           Err("Callback login Cue tidak diterima".to_string())
         };
 
-        if let Some(s) = tx_inner.lock().unwrap().take() {
+        if let Some(s) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(outcome);
         }
 
         let (raw_sess, raw_anchor) = {
-          let mut guard = session_ptr_cleanup.lock().unwrap();
+          let mut guard = session_ptr_cleanup.lock().unwrap_or_else(|e| e.into_inner());
           let pair = *guard;
           *guard = (0, 0);
           pair
@@ -3225,7 +3225,7 @@ pub async fn authenticate_macos_web_session(
         ]
       };
       let Some(session) = (unsafe { Retained::from_raw(raw_sess_init) }) else {
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Gagal menginisialisasi sesi autentikasi sistem".to_string()));
         }
         return;
@@ -3238,12 +3238,12 @@ pub async fn authenticate_macos_web_session(
 
       let raw_sess = Retained::into_raw(session.clone()) as usize;
       let raw_anchor = Retained::into_raw(anchor) as usize;
-      *session_ptr_cell.lock().unwrap() = (raw_sess, raw_anchor);
+      *session_ptr_cell.lock().unwrap_or_else(|e| e.into_inner()) = (raw_sess, raw_anchor);
 
       let started: Bool = unsafe { msg_send![&*session, start] };
       if !started.as_bool() {
         let (s_ptr, a_ptr) = {
-          let mut g = session_ptr_cell.lock().unwrap();
+          let mut g = session_ptr_cell.lock().unwrap_or_else(|e| e.into_inner());
           let pair = *g;
           *g = (0, 0);
           pair
@@ -3256,7 +3256,7 @@ pub async fn authenticate_macos_web_session(
             let _ = Retained::from_raw(a_ptr as *mut DlamWebAuthAnchorProvider);
           }
         }
-        if let Some(s) = tx_cell.lock().unwrap().take() {
+        if let Some(s) = tx_cell.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = s.send(Err("Tidak dapat membuka jendela login sistem macOS".to_string()));
         }
       }

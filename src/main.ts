@@ -1093,6 +1093,8 @@ let directSearchOpen = false;
 let directSearchQuery = "";
 let groupSearchOpen = false;
 let groupSearchQuery = "";
+// v0.6.5-ID: timer debounce pencarian — render ulang ditunda 150 ms setelah ketikan terakhir.
+let searchDebounceTimer: number | undefined;
 type DirectDraftAttachment = {
   name: string;
   mimeType: string;
@@ -1511,6 +1513,11 @@ function clearHoverPrewarmTimer(): void {
 let modal: ModalMode = { kind: "none" };
 let optimisticSwitching: AccountKey | null = null;
 let busy = false;
+// v0.6.5-ID: command yang sedang berjalan, per nama command — sebelumnya satu
+// flag `busy` global membuat SEMUA tombol diam-diam tidak merespons saat satu
+// invoke lambat berjalan. `busy` tetap dipertahankan sebagai "ada command
+// apa pun yang berjalan" untuk guard tampilan yang sudah ada.
+const inflightCommands = new Set<string>();
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
 type MobileTab = "messages" | "contacts" | "me";
@@ -2228,7 +2235,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.4";
+const DL_APP_VERSION = "0.6.5";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -5050,7 +5057,9 @@ async function callCommand(
       restoreScrollPosition();
     }
   }
-  if (busy) return false;
+  // v0.6.5-ID: hanya command yang sama yang ditahan; command lain tetap jalan.
+  if (inflightCommands.has(cmd)) return false;
+  inflightCommands.add(cmd);
   busy = true;
   saveScrollPosition();
   if (optimisticTarget) {
@@ -5085,7 +5094,8 @@ async function callCommand(
     return false;
   } finally {
     optimisticSwitching = null;
-    busy = false;
+    inflightCommands.delete(cmd);
+    busy = inflightCommands.size > 0;
     render();
     restoreScrollPosition();
   }
@@ -5910,6 +5920,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     // v0.6.3-ID: tab Tentang — info pengembang + catatan perubahan (Bahasa Indonesia).
+    // v0.6.4-ID-fix9: judul catatan perubahan mengikuti versi aplikasi
+    // (displayVersion) agar tidak tertinggal lagi di rilis berikut.
     const displayVersion = updateState.result?.currentVersion || DL_APP_VERSION;
     const aboutTabHtml = `
       <div class="about-wrap">
@@ -5932,17 +5944,17 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         <div class="setting-field">
           <div class="setting-field-head">
-            <span class="setting-label">${tHtml("Catatan perubahan v{0}", "0.6.3")}</span>
+            <span class="setting-label">${tHtml("Catatan perubahan v{0}", escapeHtml(displayVersion))}</span>
           </div>
           <ul class="about-changelog">
-            <li>Kunci lookup Mandarin diganti Bahasa Indonesia (1.236 kunci).</li>
-            <li>Format cadangan baru .dlam, skema dlam-sync:// dan dlam-cloud-cfg:// (cadangan .maam lama tetap bisa diimpor).</li>
-            <li>Tombol Ganti Akun di dalam chat diperbaiki: memilih akun langsung berpindah, daftar menampilkan semua akun yang pernah login.</li>
-            <li>Notifikasi (toast) bisa diketuk untuk membaca teks lengkap.</li>
-            <li>Tombol Simpan File di Sinkronisasi terenkripsi kini menyimpan file di HP (Android/iOS).</li>
-            <li>Tampilan HP dirapikan: tombol lebih besar dan mudah ditekan, status loading saat pindah akun lebih jelas.</li>
-            <li>Ukuran APK diperkecil (simbol debug dihapus di build release) dan CLI Tauri diperbarui ke 2.12.6.</li>
-            <li>Pemberitahuan pembaruan otomatis + tab Tentang ini.</li>
+            <li>Boot tidak lagi blank bila backend tidak membalas: timeout 10 detik + layar error dengan tombol Coba lagi.</li>
+            <li>Tombol tidak lagi diam-diam mati saat satu perintah lambat: setiap perintah kini dilacak terpisah.</li>
+            <li>Pencarian chat di-debounce 150 ms — mengetik tidak lagi me-render ulang seluruh aplikasi per huruf.</li>
+            <li>File data (accounts.json) kini disimpan dalam JSON compact, menyusut ~30–40%.</li>
+            <li>Sinkronisasi latar 60 detik dijeda saat aplikasi tidak fokus (hemat baterai); pre-warm akun ditunda 3 detik setelah buka.</li>
+            <li>Mutex yang pernah panic tidak lagi meracuni aplikasi selamanya (pemulihan dari poison).</li>
+            <li>Perbaikan tombol: polling status IM tidak menumpuk, tombol QR WeChat dan Hapus Pool tidak lagi macet.</li>
+            <li>Catatan unduhan terbaru dipangkas ke 32 entri di semua jalur simpan.</li>
           </ul>
         </div>
         <div class="sync-ops-row">
@@ -11912,7 +11924,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLInputElement>("#group-search-input")?.addEventListener("input", (ev) => {
     groupSearchQuery = (ev.currentTarget as HTMLInputElement).value;
-    rerenderPreservingScroll();
+    // v0.6.5-ID: debounce 150 ms — sebelumnya tiap ketikan me-render ulang seluruh aplikasi.
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => rerenderPreservingScroll(), 150);
   });
 
   document.querySelector("#group-search-clear-btn")?.addEventListener("click", () => {
@@ -14272,12 +14286,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind !== "proxy-pool" || !modal.poolId || modal.saving) return;
       modal.saving = true;
       render();
-      const ok = await callCommand("delete_proxy_pool", { poolId: modal.poolId });
-      if (ok) {
-        await setModal({ kind: "none" });
-      } else if (modal.kind === "proxy-pool") {
-        modal.saving = false;
-        render();
+      // v0.6.5-ID: finally tanpa syarat — sebelumnya bila modal berubah saat
+      // penghapusan berjalan, tombol hapus mati selamanya.
+      try {
+        const ok = await callCommand("delete_proxy_pool", { poolId: modal.poolId });
+        if (ok) {
+          await setModal({ kind: "none" });
+        }
+      } finally {
+        if (modal.kind === "proxy-pool") {
+          modal.saving = false;
+          render();
+        }
       }
     });
   }
@@ -14463,7 +14483,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
     document.querySelector<HTMLInputElement>("#direct-search-input")?.addEventListener("input", (ev) => {
       directSearchQuery = (ev.currentTarget as HTMLInputElement).value;
-      rerenderPreservingScroll();
+      // v0.6.5-ID: debounce 150 ms — sebelumnya tiap ketikan me-render ulang seluruh aplikasi.
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = window.setTimeout(() => rerenderPreservingScroll(), 150);
     });
     document.querySelector("#direct-search-clear-btn")?.addEventListener("click", () => {
       directSearchOpen = false;
@@ -17755,7 +17777,68 @@ function groupModalVisualSignature(s: ManagerSnapshot): string {
   });
 }
 
+// v0.6.5-ID: invoke dengan batas waktu — Tauri invoke() tidak punya timeout
+// bawaan, jadi invoke yang hang membuat aplikasi diam tanpa batas. Dipakai
+// untuk boot; command lain tetap memakai invoke() langsung.
+async function invokeWithTimeout<T>(
+  cmd: string,
+  args: Record<string, unknown> = {},
+  timeoutMs = 10000
+): Promise<T> {
+  let timer: number | undefined;
+  try {
+    return await Promise.race([
+      invoke<T>(cmd, args),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () =>
+            reject(
+              new Error(
+                `Perintah ${cmd} kehabisan waktu (${Math.round(timeoutMs / 1000)} dtk)`
+              )
+            ),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+}
+
+// v0.6.5-ID: layar error boot statis — bila get_manager_state gagal/hang,
+// sebelumnya render() tidak pernah jalan (layar blank total tanpa tombol Retry).
+function renderBootError(err: unknown): void {
+  const root = document.querySelector<HTMLElement>("#app");
+  if (!root) return;
+  const msg = err instanceof Error ? err.message : String(err ?? "Kesalahan tidak diketahui");
+  root.innerHTML = `
+    <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:system-ui,sans-serif;">
+      <div style="font-size:18px;font-weight:700;">DL Akun Manager gagal dibuka</div>
+      <div style="max-width:420px;opacity:.8;">${escapeHtml(msg)}</div>
+      <button id="boot-retry-btn" type="button" style="padding:10px 22px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-size:15px;">Coba lagi</button>
+    </div>`;
+  document.querySelector("#boot-retry-btn")?.addEventListener("click", () => {
+    window.location.reload();
+  });
+}
+
 async function bootstrap(): Promise<void> {
+  // v0.6.5-ID: jangan biarkan error tak tertangani membuat layar blank diam-diam.
+  window.addEventListener("unhandledrejection", (ev) => {
+    const reason = (ev as PromiseRejectionEvent).reason;
+    const msg = reason instanceof Error ? reason.message : String(reason ?? "Kesalahan tidak diketahui");
+    if (snapshot) {
+      snapshot = { ...snapshot, notice: msg };
+      render();
+    }
+  });
+  window.addEventListener("error", (ev) => {
+    if (snapshot && ev.message) {
+      snapshot = { ...snapshot, notice: ev.message };
+      render();
+    }
+  });
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
     const nextSnapshot = event.payload;
@@ -18052,7 +18135,14 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+  // v0.6.5-ID: boot tidak boleh hang tanpa batas — timeout 10 dtk + layar
+  // error dengan tombol Retry bila backend tidak membalas.
+  try {
+    snapshot = await invokeWithTimeout<ManagerSnapshot>("get_manager_state", {}, 10000);
+  } catch (err) {
+    renderBootError(err);
+    return;
+  }
   document.documentElement.dataset.platform = snapshot.platform;
   syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
   applyTheme();
@@ -18185,6 +18275,8 @@ async function bootstrap(): Promise<void> {
 
 let imQrPollSeq = 0;
 let imStatusPollTimer: number | null = null;
+// v0.6.5-ID: guard in-flight — sebelumnya poll 2 dtk bisa menumpuk bila Rust lambat.
+let imStatusPollInflight = false;
 
 function stopImStatusPolling(): void {
   if (imStatusPollTimer !== null) {
@@ -18201,6 +18293,8 @@ function startImStatusPolling(targetModal: Extract<ModalMode, { kind: "settings"
       return;
     }
     if (modal.tab !== "integrations") return;
+    if (imStatusPollInflight) return;
+    imStatusPollInflight = true;
     void invoke<ImChannelRuntimeStatus[]>("get_im_channel_statuses")
       .then((list) => {
         if (modal !== targetModal || modal.kind !== "settings" || modal.tab !== "integrations") return;
@@ -18209,7 +18303,10 @@ function startImStatusPolling(targetModal: Extract<ModalMode, { kind: "settings"
           render();
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        imStatusPollInflight = false;
+      });
   }, 2000);
 }
 
@@ -18731,7 +18828,12 @@ function bindImChannelEvents(): void {
       const start = await invoke<ImWechatQrStartResult>("start_wechat_ilink_qr_login", {
         baseUrl: cur.imEditing.wechatBaseUrl || "https://ilinkai.weixin.qq.com",
       });
-      if (modal !== cur || imQrPollSeq !== seq || !cur.imEditing) return;
+      if (modal !== cur || imQrPollSeq !== seq || !cur.imEditing) {
+        // v0.6.5-ID: flag harus dibersihkan di jalur keluar ini juga — sebelumnya
+        // tombol QR mati sampai editor dibuka ulang.
+        cur.imWechatQrPolling = false;
+        return;
+      }
       cur.imWechatQr = start;
       cur.imWechatQrPolling = false;
       cur.imWechatQrStatus = t("Pindai kode QR di atas dengan WeChat");
@@ -18777,8 +18879,9 @@ function bindImChannelEvents(): void {
         render();
       }
     } catch (err) {
+      // v0.6.5-ID: bersihkan flag tanpa syarat — objek modal yatim tidak boleh menahan tombol.
+      cur.imWechatQrPolling = false;
       if (modal === cur && imQrPollSeq === seq) {
-        cur.imWechatQrPolling = false;
         cur.error = String(err);
         render();
       }

@@ -532,6 +532,16 @@ class AccountWebActivity : AppCompatActivity() {
                       if (dl !== null || href.startsWith('blob:') || href.startsWith('data:')) {
                         window.__dlakunmanagerLastDownload = { url: href, name: (dl || '').trim(), ts: Date.now() };
                       }
+                      if (href.startsWith('blob:')) {
+                        // v0.6.4-ID-fix6: baca blob SEGERA saat klik (fase capture,
+                        // sebelum handler halaman sempat mencabut URL blob-nya).
+                        // Kalau menunggu sampai unduhan diproses, fetch(blobUrl)
+                        // sudah gagal dengan "Failed to fetch".
+                        try {
+                          if (!window.__dlakunmanagerBlobCache) window.__dlakunmanagerBlobCache = {};
+                          fetch(href).then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(function(b) { window.__dlakunmanagerBlobCache[href] = b; }).catch(function() {});
+                        } catch (_) {}
+                      }
                     } catch (_) {}
                   }, true);
                 }
@@ -2062,7 +2072,24 @@ class AccountWebActivity : AppCompatActivity() {
         val spec = currentSpec ?: return returnToAccountList()
         val accounts = spec.switchableAccounts
         if (accounts.isEmpty()) {
-            returnToAccountList()
+            // v0.6.4-ID-fix8: jangan langsung kembali ke daftar akun —
+            // tombol Ganti Akun jadi tidak ada bedanya dengan tombol Akun.
+            // Tampilkan dialog penjelas; hanya pindah ke daftar bila
+            // pengguna memilih "Daftar Akun".
+            val currentName = spec.alias.ifBlank { spec.uuid }
+            AlertDialog.Builder(this)
+                .setTitle(AccountSessionLanguage.text("Switch Account", "Ganti Akun"))
+                .setMessage(
+                    AccountSessionLanguage.text(
+                        "No other accounts have logged in on this device yet. Active account: $currentName.",
+                        "Belum ada akun lain yang pernah login di perangkat ini. Akun aktif: $currentName."
+                    )
+                )
+                .setPositiveButton(AccountSessionLanguage.text("Account List", "Daftar Akun")) { _, _ ->
+                    returnToAccountList()
+                }
+                .setNegativeButton(AccountSessionLanguage.text("Cancel", "Batal"), null)
+                .show()
             return
         }
         val names = accounts.map { it.alias.ifBlank { it.uuid } }.toTypedArray()
@@ -2543,9 +2570,24 @@ class AccountWebActivity : AppCompatActivity() {
                   const hintName = (last && Date.now() - last.ts < 15000 && (!last.url || last.url === blobUrl))
                     ? (last.name || '')
                     : '';
-                  const res = await fetch(blobUrl);
-                  if (!res.ok) throw new Error('HTTP ' + res.status);
-                  const blob = await res.blob();
+                  // v0.6.4-ID-fix6: pakai blob yang sudah dibaca saat klik
+                  // (lihat __dlakunmanagerBlobCache) — URL blob sering sudah
+                  // dicabut halaman saat fetch ini berjalan. Tunggu sebentar
+                  // sampai pre-fetch selesai, baru fallback ke fetch langsung.
+                  const cache = window.__dlakunmanagerBlobCache || {};
+                  let blob = cache[blobUrl] || null;
+                  if (blob) { try { delete cache[blobUrl]; } catch (_) {} }
+                  if (!blob) {
+                    for (let i = 0; i < 20; i++) {
+                      await new Promise(function(r) { setTimeout(r, 100); });
+                      if (cache[blobUrl]) { blob = cache[blobUrl]; try { delete cache[blobUrl]; } catch (_) {} break; }
+                    }
+                  }
+                  if (!blob) {
+                    const res = await fetch(blobUrl);
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    blob = await res.blob();
+                  }
                   const mime = blob.type || '';
                   bridge.beginBlobDownload(token, hintName, mime);
                   const chunkSize = 384 * 1024;

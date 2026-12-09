@@ -205,6 +205,35 @@ pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesRes
     .map_err(|e| e.to_string())
 }
 
+// v0.6.4-ID-fix5: simpan file ke folder Unduhan publik Android lewat
+// MediaStore (metode Kotlin `saveToDownloads`). Hanya Android — iOS dan
+// desktop tetap memakai tulis langsung ke folder Download.
+#[cfg(target_os = "android")]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveToDownloadsResponse {
+  pub path: String,
+}
+
+#[cfg(target_os = "android")]
+pub async fn save_to_downloads(
+  app: &AppHandle,
+  source_path: &str,
+  file_name: &str,
+  mime_type: &str,
+) -> Result<String, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  let res: SaveToDownloadsResponse = bridge
+    .0
+    .run_mobile_plugin_async(
+      "saveToDownloads",
+      serde_json::json!({ "sourcePath": source_path, "fileName": file_name, "mimeType": mime_type }),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(res.path)
+}
+
 #[cfg(mobile)]
 pub async fn open_account_session(
   app: &AppHandle,

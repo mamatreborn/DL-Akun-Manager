@@ -1,6 +1,23 @@
-# Catatan Perubahan — DL Akun Manager v0.6.4-ID
+# Catatan Perubahan — DL Akun Manager v0.6.5-ID
 
-Basis: v0.6.3-ID. Versi naik ke **0.6.4** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tidak ada fitur baru lain.
+Basis: v0.6.4-ID-fix9. Versi naik ke **0.6.5** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — perbaikan crash/freeze/loading lama/tombol tidak responsif, dan optimasi buka aplikasi, RAM/baterai, ukuran file data. Tidak ada fitur baru lain.
+
+## v0.6.5-ID — perbaikan crash, freeze, loading, dan performa
+
+Dua audit kode (startup/RAM/baterai + crash/freeze) menemukan pola yang sama: setiap perubahan state meng-clone seluruh store dan me-render ulang seluruh layar, riwayat pesan tanpa batas membesarkan file data, dan beberapa jalur tanpa timeout/flag yang macet. Yang diperbaiki di rilis ini (semua sudah diverifikasi langsung dari kode):
+
+- Boot: `get_manager_state` kini dibatasi 10 detik; bila backend tidak membalas, tampil layar error statis dengan tombol Coba lagi — sebelumnya layar blank total tanpa tombol apa pun. Handler `unhandledrejection`/`window.onerror` global ditambahkan agar error tak tertangani muncul sebagai pemberitahuan, bukan layar diam.
+- Tombol: flag `busy` global di `callCommand` diganti pelacakan per-command — satu perintah lambat tidak lagi membuat semua tombol lain diam-diam tidak merespons. Guard tampilan yang sudah ada tetap memakai "ada command berjalan".
+- Pencarian chat (grup & langsung): input di-debounce 150 ms — sebelumnya tiap ketikan me-render ulang seluruh aplikasi.
+- File data: `save_store_atomic` kini memakai JSON compact (`to_vec`, bukan `to_vec_pretty`) — file `accounts.json` menyusut ~30–40% dengan isi yang sama. Catatan: pesan grup SUDAH dibatasi 80/chat sejak lama (bukan tanpa batas seperti dugaan awal audit); cache media frontend juga SUDAH dibatasi 60 entri dengan eviction — keduanya tidak diubah.
+- Baterai/startup: loop sinkronisasi 60 detik dijeda saat jendela tidak fokus (memakai flag `main_window_focused` yang sudah ada); pre-warm akun ditunda dari 600 ms ke 3 detik agar tidak berebut CPU dengan pembukaan akun pertama.
+- Crash: 47 situs `.lock().unwrap()` di `session_manager.rs` (30) dan `platform.rs` (17) diganti `unwrap_or_else(|e| e.into_inner())` — satu panic tidak lagi meracuni mutex selamanya (crash loop sampai restart).
+- Tombol macet: polling status IM 2 detik kini punya guard in-flight (tidak menumpuk bila Rust lambat); flag QR WeChat dibersihkan di semua jalur keluar (sebelumnya tombol QR mati sampai editor dibuka ulang); handler Hapus Pool kini memakai `finally` tanpa syarat.
+- Catatan unduhan: insert langsung di ekspor cadangan dan "Simpan file .dlam" kini lewat `record_recent_download` (dipangkas ke 32 entri).
+
+Yang TIDAK diubah di rilis ini (butuh keputusan/pengujian terpisah, dicatat sebagai tindak lanjut):
+- Perombakan besar: snapshot diffing/render per-pesan, load store async setelah window tampil, pisah file riwayat dari `accounts.json`, timeout di semua plugin call Rust, karantina akun rusak saat migrasi, dan optimasi ukuran APK (pemeriksaan ukuran APK tidak dapat dilanjutkan di ronde ini — yang sudah ada dari v0.6.4, APK debug hanya arm64, tetap berlaku).
+- Angka durasi buka/RAM/baterai dan ukuran APK arm64 hasil build tetap belum terukur — perlu dicek dari artifact Actions dan dari HP setelah install (sebelum/sesudah).
 
 ## v0.6.4-ID-fix1 — perbaikan kompilasi (build Actions v0.6.4 gagal di 4 platform)
 Penyebabnya tiga kesalahan `cfg` dari v0.6.4 yang tidak terlihat dari `npm run build` (npm tidak mengompilasi Rust):
@@ -16,6 +33,27 @@ Penyebabnya tiga kesalahan `cfg` dari v0.6.4 yang tidak terlihat dari `npm run b
 
 ## v0.6.4-ID-fix4 — jalur salin APK debug diperbaiki (`arm64`, bukan `arm64-v8a`)
 - Run fix3: kode Rust sudah lolos kompilasi dan 4 APK berhasil dibuat, tapi langkah `cp` di workflow gagal — folder hasil `--split-per-abi` bernama `arm64` (`outputs/apk/arm64/debug/app-arm64-debug.apk`), bukan `arm64-v8a` seperti yang ditulis di v0.6.4. Jalur salin diperbaiki ke `arm64/debug/*.apk`. Nama artifact tetap `android-arm64-debug`.
+
+## v0.6.4-ID-fix5 — simpan media HP benar-benar ke folder Unduhan (MediaStore)
+- Masalah: tombol "Simpan ke Unduhan" untuk media di HP menampilkan toast "Tersimpan di folder Unduhan: /data/user/0/com.dl.akunmanager/..." — file sebenarnya jatuh ke data aplikasi privat, bukan folder Unduhan. Penyebabnya: Android 11+ (scoped storage) memblokir tulis langsung ke jalur Download publik; `download_dir()` juga bisa mengembalikan jalur yang belum ada sehingga kode jatuh ke data aplikasi.
+- Perbaikan: di Android, simpan media kini lewat MediaStore (metode baru `saveToDownloads` di plugin Kotlin, dipanggil dari Rust) — file benar-benar masuk folder Unduhan publik dan bisa dilihat di aplikasi Files; bila nama sudah ada, MediaStore memberi nama baru dan toast menampilkan nama sebenarnya. Desktop dan iOS tidak berubah (tetap tulis langsung ke folder Download).
+- Catatan: ekspor chat dan simpan file cadangan (.dlam) masih memakai cara lama yang sama — bila di HP juga jatuh ke data aplikasi, kabari agar diperbaiki dengan cara yang sama.
+
+## v0.6.4-ID-fix6 — unduhan gambar dari chat webview tidak lagi "Failed to fetch"
+- Masalah: mengunduh gambar langsung dari chat (webview) gagal dengan toast merah "Unduhan gagal: Failed to fetch", padahal halaman sempat menampilkan "Media disimpan". Penyebabnya: gambar diunduh sebagai blob — halaman membuat URL blob, memicu unduhan, lalu segera mencabut URL-nya; sedangkan aplikasi baru membaca blob itu belakangan lewat `fetch(blobUrl)`, sehingga URL-nya sudah tidak berlaku.
+- Perbaikan: blob kini dibaca SEGERA saat klik (fase capture, sebelum handler halaman sempat mencabut URL-nya) dan disimpan di cache halaman; proses unduhan memakai blob dari cache itu dulu (menunggu sampai 2 detik bila pre-fetch belum selesai), dan hanya fallback ke `fetch` langsung bila cache kosong. Penyimpanan ke folder Unduhan tetap lewat MediaStore seperti fix5. iOS tidak berubah (tidak ada jalur fetch blob yang sama).
+
+## v0.6.4-ID-fix7 — ekspor chat dan cadangan .dlam HP benar-benar ke folder Unduhan
+- Masalah: ekspor cadangan (.dlam) menampilkan "Tersimpan: /data/user/0/com.dl.akunmanager/account-manager-sync-....dlam" — file jatuh ke data aplikasi privat, bukan folder Unduhan. Sama seperti simpan media di fix5: tulis langsung ke jalur Download publik diblokir scoped storage Android.
+- Perbaikan: helper baru `save_bytes_to_downloads` dipakai ekspor chat (.md, termasuk ekspor catatan), ekspor cadangan, dan tombol "Simpan file .dlam" — di Android bytes ditulis dulu ke file sementara lalu dipindahkan lewat MediaStore ke Unduhan publik (file sementara dihapus; bila MediaStore gagal, jatuh ke data aplikasi agar file tidak hilang). Di desktop/iOS perilaku sama seperti sebelumnya, termasuk deduplikasi nama dengan stempel waktu.
+
+## v0.6.4-ID-fix8 — tombol Ganti Akun tidak lagi langsung kembali ke daftar
+- Masalah: di HP yang baru punya 1 akun, tombol "Ganti Akun" di header chat langsung kembali ke daftar akun — persis seperti tombol "Akun". Penyebabnya: dialog ganti akun hanya muncul bila ada akun lain; bila daftar akun lain kosong, kode langsung memanggil kembali-ke-daftar.
+- Perbaikan (Android dan iOS): bila belum ada akun lain, tampilkan dialog penjelas "Belum ada akun lain yang pernah login di perangkat ini. Akun aktif: ..." dengan tombol [Daftar Akun] dan [Batal] — chat tidak ditinggalkan kecuali pengguna memilih "Daftar Akun". Bila sudah ada 2 akun atau lebih, dialog tetap menampilkan daftar akun untuk pindah langsung seperti sebelumnya.
+
+## v0.6.4-ID-fix9 — catatan perubahan di tab Tentang disinkronkan ke v0.6.4
+- Masalah: tab Tentang masih menampilkan judul dan isi "Catatan perubahan v0.6.3" padahal aplikasi sudah v0.6.4 — daftarnya ditulis manual di `src/main.ts` dan tidak ikut diperbarui saat rilis.
+- Perbaikan: isi daftar diganti dengan perubahan v0.6.4 (Buku Catatan Global berbahasa Indonesia; ekspor chat/catatan/media/.dlam ke Unduhan HP; unduhan gambar dari webview; pemeriksa pembaruan berbahasa Indonesia; sapu Mandarin −86%; dialog Ganti Akun native; APK debug arm64; bilah bawah grup saat keyboard; perintah mode grup berbahasa Indonesia). Judul kini mengikuti versi aplikasi (`displayVersion`) sehingga tidak tertinggal lagi di rilis berikut. Riwayat lengkap tetap ada di file ini.
 
 ## v0.6.4-ID — yang diubah
 

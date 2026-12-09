@@ -2405,7 +2405,9 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
   if let Some(parent) = path.parent() {
     fs::create_dir_all(parent).map_err(|e| format!("Gagal membuat direktori konfigurasi: {e}"))?;
   }
-  let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("Gagal membuat serial konfigurasi: {e}"))?;
+  // v0.6.5-ID: JSON compact (bukan pretty) — file runtime menyusut ~30–40%,
+  // parse tetap sama. Pretty hanya untuk ekspor.
+  let bytes = serde_json::to_vec(store).map_err(|e| format!("Gagal membuat serial konfigurasi: {e}"))?;
   let tmp_name = format!(
     ".accounts.json.tmp.{}",
     Uuid::new_v4().simple()
