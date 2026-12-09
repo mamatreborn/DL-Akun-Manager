@@ -2,6 +2,12 @@
 
 Basis: v0.6.6-ID-fix2. Versi naik ke **0.6.7** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — browser kini tetap di dalam aplikasi. Tidak ada fitur baru lain.
 
+## v0.6.7-ID-fix3 — ikon revisi (elemen lebih kecil) + bilah browser menutupi status bar
+
+- Ikon dibuat ulang dari gambar revisi Vivi (elemen tengah lebih kecil, ruang biru gelap lebih lega) ke semua 55 file ikon yang sama seperti fix2: logo dalam aplikasi, ikon Tauri + Windows + `icon.ico`/`icon.icns`, semua `ic_launcher` Android, 18 ikon AppIcon iOS, dan ikon ekstensi browser. Zip fix2 yang lama sudah tidak berlaku — pakai fix3 ini.
+- Masalah: bilah atas browser Android menempel di ujung atas layar sehingga bertumpuk dengan status bar sistem (jam, ikon notifikasi, baterai), seperti terlihat di screenshot Vivi. Penyebab: `BrowserActivity` menggambar konten dari y=0 tanpa jarak untuk status bar.
+- Perbaikan: bilah atas kini diberi jarak atas setinggi status bar sistem (`status_bar_height`, cadangan 24dp bila tidak terbaca), jadi bilah alat duduk tepat di bawah status bar. iOS tidak diubah — bilah di sana sudah menempel ke `safeAreaLayoutGuide` sehingga sudah benar.
+
 ## v0.6.7-ID-fix2 — ganti semua ikon aplikasi ke ikon baru
 
 - Ikon lama (gembok pixel-art) diganti semua dengan ikon baru kiriman Vivi (tiga sosok, perisai robot, tombol +, panah melingkar, latar biru gelap) di 55 file: logo dalam aplikasi `public/logos/app-logo.png`, ikon utama Tauri `icon.png` + `32/64/128/256` + 9 logo Square Windows + `StoreLogo.png`, `icon.ico` (16/32/48/64/128/256) dan `icon.icns` (macOS), semua `ic_launcher`/`ic_launcher_round`/`ic_launcher_foreground` Android (mdpi–xxxhdpi) + `android-foreground.png`, 18 ikon AppIcon iOS, dan ikon ekstensi browser (32/64/128). Semua ukuran dan nama file dipertahankan seperti sebelumnya; hanya gambarnya yang diganti.

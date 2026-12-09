@@ -119,10 +119,17 @@ class BrowserActivity : AppCompatActivity() {
       }
     }
 
+    // v0.6.7-ID-fix3: bilah atas menempel/menutupi status bar sistem HP — beri
+    // jarak atas setinggi status bar supaya bilah alat duduk tepat di
+    // bawahnya, tidak lagi bertumpuk dengan jam dan ikon sistem.
+    val statusBarHeight = run {
+      val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+      if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
+    }
     val toolbar = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(4), dp(4), dp(4), dp(4))
+      setPadding(dp(4), statusBarHeight + dp(4), dp(4), dp(4))
       addView(backButton)
       addView(forwardButton)
       addView(reloadButton)
