@@ -2,6 +2,10 @@
 
 Basis: v0.6.6-ID-fix2. Versi naik ke **0.6.7** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — browser kini tetap di dalam aplikasi. Tidak ada fitur baru lain.
 
+## v0.6.7-ID-fix2 — ganti semua ikon aplikasi ke ikon baru
+
+- Ikon lama (gembok pixel-art) diganti semua dengan ikon baru kiriman Vivi (tiga sosok, perisai robot, tombol +, panah melingkar, latar biru gelap) di 55 file: logo dalam aplikasi `public/logos/app-logo.png`, ikon utama Tauri `icon.png` + `32/64/128/256` + 9 logo Square Windows + `StoreLogo.png`, `icon.ico` (16/32/48/64/128/256) dan `icon.icns` (macOS), semua `ic_launcher`/`ic_launcher_round`/`ic_launcher_foreground` Android (mdpi–xxxhdpi) + `android-foreground.png`, 18 ikon AppIcon iOS, dan ikon ekstensi browser (32/64/128). Semua ukuran dan nama file dipertahankan seperti sebelumnya; hanya gambarnya yang diganti.
+
 ## v0.6.7-ID-fix1 — bilah atas browser berantakan
 
 - Masalah: bilah atas `BrowserActivity` tampil tidak rapi — tombol ‹ › ↻ ✕ berupa kotak abu-abu lebar (Button bawaan punya lebar minimum dan latar sendiri), sehingga bilah alamat jadi sempit dan URL terpotong hanya `https://`.
