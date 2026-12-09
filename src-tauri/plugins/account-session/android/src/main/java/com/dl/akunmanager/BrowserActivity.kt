@@ -16,10 +16,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 
@@ -34,8 +34,8 @@ class BrowserActivity : AppCompatActivity() {
 
   private lateinit var webView: WebView
   private lateinit var urlBar: EditText
-  private lateinit var backButton: Button
-  private lateinit var forwardButton: Button
+  private lateinit var backButton: TextView
+  private lateinit var forwardButton: TextView
   private lateinit var progressBar: ProgressBar
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -62,13 +62,23 @@ class BrowserActivity : AppCompatActivity() {
   private fun refreshNavButtons() {
     backButton.isEnabled = webView.canGoBack()
     forwardButton.isEnabled = webView.canGoForward()
+    // v0.6.7-ID-fix1: tombol yang tidak aktif dibuat redup supaya jelas.
+    backButton.alpha = if (webView.canGoBack()) 1f else 0.35f
+    forwardButton.alpha = if (webView.canGoForward()) 1f else 0.35f
   }
 
-  private fun navButton(label: String): Button {
-    return Button(this).apply {
+  // v0.6.7-ID-fix1: tombol bilah atas memakai TextView, bukan Button — Button
+  // bawaan punya lebar minimum dan latar abu-abu sehingga bilah terlihat
+  // berantakan dan bilah alamat jadi sempit. TextView mengukur selebar isi.
+  private fun navButton(label: String): TextView {
+    return TextView(this).apply {
       text = label
-      setPadding(dp(10), 0, dp(10), 0)
-      minimumWidth = 0
+      textSize = 22f
+      setTextColor(android.graphics.Color.BLACK)
+      setPadding(dp(10), dp(2), dp(10), dp(2))
+      gravity = Gravity.CENTER
+      isClickable = true
+      isFocusable = true
     }
   }
 
@@ -85,6 +95,20 @@ class BrowserActivity : AppCompatActivity() {
       imeOptions = EditorInfo.IME_ACTION_GO
       inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
       hint = "Alamat web"
+      textSize = 14f
+      // v0.6.7-ID-fix1: bilah alamat berbentuk kapsul abu-abu muda (seperti
+      // browser biasa), bukan garis bawah default yang sempit dan terpotong.
+      background = android.graphics.drawable.GradientDrawable().apply {
+        setColor(0xFFF1F1F1.toInt())
+        cornerRadius = dp(18).toFloat()
+      }
+      setPadding(dp(12), dp(8), dp(12), dp(8))
+      // Ketuk bilah alamat: pilih semua teks supaya langsung bisa ketik URL baru.
+      setOnFocusChangeListener { _, hasFocus ->
+        if (hasFocus) {
+          post { selectAll() }
+        }
+      }
       setOnEditorActionListener { _, actionId, _ ->
         if (actionId == EditorInfo.IME_ACTION_GO) {
           loadBrowserUrl(text.toString())
@@ -141,7 +165,10 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-          urlBar.setText(url)
+          // v0.6.7-ID-fix1: jangan timpa teks saat pengguna sedang mengetik URL.
+          if (!urlBar.hasFocus()) {
+            urlBar.setText(url)
+          }
           refreshNavButtons()
         }
       }
@@ -168,6 +195,16 @@ class BrowserActivity : AppCompatActivity() {
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       addView(toolbar)
+      // v0.6.7-ID-fix1: garis pemisah tipis di bawah bilah atas.
+      addView(
+        android.view.View(this@BrowserActivity).apply {
+          setBackgroundColor(0xFFE0E0E0.toInt())
+          layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(1),
+          )
+        },
+      )
       addView(progressBar)
       addView(
         webView,

@@ -2,7 +2,10 @@
 
 Basis: v0.6.6-ID-fix2. Versi naik ke **0.6.7** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — browser kini tetap di dalam aplikasi. Tidak ada fitur baru lain.
 
-## v0.6.7-ID — browser tetap di dalam aplikasi
+## v0.6.7-ID-fix1 — bilah atas browser berantakan
+
+- Masalah: bilah atas `BrowserActivity` tampil tidak rapi — tombol ‹ › ↻ ✕ berupa kotak abu-abu lebar (Button bawaan punya lebar minimum dan latar sendiri), sehingga bilah alamat jadi sempit dan URL terpotong hanya `https://`.
+- Perbaikan: tombol bilah atas kini memakai TextView (mengukur selebar isi, tanpa latar abu-abu); bilah alamat berbentuk kapsul abu-abu muda dengan padding yang cukup; ditambah garis pemisah tipis di bawah bilah atas. Tombol kembali/maju yang tidak aktif kini dibuat redup supaya jelas. Bilah alamat tidak lagi ditimpa saat pengguna sedang mengetik (teks URL hanya diperbarui bila bilah tidak fokus), dan mengetuknya langsung memilih semua teks supaya bisa ketik URL baru.
 
 - Masalah: di v0.6.6, mengetuk Buka membuka Chrome Custom Tabs (Android) / Safari (iOS) — tampilannya UI browser sistem dan terasa pindah ke aplikasi lain.
 - Perbaikan: halaman kini dibuka di WebView milik aplikasi sendiri — Android: `BrowserActivity` baru (WebView + bilah alamat, tombol kembali/maju/muat ulang/tutup, bilah progres, unduhan via DownloadManager ke folder Download); iOS: `BrowserViewController` baru (WKWebView + bilah alat yang sama). Navigasi http/https tetap di WebView; tautan skema lain (mis. `tel:`, `mailto:`) dibuka ke aplikasi terkait.
