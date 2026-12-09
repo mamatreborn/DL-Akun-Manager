@@ -2,7 +2,13 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.6.5-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.6.6-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.6.6-ID
+
+- **Browser ringan di bilah bawah HP** — tombol baru (ikon globe) di antara Pesan dan Kontak: bilah alamat (URL atau kata kunci → Google), tautan cepat (Google, Muse, GitHub), dan 8 riwayat terakhir. Halaman dibuka di browser in-app (Android: Chrome Custom Tabs; iOS: Safari).
+- **Widget Muse di obrolan grup diperbaiki** — token `[[hatch_widget:...]]` tidak lagi tampil sebagai teks mentah; ada tombol lompat ke chat langsung tempat pilihan dirender.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.6.5-ID
 

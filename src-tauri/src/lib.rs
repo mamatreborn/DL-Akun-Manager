@@ -2194,6 +2194,42 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
   updater::open_external_url(&app, &url).await
 }
 
+// v0.6.6-ID: browser ringan — buka URL di browser in-app (Android: Chrome Custom
+// Tabs lewat open_auth_tab yang sudah ada; iOS: SFSafariViewController).
+// Frontend sudah menormalisasi input (tambah https:// / pencarian Google);
+// di sini hanya diterima URL http/https absolut.
+fn normalize_light_browser_url(raw: &str) -> Result<String, String> {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return Err("Masukkan alamat web".to_string());
+  }
+  if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+    return Err("Hanya alamat http/https yang boleh dibuka".to_string());
+  }
+  if trimmed.chars().any(|c| c.is_whitespace()) {
+    return Err("Alamat web tidak valid".to_string());
+  }
+  Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+async fn open_light_browser(app: AppHandle, url: String) -> Result<(), String> {
+  let normalized = normalize_light_browser_url(&url)?;
+  #[cfg(target_os = "android")]
+  {
+    crate::platform::mobile::open_auth_tab(&app, &normalized).await
+  }
+  #[cfg(target_os = "ios")]
+  {
+    crate::platform::mobile::open_browser_tab(&app, &normalized).await
+  }
+  #[cfg(not(any(target_os = "android", target_os = "ios")))]
+  {
+    let _ = (&app, normalized);
+    Err("Browser ringan hanya tersedia di HP (Android/iOS)".to_string())
+  }
+}
+
 #[tauri::command]
 async fn window_control(
   app: AppHandle,
@@ -2604,6 +2640,7 @@ pub fn run() {
       download_and_install_update,
       window_control,
       open_external_url,
+      open_light_browser,
       export_sync_bundle,
       save_sync_bundle_file,
       import_sync_bundle,

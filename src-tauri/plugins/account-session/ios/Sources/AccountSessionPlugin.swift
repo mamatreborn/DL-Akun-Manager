@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import SafariServices
 import Tauri
 import UIKit
 import WebKit
@@ -827,6 +828,33 @@ public class AccountSessionPlugin: Plugin {
       invoke.reject(AccountSessionLanguage.text(
         "Failed to export cookies: \(error.localizedDescription)",  "Gagal mengekspor Cookie: \(error.localizedDescription)"
       ))
+    }
+  }
+
+  // v0.6.6-ID: browser ringan — SFSafariViewController (in-app, ada bilah alamat
+  // dan navigasi bawaan Safari). Bukan ASWebAuthenticationSession: itu butuh
+  // callback URL dan hanya untuk login.
+  @objc public func openBrowserTab(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(OpenExternalUrlArgs.self)
+      guard let url = URL(string: args.url),
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https" else {
+        invoke.reject(AccountSessionLanguage.text( "Only http/https URLs are allowed",  "Hanya tautan http/https yang boleh dibuka"))
+        return
+      }
+      DispatchQueue.main.async {
+        guard let presenter = self.resolvePresenterViewController() else {
+          invoke.reject(AccountSessionLanguage.text( "Unable to find root view controller",  "Tidak dapat menemukan view controller root iOS"))
+          return
+        }
+        let safari = SFSafariViewController(url: url)
+        presenter.present(safari, animated: true) {
+          invoke.resolve()
+        }
+      }
+    } catch {
+      invoke.reject(AccountSessionLanguage.text( "Invalid browser URL arguments",  "Argumen URL browser tidak valid"))
     }
   }
 

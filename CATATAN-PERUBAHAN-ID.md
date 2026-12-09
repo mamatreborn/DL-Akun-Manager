@@ -1,8 +1,20 @@
-# Catatan Perubahan — DL Akun Manager v0.6.5-ID
+# Catatan Perubahan — DL Akun Manager v0.6.6-ID
 
-Basis: v0.6.4-ID-fix9. Versi naik ke **0.6.5** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — perbaikan crash/freeze/loading lama/tombol tidak responsif, dan optimasi buka aplikasi, RAM/baterai, ukuran file data. Tidak ada fitur baru lain.
+Basis: v0.6.5-ID-fix1. Versi naik ke **0.6.6** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — tombol Browser ringan di bilah bawah HP. Tidak ada fitur baru lain.
 
-## v0.6.5-ID — perbaikan crash, freeze, loading, dan performa
+## v0.6.6-ID — browser ringan di bilah bawah HP
+
+- Tombol baru **Browser** (ikon globe) di bilah bawah HP, di antara Pesan dan Kontak. Tab-nya berisi bilah alamat, tautan cepat, dan riwayat.
+- Bilah alamat ala browser: ketik URL langsung (tanpa `https://` pun bisa — ditambahkan otomatis) atau ketik kata kunci, yang akan dicari di Google. Tombol Buka atau tombol Enter membuka halaman.
+- Halaman dibuka di browser ringan di dalam aplikasi, bukan iframe (sebagian besar situs memblokir iframe): Android memakai Chrome Custom Tabs (lewat `openAuthTab` yang sudah ada), iOS memakai SFSafariViewController (metode plugin baru `openBrowserTab`). Keduanya punya bilah alamat dan navigasi bawaan. Hanya URL http/https yang dibuka; alamat lain ditolak dengan pesan error.
+- Tautan cepat: Google, Muse, GitHub. Riwayat: 8 URL terakhir (tersimpan di `localStorage`, bisa dihapus).
+- Desktop: tab Browser hanya ada di HP; perintah `open_light_browser` di desktop mengembalikan error yang jelas ("hanya tersedia di HP").
+- Batasan: riwayat dan draf alamat hanya tersimpan di perangkat (localStorage); tidak ada sinkronisasi antar-perangkat. Login/sesi di browser ringan terpisah dari sesi akun (Custom Tabs/Safari tidak memakai cookie akun DL Akun Manager).
+
+## v0.6.5-ID-fix1 — widget Muse di obrolan grup tampil sebagai teks mentah
+
+- Masalah: balasan anggota di obrolan grup yang membawa widget interaktif Muse (mis. pilihan "Versi koki / pilot / guru") tampil sebagai teks mentah `[[hatch_widget:widget-...]]` — di chat langsung (webview) widget yang sama dirender normal sebagai tombol pilihan. Penyebabnya: token itu hanya bisa dirender oleh aplikasi web Muse sendiri, karena data widget (label pilihan) ada di sana, bukan di teks balasan; renderer obrolan DL tidak mengenal token itu sehingga menampilkannya apa adanya.
+- Perbaikan: renderer pesan (`renderMessageTextWithMentions`) kini menyembunyikan semua token `[[hatch_widget:...]]` dari tampilan — berlaku untuk obrolan grup, chat langsung, dan pratinjau catatan. Di obrolan grup, bila balasan membawa widget, tampil tombol "Pilihan interaktif — ketuk untuk buka chat langsung" yang memakai mekanisme lompat `[data-jump-provider]` yang sudah ada: ketuk membuka chat langsung anggota itu, tempat widget dirender secara native oleh aplikasi web Muse. Bila pengirim tidak diketahui/bukan anggota biasa, tampil catatan teks sebagai gantinya. Isi pesan asli di penyimpanan tidak diubah (salin pesan tetap menyalin teks asli).
 
 Dua audit kode (startup/RAM/baterai + crash/freeze) menemukan pola yang sama: setiap perubahan state meng-clone seluruh store dan me-render ulang seluruh layar, riwayat pesan tanpa batas membesarkan file data, dan beberapa jalur tanpa timeout/flag yang macet. Yang diperbaiki di rilis ini (semua sudah diverifikasi langsung dari kode):
 

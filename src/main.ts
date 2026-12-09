@@ -1215,6 +1215,8 @@ const ICON_CONTACTS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="non
 const ICON_ME = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>`;
 const ICON_PLUS = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
 const ICON_CHAT_BUBBLE = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+// v0.6.6-ID: ikon globe untuk tab Browser ringan.
+const ICON_BROWSER = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
 const ICON_CONTACTS_RAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
 const ICON_POOL_RAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M11.5 3a15 15 0 0 0 0 18"/><path d="M12.5 3a15 15 0 0 1 0 18"/></svg>`;
 const ICON_MORE_DOTS = `<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
@@ -1520,8 +1522,62 @@ let busy = false;
 const inflightCommands = new Set<string>();
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
-type MobileTab = "messages" | "contacts" | "me";
+type MobileTab = "messages" | "browser" | "contacts" | "me";
 let mobileTab: MobileTab = "messages";
+
+// v0.6.6-ID: state tab Browser ringan.
+let browserUrlDraft = "";
+const BROWSER_RECENTS_KEY = "dl.browserRecents";
+const BROWSER_QUICK_LINKS: Array<{ label: string; url: string }> = [
+  { label: "Google", url: "https://www.google.com" },
+  { label: "Muse", url: "https://muse.ai" },
+  { label: "GitHub", url: "https://github.com" },
+];
+function loadBrowserRecents(): string[] {
+  try {
+    const raw = window.localStorage.getItem(BROWSER_RECENTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function saveBrowserRecent(url: string): void {
+  try {
+    const next = [url, ...loadBrowserRecents().filter((u) => u !== url)].slice(0, 8);
+    window.localStorage.setItem(BROWSER_RECENTS_KEY, JSON.stringify(next));
+  } catch {
+    // abaikan — riwayat hanya kenyamanan, bukan data penting
+  }
+}
+// Normalisasi input ala bilah alamat browser: URL langsung dipakai (tambah
+// https:// bila tanpa skema); kata kunci / tanpa titik menjadi pencarian Google.
+function normalizeBrowserInput(raw: string): string {
+  const t = raw.trim();
+  if (!t) return "";
+  if (/^https?:\/\//i.test(t)) return t;
+  if (t.includes(" ") || !t.includes(".")) {
+    return `https://www.google.com/search?q=${encodeURIComponent(t)}`;
+  }
+  return `https://${t}`;
+}
+
+// v0.6.6-ID: buka URL di browser ringan; simpan ke riwayat bila berhasil.
+async function openLightBrowserUrl(raw: string): Promise<void> {
+  const url = normalizeBrowserInput(raw);
+  if (!url) return;
+  try {
+    await invoke("open_light_browser", { url });
+    browserUrlDraft = url;
+    saveBrowserRecent(url);
+  } catch (err) {
+    if (snapshot) {
+      snapshot = { ...snapshot, notice: String(err) };
+      render();
+    }
+  }
+}
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
@@ -2235,7 +2291,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.5";
+const DL_APP_VERSION = "0.6.6";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -5947,14 +6003,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <span class="setting-label">${tHtml("Catatan perubahan v{0}", escapeHtml(displayVersion))}</span>
           </div>
           <ul class="about-changelog">
+            <li>Tab Browser baru di bilah bawah HP (ikon globe, di antara Pesan dan Kontak).</li>
+            <li>Bilah alamat: ketik URL atau kata kunci — kata kunci dicari di Google.</li>
+            <li>Halaman dibuka di browser ringan di dalam aplikasi (Android: Chrome Custom Tabs; iOS: Safari).</li>
+            <li>Tautan cepat (Google, Muse, GitHub) + 8 riwayat terakhir yang bisa dihapus.</li>
+            <li>Widget Muse di obrolan grup tidak lagi tampil sebagai teks mentah — ada tombol lompat ke chat langsung.</li>
             <li>Boot tidak lagi blank bila backend tidak membalas: timeout 10 detik + layar error dengan tombol Coba lagi.</li>
-            <li>Tombol tidak lagi diam-diam mati saat satu perintah lambat: setiap perintah kini dilacak terpisah.</li>
-            <li>Pencarian chat di-debounce 150 ms — mengetik tidak lagi me-render ulang seluruh aplikasi per huruf.</li>
-            <li>File data (accounts.json) kini disimpan dalam JSON compact, menyusut ~30–40%.</li>
-            <li>Sinkronisasi latar 60 detik dijeda saat aplikasi tidak fokus (hemat baterai); pre-warm akun ditunda 3 detik setelah buka.</li>
-            <li>Mutex yang pernah panic tidak lagi meracuni aplikasi selamanya (pemulihan dari poison).</li>
-            <li>Perbaikan tombol: polling status IM tidak menumpuk, tombol QR WeChat dan Hapus Pool tidak lagi macet.</li>
-            <li>Catatan unduhan terbaru dipangkas ke 32 entri di semua jalur simpan.</li>
+            <li>Tombol tidak lagi diam-diam mati saat satu perintah lambat; pencarian chat di-debounce 150 ms.</li>
+            <li>File data (accounts.json) kini disimpan sebagai JSON compact, menyusut ~30–40%.</li>
           </ul>
         </div>
         <div class="sync-ops-row">
@@ -8225,6 +8281,62 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
   `;
 }
 
+// v0.6.6-ID: tab Browser ringan — bilah alamat + tautan cepat + riwayat.
+// Halaman dibuka di browser in-app (Android: Chrome Custom Tabs; iOS: Safari
+// View Controller), bukan iframe — sebagian besar situs memblokir iframe.
+function renderMobileBrowserTab(): string {
+  const recents = loadBrowserRecents();
+  return `
+    <div class="mobile-im-header wx-mob-header">
+      <div class="mobile-im-title">${tHtml("Browser")}</div>
+    </div>
+    <div class="mobile-im-scroll">
+      <div class="browser-url-row">
+        <input id="browser-url-input" class="mobile-search-input browser-url-input" type="url" inputmode="url" placeholder="${tHtml("Ketik alamat web atau kata kunci…")}" value="${escapeHtml(browserUrlDraft)}" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button id="browser-open-btn" class="btn primary" type="button">${tHtml("Buka")}</button>
+      </div>
+      <div class="browser-hint">${tHtml("Halaman dibuka di browser ringan di dalam aplikasi. Ketik kata kunci untuk mencari di Google.")}</div>
+      <div class="me-section-title">${tHtml("Tautan cepat")}</div>
+      <div class="me-section">
+        ${BROWSER_QUICK_LINKS.map(
+          (l) => `
+          <button class="me-cell" type="button" data-browser-url="${escapeHtml(l.url)}">
+            <span class="me-cell-icon">${ICON_BROWSER}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${escapeHtml(l.label)}</span>
+              <span class="me-cell-sub">${escapeHtml(l.url)}</span>
+            </span>
+            <span class="me-cell-arrow">›</span>
+          </button>`
+        ).join("")}
+      </div>
+      ${
+        recents.length > 0
+          ? `
+      <div class="me-section-title">${tHtml("Terakhir dibuka")}</div>
+      <div class="me-section">
+        ${recents
+          .map(
+            (u) => `
+          <button class="me-cell" type="button" data-browser-url="${escapeHtml(u)}">
+            <span class="me-cell-icon">${ICON_BROWSER}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${escapeHtml(u)}</span>
+            </span>
+            <span class="me-cell-arrow">›</span>
+          </button>`
+          )
+          .join("")}
+      </div>
+      <div class="browser-clear-row">
+        <button id="browser-clear-recents-btn" class="btn mini-test-btn" type="button">${tHtml("Hapus riwayat")}</button>
+      </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
 function renderMobileMeTab(state: ManagerSnapshot): string {
   const hasUpdate = Boolean(updateState.result?.hasUpdate);
   const supportsPool = supportsAccountProxy(state.platform);
@@ -9933,8 +10045,23 @@ function renderMarkdownBlocks(segment: string, memberAliases: string[]): string 
   return out.join("");
 }
 
+// v0.6.5-ID-fix1: token widget Muse ([[hatch_widget:...]]) hanya bisa dirender
+// oleh aplikasi web Muse sendiri — data widget (label pilihan) ada di sana,
+// bukan di teks balasan. Di tampilan obrolan DL, token mentah itu tampil
+// sebagai teks, jadi disembunyikan dari tampilan di semua jalur render.
+const HATCH_WIDGET_TOKEN_RE = /\[\[hatch_widget:[^\]]+\]\]/g;
+function countHatchWidgetTokens(content: string): number {
+  return (content.match(HATCH_WIDGET_TOKEN_RE) ?? []).length;
+}
+function stripHatchWidgetTokens(content: string): string {
+  return content
+    .replace(HATCH_WIDGET_TOKEN_RE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function renderMessageTextWithMentions(content: string, memberAliases: string[]): string {
-  const normalized = content.replace(/\r\n/g, "\n");
+  const normalized = stripHatchWidgetTokens(content).replace(/\r\n/g, "\n");
   const fenceRegex = /```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*?)```/g;
   let out = "";
   let cursor = 0;
@@ -9961,7 +10088,7 @@ function renderMessageTextWithMentions(content: string, memberAliases: string[])
   } else if (tail) {
     out += renderMarkdownBlocks(tail, memberAliases);
   }
-  return out || renderPlainTextWithMentions(content, memberAliases);
+  return out || renderPlainTextWithMentions(normalized, memberAliases);
 }
 
 function formatReviewStageChain(labels: string[]): string {
@@ -10310,9 +10437,21 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               activeGroup.id,
               msg
             );
+            // v0.6.5-ID-fix1: balasan yang membawa widget Muse — tombol pilihannya
+            // tidak bisa dirender di obrolan grup (data widget ada di aplikasi
+            // web Muse, bukan di teks balasan). Tampilkan tombol lompat ke chat
+            // langsung anggota itu, tempat widget dirender secara native.
+            // Handler [data-jump-provider] yang sudah ada menangani kliknya.
+            const widgetCount = countHatchWidgetTokens(displayGroupContent);
+            const widgetJumpHtml =
+              widgetCount > 0
+                ? senderKey && !meta?.isExternal
+                  ? `<button class="group-widget-jump-btn" type="button" data-jump-provider="${escapeHtml(senderKey.providerId)}" data-jump-uuid="${escapeHtml(senderKey.uuid)}">${tHtml("Pilihan interaktif — ketuk untuk buka chat langsung")}</button>`
+                  : `<div class="group-widget-note">${tHtml("Pilihan interaktif tersedia di chat langsung anggota ini.")}</div>`
+                : "";
             const bodyContent =
               displayGroupContent.trim() || mediaHtml
-                ? `${displayGroupContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayGroupContent, memberAliases)}</div>` : ""}${mediaHtml}`
+                ? `${displayGroupContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayGroupContent, memberAliases)}</div>` : ""}${mediaHtml}${widgetJumpHtml}`
                 : hasNoteActions
                   ? ""
                   : msg.status === "queued"
@@ -10846,6 +10985,7 @@ function render(): void {
     "cue-token-input",
     "mobile-messages-search",
     "mobile-contact-search",
+    "browser-url-input",
     "desktop-search-input",
     "custom-site-name",
     "custom-site-short",
@@ -10898,9 +11038,11 @@ function render(): void {
       const mobileBodyHtml =
         mobileTab === "messages"
           ? renderMobileMessagesTab(snapshot)
-          : mobileTab === "me"
-            ? renderMobileMeTab(snapshot)
-            : renderMobileContactsTab(snapshot);
+          : mobileTab === "browser"
+            ? renderMobileBrowserTab()
+            : mobileTab === "me"
+              ? renderMobileMeTab(snapshot)
+              : renderMobileContactsTab(snapshot);
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell wx-mobile${dlCompactView ? " dl-compact" : ""}">
           <div class="mobile-im-body">${mobileBodyHtml}</div>
@@ -10908,6 +11050,10 @@ function render(): void {
             <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
               <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("Pesan")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "browser" ? "active" : ""}" data-mobile-tab="browser" type="button">
+              <span class="mobile-nav-icon">${ICON_BROWSER}</span>
+              <span class="mobile-nav-label">${tHtml("Browser")}</span>
             </button>
             <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
               <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
@@ -11132,6 +11278,34 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       mobileGroupListOpen = true;
       render();
     });
+  });
+
+  // v0.6.6-ID: tab Browser ringan.
+  document.querySelector<HTMLInputElement>("#browser-url-input")?.addEventListener("input", (ev) => {
+    browserUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#browser-url-input")?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      void openLightBrowserUrl(browserUrlDraft);
+    }
+  });
+  document.querySelector("#browser-open-btn")?.addEventListener("click", () => {
+    void openLightBrowserUrl(browserUrlDraft);
+  });
+  document.querySelectorAll<HTMLElement>("[data-browser-url]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const url = btn.dataset.browserUrl;
+      if (url) void openLightBrowserUrl(url);
+    });
+  });
+  document.querySelector("#browser-clear-recents-btn")?.addEventListener("click", () => {
+    try {
+      window.localStorage.removeItem(BROWSER_RECENTS_KEY);
+    } catch {
+      // abaikan — riwayat hanya kenyamanan
+    }
+    render();
   });
 
   document.querySelectorAll<HTMLElement>("[data-toggle-qq-group]").forEach((head) => {
