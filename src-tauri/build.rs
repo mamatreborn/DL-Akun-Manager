@@ -108,6 +108,7 @@ const APP_COMMANDS: &[&str] = &[
   "get_community_qr",
   "window_control",
   "open_external_url",
+  "open_light_browser",
   "export_sync_bundle",
   "import_sync_bundle",
   "start_lan_sync_share",
