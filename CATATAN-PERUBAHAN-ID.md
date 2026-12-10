@@ -2,6 +2,13 @@
 
 Basis: v0.6.6-ID-fix2. Versi naik ke **0.6.7** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — browser kini tetap di dalam aplikasi. Tidak ada fitur baru lain.
 
+## v0.6.7-ID-fix4 — impor .dlam tidak bisa + batas atas browser
+
+- Masalah impor: tombol "Pilih File" di HP tidak bisa memilih file `.dlam` — atribut `accept=".dlam,..."` membuat pemilih file Android mengabaikan file berekstensi tak dikenal sehingga file cadangan tampak tidak bisa dipilih. Perbaikan: filter `accept` dihapus dari pemilih file, jadi semua file tampil dan `.dlam` bisa dipilih. Jalur tempel isi file dan dekripsi tidak diubah.
+- Deskripsi cadangan: setelah file dipilih (atau isi ditempel), kini tampil deskripsi cadangan di bawah pemilih file — jumlah akun, tanggal ekspor, dan platform asal — dibaca dari header amplop terenkripsi tanpa perlu kata sandi, supaya isi cadangan bisa dipastikan sebelum dekripsi.
+- Batas atas browser: bilah atas browser Android kini berlatar abu-abu muda, supaya ada batas yang jelas dengan status bar sistem (sebelumnya keduanya sama-sama putih sehingga terlihat menyatu). Jarak atas setinggi status bar dari fix3 tetap dipertahankan, begitu juga garis pemisah di bawah bilah.
+- Catatan: permintaan optimalisasi RAM dan ukuran APK tidak dikerjakan di rilis ini — audit ukuran APK sebelumnya tidak menghasilkan laporan, dan yang sudah bisa dilakukan sudah ada di v0.6.4/v0.6.5 (APK debug arm64 saja, strip simbol, JSON store ringkas, dan perbaikan performa). Zip ini kumulatif dan sudah mencakup fix3, jadi fix3 tidak perlu dipasang terpisah.
+
 ## v0.6.7-ID-fix3 — ikon revisi (elemen lebih kecil) + bilah browser menutupi status bar
 
 - Ikon dibuat ulang dari gambar revisi Vivi (elemen tengah lebih kecil, ruang biru gelap lebih lega) ke semua 55 file ikon yang sama seperti fix2: logo dalam aplikasi, ikon Tauri + Windows + `icon.ico`/`icon.icns`, semua `ic_launcher` Android, 18 ikon AppIcon iOS, dan ikon ekstensi browser. Zip fix2 yang lama sudah tidak berlaku — pakai fix3 ini.

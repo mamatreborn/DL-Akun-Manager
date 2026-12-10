@@ -129,6 +129,10 @@ class BrowserActivity : AppCompatActivity() {
     val toolbar = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
+      // v0.6.7-ID-fix4: bilah atas diberi latar abu-abu muda supaya ada batas
+      // yang jelas dengan status bar sistem (keduanya sebelumnya sama-sama
+      // putih sehingga terlihat menyatu).
+      setBackgroundColor(0xFFF5F5F5.toInt())
       setPadding(dp(4), statusBarHeight + dp(4), dp(4), dp(4))
       addView(backButton)
       addView(forwardButton)

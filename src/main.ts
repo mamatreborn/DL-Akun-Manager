@@ -385,6 +385,7 @@ type ModalMode =
       fileExportBusy?: boolean;
       fileImportJsonDraft: string;
       fileImportFileName?: string;
+      fileImportPreview?: string | null;
       fileImportPassDraft: string;
       fileImportBusy?: boolean;
       importSummary?: SyncImportSummary | null;
@@ -5597,8 +5598,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <div class="sync-section">
             <div class="sync-section-title">${tHtml("Impor dan dekripsi cadangan")}</div>
-            <input id="sync-file-picker" class="sync-file-input" type="file" accept=".dlam,.maam,.json,application/json,text/plain" ${busyAny ? "disabled" : ""} />
+            <input id="sync-file-picker" class="sync-file-input" type="file" ${busyAny ? "disabled" : ""} />
             ${modal.fileImportFileName ? `<div class="modal-hint">${tHtml("File dimuat: {0}", escapeHtml(modal.fileImportFileName))}</div>` : ""}
+            <div id="sync-file-import-preview" class="modal-hint" ${modal.fileImportPreview ? "" : `style="display:none"`}>${modal.fileImportPreview ? tHtml("Deskripsi cadangan: {0}", escapeHtml(modal.fileImportPreview)) : ""}</div>
             <textarea id="sync-file-import-json" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("Atau tempel isi cadangan .dlam terenkripsi di sini")}" spellcheck="false" ${busyAny ? "disabled" : ""}>${escapeHtml(modal.fileImportJsonDraft)}</textarea>
             <div class="sync-inline-row">
               <input id="sync-file-import-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("Masukkan kode sandi cadangan")}" value="${escapeHtml(modal.fileImportPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
@@ -11178,6 +11180,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       fileExportResult: null,
       fileImportJsonDraft: "",
       fileImportPassDraft: "",
+      fileImportPreview: null,
       importSummary: null,
     });
   };
@@ -13700,9 +13703,61 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
   });
 
+  // v0.6.7-ID-fix4: deskripsi cadangan — baca header amplop terenkripsi
+  // (teks biasa, tanpa kata sandi): jumlah akun, tanggal ekspor, platform
+  // asal. Dipakai untuk pratinjau sebelum dekripsi, supaya pengguna bisa
+  // memastikan isi file sebelum memasukkan kata sandi.
+  function describeSyncBackup(raw: string): string | null {
+    try {
+      const env = JSON.parse(raw.trim()) as {
+        magic?: unknown;
+        account_count?: unknown;
+        created_at_ms?: unknown;
+        source_platform?: unknown;
+      };
+      if (env.magic !== "DLAM_SYNC" && env.magic !== "MAAM_SYNC") return null;
+      const parts: string[] = [];
+      if (typeof env.account_count === "number") {
+        parts.push(t("{0} akun", env.account_count));
+      }
+      if (typeof env.created_at_ms === "number" && env.created_at_ms > 0) {
+        parts.push(
+          t(
+            "diekspor {0}",
+            new Date(env.created_at_ms).toLocaleString("id-ID", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+          ),
+        );
+      }
+      if (typeof env.source_platform === "string" && env.source_platform) {
+        parts.push(t("dari {0}", env.source_platform));
+      }
+      return parts.length > 0 ? parts.join(" • ") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function refreshSyncBackupPreview(raw: string): void {
+    if (modal.kind !== "sync") return;
+    modal.fileImportPreview = describeSyncBackup(raw);
+    const el = document.querySelector<HTMLElement>("#sync-file-import-preview");
+    if (el) {
+      const preview = modal.fileImportPreview;
+      el.textContent = preview ? t("Deskripsi cadangan: {0}", preview) : "";
+      el.style.display = preview ? "" : "none";
+    }
+  }
+
   document.querySelector<HTMLTextAreaElement>("#sync-file-import-json")?.addEventListener("input", (ev) => {
     if (modal.kind !== "sync") return;
     modal.fileImportJsonDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    refreshSyncBackupPreview(modal.fileImportJsonDraft);
     modal.error = undefined;
   });
 
@@ -13717,10 +13772,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal !== cur) return;
       cur.fileImportFileName = file.name;
       cur.fileImportJsonDraft = text;
+      cur.fileImportPreview = describeSyncBackup(text);
       cur.error = undefined;
       render();
     } catch (err) {
       if (modal !== cur) return;
+      cur.fileImportPreview = null;
       cur.error = t("Tidak dapat membaca file cadangan: {0}", String(err));
       render();
     }
