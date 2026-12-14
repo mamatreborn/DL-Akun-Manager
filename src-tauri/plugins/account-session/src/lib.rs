@@ -13,6 +13,43 @@ tauri::ios_plugin_binding!(init_plugin_account_session);
 #[cfg(mobile)]
 pub struct MobileSessionBridge<R: Runtime>(pub PluginHandle<R>);
 
+// v0.6.8-ID: batas waktu untuk semua panggilan plugin mobile. Sebelumnya
+// tidak ada satu pun timeout di sisi Rust — bila thread UI native macet
+// (mis. export cookie saat WebView sibuk), turn grup menggantung tanpa batas
+// dan pesan stuck. Timeout per metode: operasi yang menunggu pengguna
+// (QR/login/unduh APK) diberi batas panjang, bukan tanpa batas.
+#[cfg(mobile)]
+trait PluginCallTimeout: std::future::Future {
+  async fn with_timeout(self, secs: u64, method: &str) -> Result<Self::Output, String>
+  where
+    Self: Sized,
+  {
+    tokio::time::timeout(std::time::Duration::from_secs(secs), self)
+      .await
+      .map_err(|_| {
+        format!("Operasi {method} kehabisan waktu ({secs} dtk) — coba lagi.")
+      })
+  }
+}
+
+#[cfg(mobile)]
+impl<F: std::future::Future> PluginCallTimeout for F {}
+
+#[cfg(mobile)]
+fn plugin_timeout_secs(method: &str) -> u64 {
+  match method {
+    "exportProfileCookies" => 20,
+    "fetchText" | "httpRequest" => 75,
+    "openAccountSession" => 60,
+    "importProfileCookies" | "deleteProfile" => 60,
+    "saveToDownloads" => 120,
+    "scanQrCode" => 300,
+    "authenticateWebSession" => 600,
+    "downloadAndInstallApk" => 900,
+    _ => 30,
+  }
+}
+
 #[cfg(mobile)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -176,7 +213,7 @@ pub async fn subscribe_events(
       "subscribeEvents",
       serde_json::json!({ "channel": channel }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("subscribeEvents"), "subscribeEvents").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -190,7 +227,7 @@ pub async fn set_ui_language(app: &AppHandle, language: &str) -> Result<(), Stri
       "setUiLanguage",
       serde_json::json!({ "language": language, "english": language == "en" }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("setUiLanguage"), "setUiLanguage").await?
     .map(|_| ())
     .map_err(|err| err.to_string())
 }
@@ -201,7 +238,7 @@ pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesRes
   bridge
     .0
     .run_mobile_plugin_async("checkCapabilities", serde_json::json!({}))
-    .await
+    .with_timeout(plugin_timeout_secs("checkCapabilities"), "checkCapabilities").await?
     .map_err(|e| e.to_string())
 }
 
@@ -229,7 +266,7 @@ pub async fn save_to_downloads(
       "saveToDownloads",
       serde_json::json!({ "sourcePath": source_path, "fileName": file_name, "mimeType": mime_type }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("saveToDownloads"), "saveToDownloads").await?
     .map_err(|e| e.to_string())?;
   Ok(res.path)
 }
@@ -243,7 +280,7 @@ pub async fn open_account_session(
   bridge
     .0
     .run_mobile_plugin_async::<serde_json::Value>("openAccountSession", payload)
-    .await
+    .with_timeout(plugin_timeout_secs("openAccountSession"), "openAccountSession").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -261,7 +298,7 @@ pub async fn update_account_title(
       "updateAccountTitle",
       serde_json::json!({ "switchSeq": switch_seq, "title": title }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("updateAccountTitle"), "updateAccountTitle").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -275,7 +312,7 @@ pub async fn close_active_session(app: &AppHandle, switch_seq: u64) -> Result<()
       "closeActiveSession",
       serde_json::json!({ "switchSeq": switch_seq }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("closeActiveSession"), "closeActiveSession").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -289,7 +326,7 @@ pub async fn delete_profile(app: &AppHandle, uuid: &str) -> Result<(), String> {
       "deleteProfile",
       serde_json::json!({ "uuid": uuid }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("deleteProfile"), "deleteProfile").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -322,7 +359,7 @@ pub async fn copy_profile_cookie(
       "copyProfileCookie",
       serde_json::json!({ "uuid": uuid, "url": url, "text": text }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("copyProfileCookie"), "copyProfileCookie").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -347,7 +384,7 @@ pub async fn import_profile_cookies(
         "cookieSpecs": cookie_specs,
       }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("importProfileCookies"), "importProfileCookies").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -387,7 +424,7 @@ pub async fn export_profile_cookies(
       "exportProfileCookies",
       serde_json::json!({ "uuid": uuid, "allowedHosts": allowed_hosts, "urls": urls }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("exportProfileCookies"), "exportProfileCookies").await?
     .map_err(|e| e.to_string())?;
   Ok(resp.cookies)
 }
@@ -401,7 +438,7 @@ pub async fn open_external_url(app: &AppHandle, url: &str) -> Result<(), String>
       "openExternalUrl",
       serde_json::json!({ "url": url }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("openExternalUrl"), "openExternalUrl").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -415,7 +452,7 @@ pub async fn open_auth_tab(app: &AppHandle, url: &str) -> Result<(), String> {
       "openAuthTab",
       serde_json::json!({ "url": url }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("openAuthTab"), "openAuthTab").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -431,7 +468,7 @@ pub async fn open_browser_webview(app: &AppHandle, url: &str) -> Result<(), Stri
       "openBrowserWebView",
       serde_json::json!({ "url": url }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("openBrowserWebView"), "openBrowserWebView").await?
     .map(|_| ())
     .map_err(|e| e.to_string())
 }
@@ -461,7 +498,7 @@ pub async fn authenticate_web_session(
         "ephemeral": ephemeral,
       }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("authenticateWebSession"), "authenticateWebSession").await?
     .map_err(|e| e.to_string())?;
   Ok(resp.callback_url)
 }
@@ -484,7 +521,7 @@ pub async fn fetch_text(
         "accept": accept,
       }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("fetchText"), "fetchText").await?
     .map_err(|e| e.to_string())
 }
 
@@ -508,7 +545,7 @@ pub async fn http_request(
         "body": body,
       }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("httpRequest"), "httpRequest").await?
     .map_err(|e| e.to_string())
 }
 
@@ -526,7 +563,7 @@ pub async fn scan_qr_code(app: &AppHandle) -> Result<MobileScanQrResponse, Strin
   bridge
     .0
     .run_mobile_plugin_async("scanQrCode", serde_json::json!({}))
-    .await
+    .with_timeout(plugin_timeout_secs("scanQrCode"), "scanQrCode").await?
     .map_err(|e| e.to_string())
 }
 
@@ -550,6 +587,6 @@ pub async fn download_and_install_apk(
         "userAgent": user_agent,
       }),
     )
-    .await
+    .with_timeout(plugin_timeout_secs("downloadAndInstallApk"), "downloadAndInstallApk").await?
     .map_err(|e| e.to_string())
 }

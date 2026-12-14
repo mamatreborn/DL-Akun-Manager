@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.view.Gravity
@@ -162,6 +163,10 @@ class BrowserActivity : AppCompatActivity() {
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         allowFileAccess = false
         allowContentAccess = false
+        // v0.6.8-ID: Safe Browsing eksplisit (peringatan situs berbahaya).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          safeBrowsingEnabled = true
+        }
         mediaPlaybackRequiresUserGesture = false
       }
       webViewClient = object : WebViewClient() {
@@ -169,6 +174,10 @@ class BrowserActivity : AppCompatActivity() {
           val scheme = request.url.scheme?.lowercase() ?: ""
           return if (scheme == "http" || scheme == "https") {
             false // tetap di WebView ini
+          } else if (scheme in setOf("intent", "file", "content", "javascript", "data", "blob")) {
+            // v0.6.8-ID: skema berbahaya tidak diteruskan ke aplikasi lain —
+            // halaman jahat tidak boleh memicu intent/komponen sembarangan.
+            true
           } else {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
             true

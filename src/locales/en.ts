@@ -1243,4 +1243,9 @@ export const english = {
   "Catatan perubahan v{0}": "Changelog v{0}",
   "Kode sumber, rilis, dan laporan masalah tersedia di GitHub pengembang.": "Source code, releases, and issue reports are available on the developer's GitHub.",
   "Pembaruan tersedia: v{0} — buka Pengaturan > Tentang untuk melihat catatan perubahan.": "Update available: v{0} — open Settings > About to see the changelog.",
+  "Hari ini": "Today",
+  "Kemarin": "Yesterday",
+  "Tampilkan pesan lama ({0})": "Show older messages ({0})",
+  "Perintah yang sama masih berjalan, tunggu sebentar.": "The same command is still running, please wait.",
+  "Perintah kehabisan waktu ({0} dtk) — periksa koneksi lalu coba lagi.": "Command timed out ({0}s) — check your connection and try again.",
 } as const;

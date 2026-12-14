@@ -1034,6 +1034,8 @@ function ensureXiaodouQrLifecycle(
     return;
   }
   xiaodouQrPollTimer = window.setInterval(async () => {
+    // v0.6.8-ID: jangan polling saat aplikasi di latar (hemat baterai).
+    if (document.hidden) return;
     if (
       xiaodouQrPollingInflight ||
       !xiaodouQrState ||
@@ -2186,6 +2188,14 @@ function modalOverlayClass(): string {
   return shouldAnimateModal ? "inline-modal animate-in" : "inline-modal";
 }
 const groupDrafts: Record<string, string> = {};
+// v0.6.8-ID: batas jumlah pesan grup yang dirender per grup (tombol
+// "Tampilkan pesan lama" menaikkannya) — render semua pesan tiap snapshot
+// membuat grup ramai terasa freeze di HP.
+const GROUP_RENDER_PAGE = 60;
+const groupVisibleLimits: Record<string, number> = {};
+// v0.6.8-ID: cache HTML markdown pesan grup per id pesan; hanya pesan yang
+// isinya berubah (streaming) yang di-parse ulang.
+const groupMsgHtmlCache = new Map<string, { key: string; html: string }>();
 const groupAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
 const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
@@ -2292,7 +2302,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.7";
+const DL_APP_VERSION = "0.6.8";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -4073,6 +4083,64 @@ function shouldShowChatTimeDivider(prevMs: number | null, currMs: number): boole
   );
 }
 
+// v0.6.8-ID: pemisah tanggal ala WhatsApp untuk obrolan grup:
+// "Hari ini" / "Kemarin" / "12 Des 2026".
+const ID_MONTHS_SHORT = [
+  "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+  "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+];
+function formatGroupDateSeparator(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((todayStart - targetStart) / 86_400_000);
+  if (diffDays === 0) return t("Hari ini");
+  if (diffDays === 1) return t("Kemarin");
+  return `${d.getDate()} ${ID_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function isSameLocalDay(aMs: number, bMs: number): boolean {
+  const a = new Date(aMs);
+  const b = new Date(bMs);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+// v0.6.8-ID: jam kecil HH:MM di pojok kanan bawah bubble grup (ala WhatsApp).
+// Pesan lama tanpa waktu valid (0/kosong) tidak diberi jam karangan.
+function groupBubbleTimeHtml(createdAtMs: number): string {
+  if (!createdAtMs || !Number.isFinite(createdAtMs) || createdAtMs <= 0) return "";
+  return `<span class="group-bubble-time">${formatShortTime(createdAtMs)}</span>`;
+}
+
+function simpleStringHash(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i += 1) {
+    h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+  }
+  return `${text.length}:${h}`;
+}
+
+// v0.6.8-ID: render markdown pesan grup dengan cache per pesan.
+function renderGroupMessageTextCached(
+  msgId: string,
+  content: string,
+  memberAliases: string[],
+  aliasesSig: string
+): string {
+  const key = `${aliasesSig}|${simpleStringHash(content)}`;
+  const hit = groupMsgHtmlCache.get(msgId);
+  if (hit && hit.key === key) return hit.html;
+  const html = renderMessageTextWithMentions(content, memberAliases);
+  if (groupMsgHtmlCache.size > 600) groupMsgHtmlCache.clear();
+  groupMsgHtmlCache.set(msgId, { key, html });
+  return html;
+}
+
 function renderUserAvatarHtml(): string {
   return `<div class="chat-user-avatar" aria-hidden="true">${ICON_ME}</div>`;
 }
@@ -5060,6 +5128,25 @@ async function setModal(next: ModalMode): Promise<void> {
 
 let navSwitchGen = 0;
 
+// v0.6.8-ID: batas waktu per command — invoke yang hang tidak lagi membuat
+// tombol mati selamanya; setelah timeout tampil error dan tombol hidup lagi
+// (finally tetap jalan). Operasi backend yang terlanjur jalan tidak dibatalkan,
+// hasilnya tetap masuk lewat event snapshot berikutnya.
+function commandTimeoutMs(cmd: string): number {
+  if (cmd === "send_group_message") return 60_000;
+  if (
+    cmd === "switch_account" ||
+    cmd === "select_group_chat" ||
+    cmd === "select_provider"
+  ) {
+    return 30_000;
+  }
+  if (cmd === "sync_group_message_reply" || cmd === "retry_group_message") {
+    return 120_000;
+  }
+  return 90_000;
+}
+
 async function callCommand(
   cmd: string,
   args: Record<string, unknown> = {},
@@ -5080,7 +5167,11 @@ async function callCommand(
       restoreScrollPosition();
     }
     try {
-      const nextSnap = await invoke<ManagerSnapshot>(cmd, args);
+      const nextSnap = await invokeWithTimeout<ManagerSnapshot>(
+        cmd,
+        args,
+        commandTimeoutMs(cmd)
+      );
       if (myGen !== navSwitchGen) return true;
       snapshot = nextSnap;
       syncViewModeFromSnapshot(snapshot);
@@ -5101,7 +5192,11 @@ async function callCommand(
   if (isGroupSendCmd) {
     saveScrollPosition();
     try {
-      snapshot = await invoke<ManagerSnapshot>(cmd, args);
+      snapshot = await invokeWithTimeout<ManagerSnapshot>(
+        cmd,
+        args,
+        commandTimeoutMs(cmd)
+      );
       syncViewModeFromSnapshot(snapshot);
       return true;
     } catch (err) {
@@ -5115,7 +5210,12 @@ async function callCommand(
     }
   }
   // v0.6.5-ID: hanya command yang sama yang ditahan; command lain tetap jalan.
-  if (inflightCommands.has(cmd)) return false;
+  // v0.6.8-ID: penolakan duplikat kini memberi umpan balik, bukan diam saja
+  // (sebelumnya terasa seperti tombol tidak merespons).
+  if (inflightCommands.has(cmd)) {
+    showInlineNotice(t("Perintah yang sama masih berjalan, tunggu sebentar."));
+    return false;
+  }
   inflightCommands.add(cmd);
   busy = true;
   saveScrollPosition();
@@ -5128,7 +5228,11 @@ async function callCommand(
     restoreScrollPosition();
   }
   try {
-    snapshot = await invoke<ManagerSnapshot>(cmd, args);
+    snapshot = await invokeWithTimeout<ManagerSnapshot>(
+      cmd,
+      args,
+      commandTimeoutMs(cmd)
+    );
     syncViewModeFromSnapshot(snapshot);
     return true;
   } catch (err) {
@@ -6005,14 +6109,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <span class="setting-label">${tHtml("Catatan perubahan v{0}", escapeHtml(displayVersion))}</span>
           </div>
           <ul class="about-changelog">
-            <li>Tab Browser baru di bilah bawah HP (ikon globe, di antara Pesan dan Kontak) — halamannya tetap dibuka di dalam aplikasi (WebView sendiri, bukan Chrome/Safari).</li>
-            <li>Bilah alamat: ketik URL atau kata kunci — kata kunci dicari di Google.</li>
-            <li>Browser di dalam aplikasi punya tombol kembali/maju/muat ulang, bilah alamat, dan tombol tutup; di Android unduhan masuk ke folder Download.</li>
-            <li>Tautan cepat (Google, Muse, GitHub) + 8 riwayat terakhir yang bisa dihapus.</li>
-            <li>Widget Muse di obrolan grup tidak lagi tampil sebagai teks mentah — ada tombol lompat ke chat langsung.</li>
-            <li>Boot tidak lagi blank bila backend tidak membalas: timeout 10 detik + layar error dengan tombol Coba lagi.</li>
-            <li>Tombol tidak lagi diam-diam mati saat satu perintah lambat; pencarian chat di-debounce 150 ms.</li>
-            <li>File data (accounts.json) kini disimpan sebagai JSON compact, menyusut ~30–40%.</li>
+            <li>Grup Multi AI lebih ringan: render digabung per frame saat streaming, markdown pesan di-cache, dan pesan dirender 60 terakhir dulu dengan tombol "Tampilkan pesan lama".</li>
+            <li>Semua perintah dan panggilan plugin kini berbatas waktu — tombol tidak lagi mati selamanya saat backend macet; perintah duplikat memberi pemberitahuan, bukan diam.</li>
+            <li>Jam ala WhatsApp di grup: HH:MM kecil di pojok bubble + pemisah tanggal Hari ini/Kemarin/tanggal.</li>
+            <li>Hemat baterai: polling berhenti saat aplikasi di latar; refresh proxy ditunda setelah boot.</li>
+            <li>Keamanan: file data berizin 0600 di desktop, Safe Browsing WebView Android aktif, skema berbahaya tidak diteruskan dari browser dalam aplikasi.</li>
+            <li>Ukuran/kecepatan: profil Cargo dioptimalkan (LTO tipis di release, opt-level 1 di debug yang dipasang di HP).</li>
+            <li>Browser tetap di dalam aplikasi (WebView sendiri) dengan tombol kembali/maju/muat ulang dan bilah alamat.</li>
+            <li>Impor cadangan .dlam bisa dipilih di HP dan deskripsinya tampil sebelum dekripsi.</li>
           </ul>
         </div>
         <div class="sync-ops-row">
@@ -10229,18 +10333,27 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
     activeGroup.members.some((m) => sameAccountKey(m, t))
   );
+  // v0.6.8-ID: status anggota dihitung sekali jalan (bukan pindai semua pesan
+  // untuk tiap anggota di tiap render).
+  const needsAuthMemberKeys = new Set<string>();
+  const busyMemberKeys = new Set<string>();
+  for (const msg of activeGroup.messages) {
+    if (!msg.sender) continue;
+    const k = `${msg.sender.providerId}:${msg.sender.uuid}`;
+    if (msg.status === "needs_auth") needsAuthMemberKeys.add(k);
+    if (
+      msg.status === "queued" ||
+      msg.status === "sending" ||
+      msg.status === "streaming"
+    ) {
+      busyMemberKeys.add(k);
+    }
+  }
   const memberEntries = activeGroup.members.map((m) => {
     const meta = resolveMemberMeta(state, m);
-    const isNeedsAuth = activeGroup.messages.some(
-      (msg) =>
-        msg.status === "needs_auth" && msg.sender && sameAccountKey(msg.sender, m)
-    );
-    const isBusy = activeGroup.messages.some(
-      (msg) =>
-        (msg.status === "queued" || msg.status === "sending" || msg.status === "streaming") &&
-        msg.sender &&
-        sameAccountKey(msg.sender, m)
-    );
+    const memberKeyStr = `${m.providerId}:${m.uuid}`;
+    const isNeedsAuth = needsAuthMemberKeys.has(memberKeyStr);
+    const isBusy = busyMemberKeys.has(memberKeyStr);
     const hasBinding = !meta.isExternal && Boolean(
       (activeGroup.threadBindings ?? []).some((tb) => sameAccountKey(tb.member, m))
     );
@@ -10326,13 +10439,33 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const canPinRound = Boolean(getLatestRoundCompletedReplies(state, activeGroup));
 
   const groupQ = groupSearchQuery.trim().toLowerCase();
-  const visibleGroupMessages = groupQ
+  const matchedGroupMessages = groupQ
     ? activeGroup.messages.filter(
         (m) =>
           m.content.toLowerCase().includes(groupQ) ||
           (m.senderName ?? "").toLowerCase().includes(groupQ)
       )
     : activeGroup.messages;
+  // v0.6.8-ID: render hanya pesan terakhir (default 60) supaya membuka grup
+  // dan streaming tidak me-render ulang ratusan bubble; pencarian tetap
+  // menampilkan semua hasil cocok. Tombol "Tampilkan pesan lama" membuka
+  // halaman berikutnya.
+  const groupRenderLimit = groupQ
+    ? matchedGroupMessages.length
+    : (groupVisibleLimits[activeGroup.id] ?? GROUP_RENDER_PAGE);
+  const hiddenOlderCount = Math.max(
+    0,
+    matchedGroupMessages.length - groupRenderLimit
+  );
+  const visibleGroupMessages =
+    hiddenOlderCount > 0
+      ? matchedGroupMessages.slice(-groupRenderLimit)
+      : matchedGroupMessages;
+  const memberAliasesSig = simpleStringHash(memberAliases.join("\u0001"));
+  const showOlderHtml =
+    hiddenOlderCount > 0
+      ? `<div class="group-show-older-wrap"><button class="group-show-older-btn" type="button" data-group-show-older="${escapeHtml(activeGroup.id)}">${tHtml("Tampilkan pesan lama ({0})", hiddenOlderCount)}</button></div>`
+      : "";
 
   let prevGroupMsgMs: number | null = null;
   const msgsHtml =
@@ -10350,12 +10483,22 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             <div class="group-empty-desc">${tHtml("Tidak ada hasil untuk “{0}”.", escapeHtml(groupSearchQuery))}</div>
           </div>
         `
-        : visibleGroupMessages
+        : showOlderHtml +
+          visibleGroupMessages
             .map((msg: GroupChatMessage) => {
-            const showTimeDivider = shouldShowChatTimeDivider(prevGroupMsgMs, msg.createdAtMs);
-            prevGroupMsgMs = msg.createdAtMs;
-            const timeDividerHtml = showTimeDivider
-              ? `<div class="chat-time-divider"><span>${escapeHtml(formatChatDividerTime(msg.createdAtMs))}</span></div>`
+            // v0.6.8-ID: pemisah tanggal ala WhatsApp (Hari ini/Kemarin/
+            // tanggal) saat hari berganti; jam per pesan ada di bubble.
+            const hasValidTime =
+              Boolean(msg.createdAtMs) &&
+              Number.isFinite(msg.createdAtMs) &&
+              msg.createdAtMs > 0;
+            const showDateSeparator =
+              hasValidTime &&
+              (prevGroupMsgMs === null ||
+                !isSameLocalDay(prevGroupMsgMs, msg.createdAtMs));
+            if (hasValidTime) prevGroupMsgMs = msg.createdAtMs;
+            const timeDividerHtml = showDateSeparator
+              ? `<div class="chat-time-divider group-date-separator"><span>${escapeHtml(formatGroupDateSeparator(msg.createdAtMs))}</span></div>`
               : "";
             if (msg.role === "user") {
               const targetSummary =
@@ -10376,7 +10519,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   : "";
               const userMediaHtml = renderMessageMediaHtml(msg.media ?? []);
               const userTextHtml = msg.content.trim()
-                ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>`
+                ? `<div class="group-msg-text md-rendered">${renderGroupMessageTextCached(msg.id, msg.content, memberAliases, memberAliasesSig)}</div>`
                 : !userMediaHtml
                   ? `<div class="group-msg-text md-rendered"></div>`
                   : "";
@@ -10388,6 +10531,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       ${targetSummary}
                       ${userTextHtml}
                       ${userMediaHtml}
+                      ${groupBubbleTimeHtml(msg.createdAtMs)}
                       <div class="group-save-ctx-wrap">
                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Salin pesan")}" aria-label="${tHtml("Salin pesan")}" type="button">${ICON_COPY}</button>
                         <button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan ke catatan")}" aria-label="${tHtml("Simpan ke catatan")}" type="button">${ICON_NOTEBOOK_SM}</button>
@@ -10453,7 +10597,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 : "";
             const bodyContent =
               displayGroupContent.trim() || mediaHtml
-                ? `${displayGroupContent.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(displayGroupContent, memberAliases)}</div>` : ""}${mediaHtml}${widgetJumpHtml}`
+                ? `${displayGroupContent.trim() ? `<div class="group-msg-text md-rendered">${renderGroupMessageTextCached(msg.id, displayGroupContent, memberAliases, memberAliasesSig)}</div>` : ""}${mediaHtml}${widgetJumpHtml}`
                 : hasNoteActions
                   ? ""
                   : msg.status === "queued"
@@ -10562,6 +10706,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                     ${noteActionsHtml}
                     ${groupApprovalCard}
                     ${authCard}
+                    ${groupBubbleTimeHtml(msg.createdAtMs)}
                     ${pinHoverAction}
                   </div>
                 </div>
@@ -11883,6 +12028,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  // v0.6.8-ID: tampilkan pesan grup yang lebih lama, posisi scroll dijaga
+  // supaya pesan yang sedang dibaca tidak melompat.
+  document.querySelectorAll<HTMLButtonElement>("[data-group-show-older]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = btn.dataset.groupShowOlder;
+      if (!gid) return;
+      const container = document.querySelector<HTMLElement>(
+        `.group-messages[data-chat-scroll-key="group:${CSS.escape(gid)}"]`
+      );
+      const prevHeight = container?.scrollHeight ?? 0;
+      const prevTop = container?.scrollTop ?? 0;
+      groupVisibleLimits[gid] =
+        (groupVisibleLimits[gid] ?? GROUP_RENDER_PAGE) + GROUP_RENDER_PAGE;
+      render();
+      const next = document.querySelector<HTMLElement>(
+        `.group-messages[data-chat-scroll-key="group:${CSS.escape(gid)}"]`
+      );
+      if (next) {
+        next.scrollTop = prevTop + (next.scrollHeight - prevHeight);
+      }
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-retry-msg-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (modal.kind !== "none" || !state.activeGroupId) return;
@@ -11905,12 +12073,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     delete groupApprovalInputDrafts[msgId];
     if (inp) inp.value = "";
     try {
-      snapshot = await invoke<ManagerSnapshot>("resolve_group_approval", {
-        groupId: state.activeGroupId,
-        msgId,
-        decision,
-        inputText: inputText != null ? inputText : null,
-      });
+      snapshot = await invokeWithTimeout<ManagerSnapshot>(
+        "resolve_group_approval",
+        {
+          groupId: state.activeGroupId,
+          msgId,
+          decision,
+          inputText: inputText != null ? inputText : null,
+        },
+        60_000
+      );
       rerenderPreservingScroll();
     } catch (err) {
       showInlineNotice(String(err));
@@ -18025,7 +18197,10 @@ async function invokeWithTimeout<T>(
           () =>
             reject(
               new Error(
-                `Perintah ${cmd} kehabisan waktu (${Math.round(timeoutMs / 1000)} dtk)`
+                t(
+                  "Perintah kehabisan waktu ({0} dtk) — periksa koneksi lalu coba lagi.",
+                  Math.round(timeoutMs / 1000)
+                )
               )
             ),
           timeoutMs
@@ -18051,6 +18226,18 @@ function renderBootError(err: unknown): void {
     </div>`;
   document.querySelector("#boot-retry-btn")?.addEventListener("click", () => {
     window.location.reload();
+  });
+}
+
+let snapshotRenderScheduled = false;
+function scheduleSnapshotRender(): void {
+  if (snapshotRenderScheduled) return;
+  snapshotRenderScheduled = true;
+  saveScrollPosition();
+  requestAnimationFrame(() => {
+    snapshotRenderScheduled = false;
+    render();
+    restoreScrollPosition();
   });
 }
 
@@ -18086,15 +18273,17 @@ async function bootstrap(): Promise<void> {
       }
       return;
     }
-    saveScrollPosition();
     snapshot = nextSnapshot;
     syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
     syncViewModeFromSnapshot(snapshot);
     if (snapshot.activeAccount || !snapshot.switchingAccount) {
       optimisticSwitching = null;
     }
-    render();
-    restoreScrollPosition();
+    // v0.6.8-ID: gabungkan render snapshot — saat banyak anggota streaming,
+    // event bisa datang puluhan kali per detik dan tiap event sebelumnya
+    // me-render ulang seluruh layar (penyebab freeze grup). Kini maksimal
+    // satu render per frame; snapshot terbaru yang dipakai.
+    scheduleSnapshotRender();
   });
 
   await listen<DownloadNoticeEvent>("download-event", (event) => {
@@ -18442,11 +18631,19 @@ async function bootstrap(): Promise<void> {
   };
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
-  void refreshProxyHealth(snapshot.selectedProviderId);
+  // v0.6.8-ID: refresh kesehatan proxy ditunda sesaat setelah boot agar tidak
+  // berebut CPU/jaringan dengan render pertama.
+  const bootProviderId = snapshot.selectedProviderId;
+  setTimeout(() => {
+    void refreshProxyHealth(bootProviderId);
+  }, 2500);
   setTimeout(() => {
     void runCheckForUpdates(true);
   }, 3000);
   window.setInterval(() => {
+    // v0.6.8-ID: cek pembaruan berkala dilewati saat di latar; saat aplikasi
+    // kembali fokus/terlihat, handler focus/visibilitychange yang mengecek.
+    if (document.hidden) return;
     void maybeAutoCheckForUpdates();
   }, 30 * 60 * 1000);
   window.addEventListener("focus", () => {
@@ -18524,6 +18721,8 @@ function startImStatusPolling(targetModal: Extract<ModalMode, { kind: "settings"
       return;
     }
     if (modal.tab !== "integrations") return;
+    // v0.6.8-ID: jangan polling saat aplikasi di latar (hemat baterai).
+    if (document.hidden) return;
     if (imStatusPollInflight) return;
     imStatusPollInflight = true;
     void invoke<ImChannelRuntimeStatus[]>("get_im_channel_statuses")

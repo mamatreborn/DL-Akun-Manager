@@ -1551,7 +1551,9 @@ pub async fn send_and_stream_reply_with_meta(
       Ok(Some(Ok(Message::Text(t)))) => {
         last_activity = Instant::now();
         if trace {
-          eprintln!("[cue-trace] ws-in: {}", &t[..t.len().min(500)]);
+          // v0.6.8-ID: potong per char — slice byte bisa panic bila byte 500
+          // bukan batas char UTF-8.
+          eprintln!("[cue-trace] ws-in: {}", t.chars().take(500).collect::<String>());
         }
         if t == "2" {
           let _ = ws.send(Message::Text("3".into())).await;

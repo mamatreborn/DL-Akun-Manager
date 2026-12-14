@@ -45,6 +45,17 @@ use uuid::Uuid;
 
 pub const APP_TITLE: &str = "DL Akun Manager";
 const MAX_GROUP_MEMBERS: usize = 30;
+// v0.6.8-ID: batas pesan tersimpan per grup (120 pesan terakhir). Sebelumnya
+// hanya jalur kirim + load yang memangkas; jalur relay/komandan/watcher bisa
+// melewatinya dan membesarkan store + snapshot streaming.
+const GROUP_MESSAGE_CAP: usize = 120;
+
+fn cap_group_messages(messages: &mut Vec<GroupChatMessage>) {
+  if messages.len() > GROUP_MESSAGE_CAP {
+    let excess = messages.len() - GROUP_MESSAGE_CAP;
+    messages.drain(..excess);
+  }
+}
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
 #[cfg_attr(not(desktop), allow(dead_code))]
@@ -24801,11 +24812,7 @@ impl SessionManager {
           jobs.push((offset, member_key, reply_msg_id, stage_label, auto_ch));
         }
 
-        let msgs = &mut locked.store.group_chats[g_idx].messages;
-        if msgs.len() > 120 {
-          let excess = msgs.len() - 120;
-          msgs.drain(..excess);
-        }
+        cap_group_messages(&mut locked.store.group_chats[g_idx].messages);
 
         save_store_atomic(&locked.store_path, &locked.store)?;
         (
@@ -25412,6 +25419,9 @@ impl SessionManager {
       } else {
         None
       };
+      // v0.6.8-ID: pangkas riwayat grup di jalur update juga (relay/komandan/
+      // watcher menambah pesan tanpa lewat jalur kirim).
+      cap_group_messages(&mut g.messages);
       if persist {
         let _ = save_store_atomic(&locked.store_path, &locked.store);
         if status == GroupReplyStatus::Done {

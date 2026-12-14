@@ -2415,6 +2415,22 @@ pub fn save_store_atomic(path: &Path, store: &AccountsStoreFile) -> Result<(), S
   let tmp_path = path.with_file_name(tmp_name);
 
   {
+    // v0.6.8-ID: accounts.json berisi kredensial (api key, kata sandi sync,
+    // token) — buat file sementara dengan izin 0600 di unix supaya tidak bisa
+    // dibaca pengguna lain di mesin yang sama. Di Android/iOS sandbox aplikasi
+    // sudah privat; mode ini tidak mengubah perilaku di sana.
+    #[cfg(unix)]
+    let mut file = {
+      use std::os::unix::fs::OpenOptionsExt;
+      fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp_path)
+        .map_err(|e| format!("Gagal membuat file konfigurasi sementara: {e}"))?
+    };
+    #[cfg(not(unix))]
     let mut file = File::create(&tmp_path).map_err(|e| format!("Gagal membuat file konfigurasi sementara: {e}"))?;
     file
       .write_all(&bytes)

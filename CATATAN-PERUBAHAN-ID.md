@@ -1,6 +1,48 @@
-# Catatan Perubahan — DL Akun Manager v0.6.7-ID
+# Catatan Perubahan — DL Akun Manager v0.6.8-ID
 
-Basis: v0.6.6-ID-fix2. Versi naik ke **0.6.7** (`package.json`, `tauri.conf.json`, `Cargo.toml`). Hanya yang Vivi minta yang diubah — browser kini tetap di dalam aplikasi. Tidak ada fitur baru lain.
+Basis: v0.6.7-ID-fix4. Versi naik ke **0.6.8** (`package.json`, `tauri.conf.json`, `Cargo.toml`, `DL_APP_VERSION`). Empat permintaan Vivi: perbaiki crash/freeze grup Multi AI + loading lama + tombol tidak responsif; optimalkan kecepatan buka, RAM/baterai, ukuran APK; perkuat keamanan login/session + perbarui library usang; waktu ala WhatsApp di chat grup Multi AI. Tidak ada fitur yang dihapus; mekanisme login/cookie, ganti akun, dan kompatibilitas cadangan `.dlam`/`.maam` tidak diubah.
+
+## v0.6.8-ID — grup lebih ringan, timeout di mana-mana, jam ala WhatsApp
+
+### 1. Freeze/crash grup, loading lama, tombol tidak responsif
+- Penyebab freeze utama ditemukan: saat banyak anggota streaming bersamaan, event snapshot bisa datang puluhan kali per detik dan **tiap event me-render ulang seluruh layar** (termasuk markdown semua pesan). Kini render snapshot digabung: maksimal satu render per frame (`requestAnimationFrame` + dirty flag), snapshot terbaru yang dipakai.
+- HTML markdown pesan grup kini di-cache per pesan — hanya pesan yang isinya berubah (sedang streaming) yang di-parse ulang.
+- Daftar pesan grup dirender 60 pesan terakhir dulu; tombol **"Tampilkan pesan lama (n)"** membuka 60 berikutnya tanpa membuat posisi scroll melompat. Pencarian grup tetap menampilkan semua hasil cocok.
+- Status anggota (sibuk/perlu login ulang) dihitung sekali jalan, bukan memindai semua pesan untuk tiap anggota di tiap render.
+- **Timeout untuk semua perintah**: navigasi/ganti akun 30 dtk, kirim pesan grup 60 dtk, sinkron/coba lagi balasan 120 dtk, perintah lain 90 dtk, persetujuan grup 60 dtk. Invoke yang hang tidak lagi membuat tombol Kirim/tombol lain mati selamanya — setelah timeout tampil pesan error berbahasa Indonesia dan tombol hidup lagi. Operasi backend yang terlanjur jalan tidak dibatalkan; hasilnya tetap masuk lewat snapshot berikutnya.
+- Perintah yang sama yang masih berjalan dan diketuk lagi kini memberi pemberitahuan "Perintah yang sama masih berjalan, tunggu sebentar." — sebelumnya ditolak diam-diam sehingga terasa seperti tombol tidak merespons.
+- **Timeout panggilan plugin mobile (Rust)**: semua 19 metode plugin kini berbatas waktu (export cookie 20 dtk — ini di jalur grup; fetch/HTTP 75 dtk; buka sesi 60 dtk; simpan ke Unduhan 120 dtk; QR 300 dtk; login web 600 dtk; unduh+pasang APK 900 dtk; lain-lain 30 dtk). Sebelumnya tidak ada satu pun timeout di sisi Rust, jadi thread UI native yang macet bisa membuat turn grup menggantung tanpa batas.
+- Riwayat grup dipangkas ke 120 pesan terakhir juga di jalur update (relay/komandan/watcher menambah pesan tanpa lewat jalur kirim). Koreksi catatan lama: batas grup sebenarnya **120**, bukan 80 — angka 80 adalah batas chat langsung.
+- Perbaikan crash kecil: log trace Cue memotong teks per char (sebelumnya slice byte bisa panic di batas UTF-8).
+
+### 2. Kecepatan buka, RAM/baterai, ukuran APK
+- Profil Cargo release: `lto = "thin"`, `codegen-units = 1`, `opt-level = "s"` — binari release lebih kecil dan cepat (LTO tipis memberi sebagian besar manfaat LTO penuh dengan waktu build CI jauh lebih singkat). `panic` sengaja **tidak** diubah ke `abort` (pemulihan mutex-poison v0.6.5 butuh unwind).
+- Profil Cargo dev: `opt-level = 1` — APK debug adalah yang benar-benar dipasang di HP, jadi kode Rust kini teroptimasi ringan (lebih cepat, `.so` lebih kecil daripada tanpa optimasi) dengan tambahan waktu build CI yang masih wajar. Konsekuensi: build Actions bisa sedikit lebih lama.
+- Polling berhenti saat aplikasi di latar: poll QR Xiaodou (2 dtk), poll status IM (2 dtk), dan cek pembaruan berkala (30 mnt) kini dilewati saat `document.hidden` — hemat baterai; saat aplikasi kembali terlihat/fokus, pengecekan berjalan lagi seperti sebelumnya.
+- Refresh kesehatan proxy ditunda 2,5 dtk setelah boot agar tidak berebut CPU/jaringan dengan render pertama (cek pembaruan sudah ditunda 3 dtk sejak sebelumnya, pre-warm 3 dtk).
+- Build frontend dikunci eksplisit: minify aktif, tanpa sourcemap, tanpa laporan gzip. `pdfjs-dist` ternyata **sudah** lazy-load (chunk terpisah ±501 kB, tidak membebani buka aplikasi) — tidak diubah.
+- Tidak ada dependensi npm/Rust yang jelas tak terpakai (semua terverifikasi dipakai), jadi tidak ada yang dihapus. Angka RAM/baterai/ukuran APK sebelum-sesudah tetap harus diukur dari artifact Actions + HP; tidak ada klaim angka di sini.
+
+### 3. Keamanan login/session + library
+- File data `accounts.json` (berisi api key, kata sandi sync, token) kini dibuat dengan izin **0600** di unix — tidak lagi bisa dibaca pengguna lain di mesin yang sama (desktop). Di HP sandbox aplikasi sudah privat.
+- Safe Browsing WebView Android diaktifkan eksplisit (browser dalam aplikasi + webview akun); akses file/content WebView memang sudah mati sejak sebelumnya.
+- Browser dalam aplikasi tidak lagi meneruskan skema berbahaya ke aplikasi lain (`intent:`, `file:`, `content:`, `javascript:`, `data:`, `blob:` di Android; `file:`/`javascript:`/`data:`/`blob:` di iOS) — tautan `tel:`/`mailto:` dan deep link aplikasi lain tetap bekerja.
+- Log respons persetujuan Muse tidak lagi men-dump isi respons (hanya status HTTP).
+- Library npm diperiksa (`npm outdated`): `@tauri-apps/api` 2.12.5 adalah versi 2.12.x terakhir (2.12.6 tidak ada untuk paket api) sehingga sudah selaras dengan CLI/Rust 2.12.6; `pdfjs-dist` 6.5.438 terbaru; TypeScript 5.9.3 dan Vite 6.4.6 adalah yang terbaru di jalur mayornya (TypeScript 7/Vite 8 adalah lompatan mayor yang belum teruji — tidak diambil). `npm audit` tidak bisa dijalankan dari lingkungan build ini (endpoint ditolak), jadi status kerentanan npm belum terverifikasi.
+- Library Rust/Android **tidak** dinaikkan membabi buta: Tauri tetap dipin `=2.12.6`, dan menaikkan rand/base64/sha2/serde_yaml (deprecated upstream) atau AndroidX tanpa bisa mengompilasi lokal berisiko mematahkan build CI + jalur kripto/sync. Daftar kandidatnya dicatat untuk dinaikkan satu per satu dengan pengujian. `Cargo.lock` yang basi (versi aplikasi masih 0.6.1) diselaraskan ke 0.6.8; versi dependensi di lock akan ditulis ulang Cargo saat build CI.
+- Cleartext HTTP **sengaja tetap diizinkan**: dibutuhkan sinkronisasi LAN, endpoint API kustom `http://` (mis. Ollama lokal), dan membuka situs `http://` di browser dalam aplikasi. Mempersempitnya akan mematahkan fitur-fitur itu.
+
+### 4. Waktu ala WhatsApp di grup Multi AI
+- Tiap bubble grup (pesan sendiri dan balasan anggota) kini menampilkan jam kecil **HH:MM** (24 jam) di pojok kanan bawah bubble. Waktu memakai `createdAtMs` yang memang sudah tersimpan; pesan lama tanpa waktu valid tidak diberi jam karangan.
+- Pemisah tanggal ala WhatsApp saat hari berganti: **Hari ini** / **Kemarin** / mis. **12 Des 2026**. Pemisah waktu 5-menitan yang lama di grup digantikan pemisah tanggal ini; chat langsung tidak diubah tampilannya.
+
+### Yang TIDAK diubah / ditunda (butuh pengujian atau keputusan terpisah)
+- Emit snapshot penuh per potongan streaming di Rust (clone seluruh store) — perbaikan besar berikutnya adalah emit delta per pesan; rilis ini menggabung render di frontend dan memangkas riwayat, tapi biaya clone snapshot di Rust masih ada.
+- Tulis store (fsync) masih di dalam lock global dan lampiran masih di-decode di dalam lock saat kirim grup — memindahkannya keluar lock menyentuh banyak jalur dan butuh pengujian native.
+- Enkripsi `accounts.json` saat diam (at-rest) dan redaksi rahasia dari snapshot frontend: belum dikerjakan — formulir editor anggota API/WebDAV masih membaca nilai tersimpan dari snapshot, jadi redaksi sepihak akan mengosongkan isian saat menyimpan. Perlu desain khusus (flag "terisi" + jalur simpan yang tidak menimpa).
+- Minify/R8 release Android tidak bisa diatur dari repo: `src-tauri/gen/android` dibuat di CI dari template Tauri dan tidak di-commit, jadi pengaturan release-nya adalah bawaan template. Mengendalikannya berarti meng-commit folder generate itu atau mem-patch-nya di CI.
+- Kenaikan library Rust (rand, base64, sha2, serde_yaml→pengganti, tokio-tungstenite) dan AndroidX (core-ktx, activity-ktx, browser, zxing lama): dicatat sebagai kandidat, dinaikkan satu per satu dengan build CI sebagai bukti.
+- Verifikasi: `npm run build` (tsc + vite) lolos lokal. Rust/Kotlin/Swift/Android/iOS **belum terkompilasi lokal** (tidak ada cargo/java di mesin ini) — GitHub Actions adalah pemeriksaan native yang sebenarnya, lalu tes di HP.
 
 ## v0.6.7-ID-fix4 — impor .dlam tidak bisa + batas atas browser
 

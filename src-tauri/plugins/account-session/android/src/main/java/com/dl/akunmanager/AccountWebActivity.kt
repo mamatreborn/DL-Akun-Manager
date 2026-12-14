@@ -2195,6 +2195,10 @@ class AccountWebActivity : AppCompatActivity() {
                 javaScriptCanOpenWindowsAutomatically = false
                 allowFileAccess = false
                 allowContentAccess = false
+                // v0.6.8-ID: Safe Browsing eksplisit (peringatan situs berbahaya).
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
                 mediaPlaybackRequiresUserGesture = false
                 useWideViewPort = true
                 loadWithOverviewMode = true

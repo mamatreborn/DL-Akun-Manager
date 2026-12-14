@@ -106,6 +106,9 @@ final class BrowserViewController: UIViewController, WKNavigationDelegate, UITex
     }
     if scheme == "http" || scheme == "https" {
       decisionHandler(.allow)
+    } else if ["file", "javascript", "data", "blob"].contains(scheme) {
+      // v0.6.8-ID: skema berbahaya tidak diteruskan ke aplikasi lain.
+      decisionHandler(.cancel)
     } else {
       UIApplication.shared.open(url, options: [:], completionHandler: nil)
       decisionHandler(.cancel)

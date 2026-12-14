@@ -3876,6 +3876,41 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* v0.6.8-ID: jam kecil HH:MM di pojok kanan bawah bubble grup (ala WhatsApp) */
+.group-bubble-time {
+  display: block;
+  text-align: right;
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.group-bubble.user .group-bubble-time {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* v0.6.8-ID: tombol memuat pesan grup yang lebih lama */
+.group-show-older-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 2px 0 6px;
+}
+
+.group-show-older-btn {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 14px;
+  cursor: pointer;
+}
+
 .group-status-pill {
   font-size: 10.5px;
   font-weight: 600;

@@ -1351,8 +1351,9 @@ impl MuseNoiseConn {
       .await
     {
       Ok((status, val)) if (200..300).contains(&status) => val,
-      Ok((status, val)) => {
-        eprintln!("[muse-approval] GET /approvals HTTP {}: {}", status, val);
+      Ok((status, _val)) => {
+        // v0.6.8-ID: jangan dump isi respons persetujuan ke log.
+        eprintln!("[muse-approval] GET /approvals HTTP {}", status);
         return Vec::new();
       }
       Err(err) => {
