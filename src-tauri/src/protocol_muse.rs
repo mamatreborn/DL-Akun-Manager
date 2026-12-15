@@ -2146,8 +2146,8 @@ fn push_daemon_candidate_from_path_with_fallback(
   let kind = if inferred == "file" {
     match hinted_type.map(|s| s.to_ascii_lowercase()).as_deref() {
       Some("image") | Some("media") => "image",
-      Some("video") => "video",
-      Some("audio") => "audio",
+      Some("video") | Some("video_file") => "video",
+      Some("audio") | Some("audio_file") => "audio",
       _ => inferred,
     }
   } else {
@@ -2549,7 +2549,14 @@ fn collect_muse_media_recursive(
         .or_else(|| non_empty_json_str(map.get("uri")))
         .or_else(|| non_empty_json_str(map.get("file_url")))
         .or_else(|| non_empty_json_str(map.get("download_url")))
-        .or_else(|| non_empty_json_str(map.get("media_url")));
+        .or_else(|| non_empty_json_str(map.get("media_url")))
+        .or_else(|| non_empty_json_str(map.get("asset_url")))
+        .or_else(|| non_empty_json_str(map.get("video_url")))
+        .or_else(|| non_empty_json_str(map.get("audio_url")))
+        .or_else(|| non_empty_json_str(map.get("source_url")))
+        .or_else(|| non_empty_json_str(map.get("content_url")))
+        .or_else(|| non_empty_json_str(map.get("stream_url")))
+        .or_else(|| non_empty_json_str(map.get("playback_url")));
 
       let path_field = non_empty_json_str(
         map
@@ -2560,7 +2567,16 @@ fn collect_muse_media_recursive(
           .or_else(|| map.get("relative_path"))
           .or_else(|| map.get("image_path"))
           .or_else(|| map.get("media_path"))
-          .or_else(|| map.get("output_path")),
+          .or_else(|| map.get("output_path"))
+          .or_else(|| map.get("sandbox_path"))
+          .or_else(|| map.get("workspace_path"))
+          .or_else(|| map.get("asset_path"))
+          .or_else(|| map.get("storage_path"))
+          .or_else(|| map.get("blob_path"))
+          .or_else(|| map.get("source_path"))
+          .or_else(|| map.get("video_path"))
+          .or_else(|| map.get("audio_path"))
+          .or_else(|| map.get("document_path")),
       )
       .or(variant_path);
 
@@ -2626,6 +2642,7 @@ fn collect_muse_media_recursive(
             let has_media_type = matches!(
               ptype.as_str(),
               "image" | "image_url" | "video" | "audio" | "file" | "file_ref" | "attachment" | "artifact" | "media"
+                | "presentation" | "file_presentation" | "video_file" | "audio_file" | "document" | "asset" | "media_file"
             ) || map.get("image_url").is_some();
             let looks_download = u.to_ascii_lowercase().contains("/download")
               || u.to_ascii_lowercase().contains("download=1")
@@ -2633,9 +2650,9 @@ fn collect_muse_media_recursive(
             if has_media_type || inferred != "file" || looks_download {
               let kind = if inferred == "file" && (ptype.starts_with("image") || map.get("image_url").is_some()) {
                 "image"
-              } else if inferred == "file" && ptype == "video" {
+              } else if inferred == "file" && (ptype == "video" || ptype == "video_file") {
                 "video"
-              } else if inferred == "file" && ptype == "audio" {
+              } else if inferred == "file" && (ptype == "audio" || ptype == "audio_file") {
                 "audio"
               } else {
                 inferred
@@ -2666,6 +2683,7 @@ fn collect_muse_media_recursive(
           let is_media_ref = matches!(
             ptype.as_str(),
             "image" | "video" | "audio" | "file" | "file_ref" | "attachment" | "artifact" | "media"
+              | "presentation" | "file_presentation" | "video_file" | "audio_file" | "document" | "asset" | "media_file"
           ) || inferred != "file"
             || map.get("image_path").is_some()
             || map.get("media_path").is_some()
@@ -2746,6 +2764,17 @@ fn collect_muse_media_recursive(
         "attachment",
         "file",
         "image",
+        "presentation",
+        "presentations",
+        "video",
+        "videos",
+        "audio",
+        "document",
+        "documents",
+        "asset",
+        "assets",
+        "source",
+        "preview",
         "data",
         "message",
         "delta",
@@ -2974,6 +3003,11 @@ async fn resolve_muse_media_candidates(
               size_bytes: Some(bytes.len() as u64),
             });
           }
+        } else if cand.fallback_http_url.is_none() {
+          eprintln!(
+            "[muse-media] daemon path {} kind={} fetch gagal dan tidak ada fallback URL — media dilewati",
+            path, cand.kind
+          );
         } else if let Some(ref fallback_url) = cand.fallback_http_url {
           let fallback_mime = cand
             .mime_type
@@ -3157,6 +3191,45 @@ fn extract_current_turn_history_media_candidates(
   out
 }
 
+fn reply_text_hints_media(reply_text: &str) -> bool {
+  let low = reply_text.to_ascii_lowercase();
+  [
+    "video", "gambar", "foto", "audio", "suara", "file", "lampiran",
+    "berikut", "kukirim", "terlampir", "unduh", "mp4", "mp3", "png", "jpg",
+  ]
+  .iter()
+  .any(|hint| low.contains(hint))
+}
+
+async fn fetch_history_media_candidates(
+  conn: &mut MuseNoiseConn,
+  state: &MuseStreamState,
+  limit: u32,
+) -> Vec<MuseMediaCandidate> {
+  let endpoint = format!("/chat/history?limit={limit}");
+  match conn
+    .unary_json(SERVICE_DAEMON, "GET", &endpoint, &[], Duration::from_secs(8))
+    .await
+  {
+    Ok((st, val)) if (200..300).contains(&st) => {
+      extract_current_turn_history_media_candidates(
+        &val,
+        &state.sent_node_id,
+        &state.seen_message_ids,
+        &state.reply_text,
+      )
+    }
+    Ok((st, _)) => {
+      eprintln!("[muse-media] /chat/history fallback HTTP {}", st);
+      Vec::new()
+    }
+    Err(err) => {
+      eprintln!("[muse-media] /chat/history fallback err: {}", err);
+      Vec::new()
+    }
+  }
+}
+
 async fn finalize_muse_reply_media(
   conn: &mut MuseNoiseConn,
   client: &reqwest::Client,
@@ -3176,33 +3249,33 @@ async fn finalize_muse_reply_media(
       state.media.push(item);
     }
   }
-  match conn
-    .unary_json(SERVICE_DAEMON, "GET", "/chat/history?limit=15", &[], Duration::from_secs(8))
-    .await
-  {
-    Ok((st, val)) if (200..300).contains(&st) => {
-      let hist_cands = extract_current_turn_history_media_candidates(
-        &val,
-        &state.sent_node_id,
-        &state.seen_message_ids,
-        &state.reply_text,
-      );
-      let cand_count = hist_cands.len();
-      if !hist_cands.is_empty() {
-        resolve_muse_media_candidates(conn, client, cookie_header, hist_cands, state).await;
-      }
-      eprintln!(
-        "[muse-media] /chat/history fallback candidates={} resolved_media={}",
-        cand_count,
-        state.media.len()
-      );
+  let hist_cands = fetch_history_media_candidates(conn, state, 15).await;
+  let cand_count = hist_cands.len();
+  if !hist_cands.is_empty() {
+    resolve_muse_media_candidates(conn, client, cookie_header, hist_cands, state).await;
+  }
+  eprintln!(
+    "[muse-media] /chat/history fallback candidates={} resolved_media={}",
+    cand_count,
+    state.media.len()
+  );
+  // Event presentasi media (mis. video hasil generate) kadang masuk riwayat
+  // beberapa detik setelah teks balasan selesai. Bila belum ada media sama
+  // sekali tetapi teksnya mengisyaratkan media, tunggu sebentar lalu cek
+  // riwayat sekali lagi dengan jendela lebih besar. Balasan teks biasa
+  // tanpa isyarat media tidak diperlambat.
+  if state.media.is_empty() && reply_text_hints_media(&state.reply_text) {
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let retry_cands = fetch_history_media_candidates(conn, state, 30).await;
+    let retry_count = retry_cands.len();
+    if !retry_cands.is_empty() {
+      resolve_muse_media_candidates(conn, client, cookie_header, retry_cands, state).await;
     }
-    Ok((st, _)) => {
-      eprintln!("[muse-media] /chat/history fallback HTTP {}", st);
-    }
-    Err(err) => {
-      eprintln!("[muse-media] /chat/history fallback err: {}", err);
-    }
+    eprintln!(
+      "[muse-media] /chat/history retry candidates={} resolved_media={}",
+      retry_count,
+      state.media.len()
+    );
   }
   state.reply_text = strip_muse_sandbox_markdown_placeholders(&state.reply_text);
 }
@@ -4872,5 +4945,30 @@ mod tests {
     // Duplicate identical agent.status must NOT trigger status_sig_changed
     let same_sig = (Some("root".to_string()), "waiting_for_subagents".to_string(), 1);
     assert_eq!(state.last_status_sig.as_ref(), Some(&same_sig));
+  }
+
+  #[test]
+  fn video_presentation_resource_and_media_hint() {
+    // Bentuk event presentasi video hasil generate (sejajar tes gambar di atas).
+    let grant_url = "https://vm.metaaivm.com/media/raw/workspace/clay-hantu.mp4?media_grant=abc.def";
+    let ev = serde_json::json!({
+      "event": "delta.presentation",
+      "payload": {
+        "presentation": {
+          "kind": "video_file",
+          "video_path": "workspace/clay-hantu.mp4",
+          "mime_type": "video/mp4",
+          "variants": { "original": grant_url }
+        }
+      }
+    });
+    let cands = collect_muse_media_candidates(&ev);
+    assert_eq!(cands.len(), 1);
+    assert_eq!(cands[0].kind, "video");
+    assert!(matches!(cands[0].source, MuseMediaSource::DaemonPath(ref p) if p == "workspace/clay-hantu.mp4"));
+    assert_eq!(cands[0].fallback_http_url.as_deref(), Some(grant_url));
+
+    assert!(reply_text_hints_media("Ini videonya, kukirim ulang."));
+    assert!(!reply_text_hints_media("Siap, sudah kupahami."));
   }
 }

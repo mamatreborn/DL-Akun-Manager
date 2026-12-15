@@ -89,6 +89,8 @@ type AccountDraft = {
   proxyTestResult?: ProxyTestResult | null;
   confirmClear?: boolean;
   lightweightChat?: boolean;
+  wireguardDraft?: string;
+  wireguardSaving?: boolean;
 };
 
 const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
@@ -271,6 +273,15 @@ type ModalMode =
     }
   | { kind: "delete-group"; group: GroupChatRecord }
   | { kind: "notes-mobile"; query: string }
+  | {
+      kind: "scheduled-prompts";
+      promptDraft: string;
+      targetDraft: string;
+      timeDraft: string;
+      repeatDraft: "once" | "daily" | "weekly";
+      weekdayDraft: number;
+      error?: string;
+    }
   | {
       kind: "note-editor";
       noteId: string | null;
@@ -5404,6 +5415,172 @@ function formatGroupPickerHint(
   return t("Gabungkan akun web dengan agen API dan CLI ({0}/30 dipilih).", selectedCount);
 }
 
+
+// === Prompt Terjadwal (v0.6.9-ID) ===
+// Jadwal disimpan lokal di perangkat (localStorage). Mesin penjadwal berjalan
+// di frontend: cek tiap 20 detik + sekali saat aplikasi dibuka. Bila aplikasi
+// tertutup saat jadwal lewat, prompt dikirim sekali saat aplikasi dibuka lagi
+// (catch-up), lalu jadwal berikutnya dihitung dari waktu sekarang.
+type ScheduledPromptRepeat = "once" | "daily" | "weekly";
+interface ScheduledPrompt {
+  id: string;
+  prompt: string;
+  targetType: "group" | "direct";
+  groupId?: string;
+  providerId?: string;
+  uuid?: string;
+  targetLabel: string;
+  time: string; // "HH:MM"
+  repeat: ScheduledPromptRepeat;
+  weekday: number; // 0=Minggu .. 6=Sabtu, untuk weekly
+  enabled: boolean;
+  nextRunAt: number; // ms epoch
+  lastRunAt?: number;
+  lastError?: string;
+}
+
+const SCHEDULED_PROMPTS_STORAGE_KEY = "dl.scheduled_prompts.v1";
+const SCHEDULED_WEEKDAY_LABELS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+
+function loadScheduledPrompts(): ScheduledPrompt[] {
+  try {
+    const raw = localStorage.getItem(SCHEDULED_PROMPTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ScheduledPrompt =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as ScheduledPrompt).id === "string" &&
+        typeof (item as ScheduledPrompt).prompt === "string" &&
+        typeof (item as ScheduledPrompt).time === "string"
+    );
+  } catch {
+    return [];
+  }
+}
+
+let scheduledPrompts: ScheduledPrompt[] = loadScheduledPrompts();
+const scheduledPromptRunningIds = new Set<string>();
+
+function saveScheduledPrompts(): void {
+  try {
+    localStorage.setItem(SCHEDULED_PROMPTS_STORAGE_KEY, JSON.stringify(scheduledPrompts));
+  } catch {
+    // Abaikan: penyimpanan penuh/diblokir tidak boleh menjatuhkan aplikasi.
+  }
+}
+
+function computeNextRunAt(
+  time: string,
+  repeat: ScheduledPromptRepeat,
+  weekday: number,
+  fromMs: number
+): number {
+  const [hhRaw, mmRaw] = time.split(":");
+  const hh = Math.min(23, Math.max(0, Number(hhRaw) || 0));
+  const mm = Math.min(59, Math.max(0, Number(mmRaw) || 0));
+  const candidate = new Date(fromMs);
+  candidate.setHours(hh, mm, 0, 0);
+  if (repeat === "weekly") {
+    // Maju hari demi hari sampai hari terpilih pada jam itu masih di depan.
+    for (let i = 0; i < 8; i += 1) {
+      if (candidate.getDay() === weekday && candidate.getTime() > fromMs) break;
+      candidate.setDate(candidate.getDate() + 1);
+    }
+  } else if (candidate.getTime() <= fromMs) {
+    candidate.setDate(candidate.getDate() + 1);
+  }
+  return candidate.getTime();
+}
+
+function scheduledRepeatLabel(item: ScheduledPrompt): string {
+  if (item.repeat === "daily") return t("Setiap hari");
+  if (item.repeat === "weekly")
+    return t("Setiap {0}", t(SCHEDULED_WEEKDAY_LABELS[item.weekday] ?? "Minggu"));
+  return t("Sekali");
+}
+
+function formatScheduledDateTime(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function sendScheduledPrompt(item: ScheduledPrompt): Promise<void> {
+  if (item.targetType === "group") {
+    if (!item.groupId) throw new Error(t("Grup tujuan tidak ditemukan"));
+    const ok = await callCommand("send_group_message", {
+      groupId: item.groupId,
+      content: item.prompt,
+      targetMembers: null,
+      autoChannels: null,
+    });
+    if (!ok) throw new Error(t("Gagal mengirim ke grup"));
+  } else {
+    if (!item.providerId || !item.uuid) throw new Error(t("Akun tujuan tidak ditemukan"));
+    snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+      providerId: item.providerId,
+      uuid: item.uuid,
+      content: item.prompt,
+    });
+  }
+}
+
+// Kirim satu jadwal. manual=true untuk tombol "Kirim sekarang" (tidak mengubah
+// jadwal berikutnya). Kegagalan tidak mematikan jadwal berulang.
+async function fireScheduledPrompt(item: ScheduledPrompt, manual: boolean): Promise<void> {
+  if (scheduledPromptRunningIds.has(item.id)) return;
+  scheduledPromptRunningIds.add(item.id);
+  const now = Date.now();
+  try {
+    await sendScheduledPrompt(item);
+    item.lastRunAt = now;
+    item.lastError = undefined;
+    showInlineNotice(t("Prompt terjadwal terkirim ke {0}", item.targetLabel));
+  } catch (err) {
+    item.lastError = String(err);
+    console.warn("[prompt-terjadwal] gagal mengirim", item.id, err);
+    showInlineNotice(t("Prompt terjadwal gagal terkirim ke {0}: {1}", item.targetLabel, String(err)));
+  } finally {
+    scheduledPromptRunningIds.delete(item.id);
+    if (!manual) {
+      if (item.repeat === "once") {
+        item.enabled = false;
+      } else {
+        item.nextRunAt = computeNextRunAt(item.time, item.repeat, item.weekday, Date.now());
+      }
+    }
+    saveScheduledPrompts();
+    render();
+  }
+}
+
+function tickScheduledPrompts(): void {
+  if (!snapshot) return; // tunggu aplikasi selesai dimuat; catch-up jalan sesudahnya
+  const now = Date.now();
+  for (const item of scheduledPrompts) {
+    if (item.enabled && item.nextRunAt > 0 && item.nextRunAt <= now) {
+      void fireScheduledPrompt(item, false);
+    }
+  }
+}
+
+function openScheduledPromptsModal(preferGroupId?: string | null): void {
+  if (modal.kind !== "none") return;
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  void setModal({
+    kind: "scheduled-prompts",
+    promptDraft: "",
+    targetDraft: preferGroupId ? `group:${preferGroupId}` : "",
+    timeDraft: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    repeatDraft: "daily",
+    weekdayDraft: now.getDay(),
+  });
+}
+
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   const platform = state.platform;
   if (modal.kind === "none") return "";
@@ -6300,6 +6477,17 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
+          ${!creating ? `
+          <div class="cookie-import-section">
+            <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
+            ${currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Koneksi akun ini melewati tunnel dan mengalahkan proxy biasa.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; tunnel berjalan di dalam aplikasi khusus akun ini, tanpa VPN sistem.")}</div>`}
+            <textarea id="modal-wireguard-input" class="modal-textarea compact-cookie-textarea" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.2.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820&#10;AllowedIPs = 0.0.0.0/0" spellcheck="false" ${saving || modal.wireguardSaving ? "disabled" : ""}>${escapeHtml(modal.wireguardDraft ?? "")}</textarea>
+            <div class="cookie-import-actions">
+              <span class="modal-hint">${tHtml("Hanya TCP yang diteruskan; DNS diselesaikan lewat tunnel.")}</span>
+              ${currentAcc?.wireguardConfig ? `<button id="modal-wireguard-remove-btn" class="btn danger-outline mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("Hapus WireGuard")}</button>` : ""}
+              <button id="modal-wireguard-save-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${modal.wireguardSaving ? t("Menyimpan...") : t("Impor / Simpan WireGuard")}</button>
+            </div>
+          </div>` : ""}
           <div class="cookie-import-section">
             <label class="modal-desc" for="modal-cookie-import-input">${creating ? t("Impor Cookie (opsional; tempel dari browser yang sudah masuk)") : t("Impor Cookie (tempel dari browser yang sudah masuk)")}</label>
             <textarea id="modal-cookie-import-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("Tempel header Cookie (a=1; b=2), cookies.txt Netscape, atau JSON hasil ekspor...")}" ${saving ? "disabled" : ""}>${escapeHtml(modal.cookieDraft ?? "")}</textarea>
@@ -7197,6 +7385,101 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${tModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(tModal.error))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("Selesai")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "scheduled-prompts") {
+    const sp = modal;
+    const groupOptions = state.groupChats
+      .map(
+        (g) =>
+          `<option value="group:${escapeHtml(g.id)}" ${sp.targetDraft === `group:${g.id}` ? "selected" : ""}>${escapeHtml(t("Grup: {0}", g.name))}</option>`
+      )
+      .join("");
+    const directOptions = state.accounts
+      .map((acc) => {
+        const value = `direct:${acc.providerId}:${acc.uuid}`;
+        const label = `${localizeAccountAlias(acc.alias) || acc.uuid} (${acc.providerId})`;
+        return `<option value="${escapeHtml(value)}" ${sp.targetDraft === value ? "selected" : ""}>${escapeHtml(t("Akun: {0}", label))}</option>`;
+      })
+      .join("");
+    const weekdayOptions = SCHEDULED_WEEKDAY_LABELS.map(
+      (label, idx) =>
+        `<option value="${idx}" ${sp.weekdayDraft === idx ? "selected" : ""}>${tHtml(label)}</option>`
+    ).join("");
+    const listHtml =
+      scheduledPrompts.length === 0
+        ? `<div class="modal-hint">${tHtml("Belum ada prompt terjadwal")}</div>`
+        : scheduledPrompts
+            .map((item) => {
+              const running = scheduledPromptRunningIds.has(item.id);
+              return `
+                  <div class="tpl-item sched-item ${item.enabled ? "" : "is-disabled"}">
+                    <div class="tpl-item-main">
+                      <div class="tpl-item-head">
+                        <span class="tpl-title">${escapeHtml(item.time)} · ${escapeHtml(scheduledRepeatLabel(item))}</span>
+                        <span class="wx-chat-time">${item.enabled ? escapeHtml(t("Berikutnya {0}", formatScheduledDateTime(item.nextRunAt))) : tHtml("Nonaktif")}</span>
+                      </div>
+                      <div class="tpl-preview">${escapeHtml(item.prompt.replace(/\s+/g, " ").trim().slice(0, 120))}</div>
+                      <div class="sched-item-meta">${escapeHtml(t("Tujuan: {0}", item.targetLabel))}${item.lastRunAt ? ` · ${escapeHtml(t("Terakhir terkirim {0}", formatScheduledDateTime(item.lastRunAt)))}` : ""}${item.lastError ? ` · <span class="sched-item-error">${escapeHtml(t("Gagal: {0}", item.lastError))}</span>` : ""}</div>
+                      <div class="sched-item-ops">
+                        <button class="mini-btn" type="button" data-sched-toggle="${escapeHtml(item.id)}">${item.enabled ? tHtml("Nonaktifkan") : tHtml("Aktifkan")}</button>
+                        <button class="mini-btn" type="button" data-sched-send-now="${escapeHtml(item.id)}" ${running ? "disabled" : ""}>${running ? tHtml("Mengirim…") : tHtml("Kirim sekarang")}</button>
+                        <button class="mini-btn danger" type="button" data-sched-delete="${escapeHtml(item.id)}">${tHtml("Hapus")}</button>
+                      </div>
+                    </div>
+                  </div>
+                `;
+            })
+            .join("");
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="ext-form-head">
+            <div class="modal-title">${tHtml("⏰ Prompt Terjadwal ({0})", scheduledPrompts.filter((item) => item.enabled).length)}</div>
+          </div>
+          <div class="modal-hint">${tHtml("Jadwal berjalan saat aplikasi terbuka; bila aplikasi tertutup, prompt dikirim sekali saat aplikasi dibuka lagi.")}</div>
+          <div class="tpl-list">${listHtml}</div>
+          <div class="sched-form">
+            <div class="sched-form-title">${tHtml("Tambah jadwal baru")}</div>
+            <textarea id="sched-prompt-input" class="modal-textarea" rows="3" maxlength="4000" placeholder="${tHtml("Isi prompt, mis.: Cek berita AI hari ini, ringkas 5 poin")}">${escapeHtml(sp.promptDraft)}</textarea>
+            <label class="sched-field">
+              <span>${tHtml("Kirim ke")}</span>
+              <select id="sched-target-select" class="modal-input">
+                <option value="" ${sp.targetDraft === "" ? "selected" : ""}>${tHtml("— Pilih grup atau akun —")}</option>
+                ${groupOptions}
+                ${directOptions}
+              </select>
+            </label>
+            <div class="sched-form-row">
+              <label class="sched-field">
+                <span>${tHtml("Jam")}</span>
+                <input id="sched-time-input" class="modal-input" type="time" value="${escapeHtml(sp.timeDraft)}" />
+              </label>
+              <label class="sched-field">
+                <span>${tHtml("Pengulangan")}</span>
+                <select id="sched-repeat-select" class="modal-input">
+                  <option value="once" ${sp.repeatDraft === "once" ? "selected" : ""}>${tHtml("Sekali")}</option>
+                  <option value="daily" ${sp.repeatDraft === "daily" ? "selected" : ""}>${tHtml("Harian")}</option>
+                  <option value="weekly" ${sp.repeatDraft === "weekly" ? "selected" : ""}>${tHtml("Mingguan")}</option>
+                </select>
+              </label>
+              ${
+                sp.repeatDraft === "weekly"
+                  ? `<label class="sched-field">
+                      <span>${tHtml("Hari")}</span>
+                      <select id="sched-weekday-select" class="modal-input">${weekdayOptions}</select>
+                    </label>`
+                  : ""
+              }
+            </div>
+            ${sp.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(sp.error)}</div>` : ""}
+            <button id="sched-add-btn" class="btn primary" type="button">${tHtml("Tambah jadwal")}</button>
+          </div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
           </div>
         </div>
       </div>
@@ -8490,6 +8773,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-sub">${tHtml("Catatan Markdown, kutipan balasan AI, dan sinkronisasi cloud")}</span>
             </span>
             <span class="me-cell-val">${(state.notes ?? []).length}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
+          <button id="open-scheduled-prompts-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">⏰</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Prompt Terjadwal")}</span>
+              <span class="me-cell-sub">${tHtml("Kirim prompt otomatis ke grup atau akun pada jam tertentu")}</span>
+            </span>
+            <span class="me-cell-val">${scheduledPrompts.filter((item) => item.enabled).length}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-prompt-templates-btn" class="me-cell" type="button">
@@ -10886,6 +11178,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 `
                 : `
                   <button id="group-new-topic-btn" class="btn" type="button">${tHtml("Topik baru")}</button>
+                  <button id="group-scheduled-btn" class="btn" type="button">${tHtml("⏰ Jadwal")}</button>
                   ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("Simpan kesimpulan")}</span></button>` : ""}
                   <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("Pengetahuan{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
                   <button id="group-edit-members-btn" class="btn" type="button">${tHtml("Ubah anggota")}</button>
@@ -10947,6 +11240,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("Batal")}</button>
                     </div>`
                   : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Hapus riwayat dan mulai percakapan baru untuk akun web")}">${tHtml("Topik baru")}</button>
+                     <button id="group-scheduled-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Prompt terjadwal untuk grup ini")}">${tHtml("⏰ Jadwal")}</button>
                      ${canPinRound ? `<button id="group-pin-round-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Simpan kesimpulan terbaru ke konteks bersama")}">${ICON_PIN}<span>${tHtml("Simpan kesimpulan")}</span></button>` : ""}`
               }
             </div>
@@ -15828,6 +16122,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
+          wireguardDraft: acc.wireguardConfig ?? "",
           lightweightChat: Boolean(acc.lightweightChat),
         });
       }
@@ -16618,6 +16913,55 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         document.querySelector("#modal-error-box")?.remove();
       }
     }
+  });
+
+  document.querySelector<HTMLTextAreaElement>("#modal-wireguard-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "rename") {
+      modal.wireguardDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    }
+  });
+
+  const saveWireguard = async (config: string | null) => {
+    const currentModal = modal;
+    if (currentModal.kind !== "rename" || currentModal.wireguardSaving) return;
+    currentModal.wireguardSaving = true;
+    currentModal.error = undefined;
+    render();
+    try {
+      const next = await invoke<ManagerSnapshot>("set_account_wireguard", {
+        providerId: currentModal.account.providerId,
+        uuid: currentModal.account.uuid,
+        config,
+      });
+      snapshot = next;
+      const acc = next.accounts.find(
+        (a) => a.providerId === currentModal.account.providerId && a.uuid === currentModal.account.uuid
+      );
+      if (acc) {
+        currentModal.account = acc;
+        currentModal.wireguardDraft = acc.wireguardConfig ?? "";
+      }
+    } catch (err) {
+      currentModal.error = String(err);
+    } finally {
+      currentModal.wireguardSaving = false;
+      if (modal === currentModal) render();
+    }
+  };
+
+  document.querySelector("#modal-wireguard-save-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "rename") return;
+    const config = (modal.wireguardDraft ?? "").trim();
+    if (!config) {
+      modal.error = t("Tempel isi file .conf WireGuard dulu");
+      render();
+      return;
+    }
+    void saveWireguard(config);
+  });
+
+  document.querySelector("#modal-wireguard-remove-btn")?.addEventListener("click", () => {
+    void saveWireguard(null);
   });
 
   document.querySelector("#modal-import-cookie-btn")?.addEventListener("click", async () => {
@@ -17578,6 +17922,134 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "none") return;
     void setModal({ kind: "notes-mobile", query: "" });
   });
+  document.querySelector("#open-scheduled-prompts-btn")?.addEventListener("click", () => {
+    openScheduledPromptsModal(null);
+  });
+  document.querySelector("#group-scheduled-btn")?.addEventListener("click", () => {
+    openScheduledPromptsModal(state.activeGroupId);
+  });
+  document.querySelector<HTMLTextAreaElement>("#sched-prompt-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "scheduled-prompts") {
+      modal.promptDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    }
+  });
+  document.querySelector<HTMLSelectElement>("#sched-target-select")?.addEventListener("change", (ev) => {
+    if (modal.kind === "scheduled-prompts") {
+      modal.targetDraft = (ev.currentTarget as HTMLSelectElement).value;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#sched-time-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "scheduled-prompts") {
+      modal.timeDraft = (ev.currentTarget as HTMLInputElement).value;
+    }
+  });
+  document.querySelector<HTMLSelectElement>("#sched-repeat-select")?.addEventListener("change", (ev) => {
+    if (modal.kind === "scheduled-prompts") {
+      modal.repeatDraft = (ev.currentTarget as HTMLSelectElement).value as ScheduledPromptRepeat;
+      render();
+    }
+  });
+  document.querySelector<HTMLSelectElement>("#sched-weekday-select")?.addEventListener("change", (ev) => {
+    if (modal.kind === "scheduled-prompts") {
+      modal.weekdayDraft = Number((ev.currentTarget as HTMLSelectElement).value) || 0;
+    }
+  });
+  document.querySelector("#sched-add-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "scheduled-prompts") return;
+    const prompt = modal.promptDraft.trim();
+    const target = modal.targetDraft;
+    const time = modal.timeDraft;
+    if (!prompt) {
+      modal.error = t("Isi prompt tidak boleh kosong");
+      render();
+      return;
+    }
+    if (!target) {
+      modal.error = t("Pilih grup atau akun tujuan dulu");
+      render();
+      return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(time)) {
+      modal.error = t("Jam tidak valid");
+      render();
+      return;
+    }
+    let item: ScheduledPrompt;
+    if (target.startsWith("group:")) {
+      const groupId = target.slice("group:".length);
+      const group = state.groupChats.find((g) => g.id === groupId);
+      if (!group) {
+        modal.error = t("Grup tujuan tidak ditemukan");
+        render();
+        return;
+      }
+      item = {
+        id: `sched-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        prompt,
+        targetType: "group",
+        groupId,
+        targetLabel: t("Grup {0}", group.name),
+        time,
+        repeat: modal.repeatDraft,
+        weekday: modal.weekdayDraft,
+        enabled: true,
+        nextRunAt: computeNextRunAt(time, modal.repeatDraft, modal.weekdayDraft, Date.now()),
+      };
+    } else {
+      const [, providerId, uuid] = target.split(":");
+      const acc = state.accounts.find((a) => a.providerId === providerId && a.uuid === uuid);
+      if (!acc) {
+        modal.error = t("Akun tujuan tidak ditemukan");
+        render();
+        return;
+      }
+      item = {
+        id: `sched-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        prompt,
+        targetType: "direct",
+        providerId,
+        uuid,
+        targetLabel: `${localizeAccountAlias(acc.alias) || acc.uuid} (${acc.providerId})`,
+        time,
+        repeat: modal.repeatDraft,
+        weekday: modal.weekdayDraft,
+        enabled: true,
+        nextRunAt: computeNextRunAt(time, modal.repeatDraft, modal.weekdayDraft, Date.now()),
+      };
+    }
+    scheduledPrompts = [...scheduledPrompts, item];
+    saveScheduledPrompts();
+    modal.promptDraft = "";
+    modal.error = undefined;
+    showInlineNotice(t("Jadwal ditambahkan: berikutnya {0}", formatScheduledDateTime(item.nextRunAt)));
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-sched-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = scheduledPrompts.find((entry) => entry.id === btn.dataset.schedToggle);
+      if (!item) return;
+      item.enabled = !item.enabled;
+      if (item.enabled && item.nextRunAt <= Date.now()) {
+        item.nextRunAt = computeNextRunAt(item.time, item.repeat, item.weekday, Date.now());
+      }
+      saveScheduledPrompts();
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-sched-delete]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      scheduledPrompts = scheduledPrompts.filter((entry) => entry.id !== btn.dataset.schedDelete);
+      saveScheduledPrompts();
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-sched-send-now]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = scheduledPrompts.find((entry) => entry.id === btn.dataset.schedSendNow);
+      if (item) void fireScheduledPrompt(item, true);
+    });
+  });
+
   document.querySelector("#notes-new-btn")?.addEventListener("click", () => {
     void setModal({
       kind: "note-editor",
@@ -18569,6 +19041,7 @@ async function bootstrap(): Promise<void> {
   await syncNativeLanguage();
   syncViewModeFromSnapshot(snapshot);
   if (isMobilePlatform(snapshot.platform)) {
+    const bootPlatform = snapshot.platform;
     const syncIosViewport = () => {
       const vv = window.visualViewport;
       if (!vv) return;
@@ -18582,11 +19055,15 @@ async function bootstrap(): Promise<void> {
       const keyboardVisible = hasEditableFocus && vv.height < window.innerHeight - 150;
       if (keyboardVisible) {
         document.documentElement.classList.add("ios-kb-open");
-        document.documentElement.style.setProperty("--ios-vv-height", `${Math.round(vv.height)}px`);
-        document.documentElement.style.setProperty(
-          "--ios-vv-top",
-          `${Math.max(0, Math.round(vv.offsetTop))}px`
-        );
+        // Android sudah adjustResize: jangan susutkan layout dua kali.
+        // Variabel visualViewport hanya untuk iOS.
+        if (bootPlatform === "ios") {
+          document.documentElement.style.setProperty("--ios-vv-height", `${Math.round(vv.height)}px`);
+          document.documentElement.style.setProperty(
+            "--ios-vv-top",
+            `${Math.max(0, Math.round(vv.offsetTop))}px`
+          );
+        }
       } else {
         document.documentElement.classList.remove("ios-kb-open");
         document.documentElement.style.removeProperty("--ios-vv-height");
@@ -18640,6 +19117,14 @@ async function bootstrap(): Promise<void> {
   setTimeout(() => {
     void runCheckForUpdates(true);
   }, 3000);
+  // Prompt Terjadwal: catch-up sesaat setelah aplikasi dibuka, lalu cek
+  // berkala tiap 20 detik selama aplikasi terbuka.
+  setTimeout(() => {
+    tickScheduledPrompts();
+  }, 1500);
+  window.setInterval(() => {
+    tickScheduledPrompts();
+  }, 20_000);
   window.setInterval(() => {
     // v0.6.8-ID: cek pembaruan berkala dilewati saat di latar; saat aplikasi
     // kembali fokus/terlihat, handler focus/visibilitychange yang mengecek.

@@ -6142,6 +6142,17 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
+    // WireGuard per akun mengalahkan proxy biasa/pool: bridge SOCKS5
+    // lokal userspace menjadi proxy efektif akun ini.
+    if let Some(wg_config) = account
+      .wireguard_config
+      .as_deref()
+      .map(str::trim)
+      .filter(|c| !c.is_empty())
+    {
+      let local_url = crate::wireguard_bridge::resolve_wireguard_socks(&account.uuid, wg_config)?;
+      return Ok(Some(local_url));
+    }
     if let Some(pool_id) = account.proxy_pool_id.as_deref() {
       if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
         Self::resolve_account_pool_route_candidates(
@@ -7224,6 +7235,7 @@ impl SessionManager {
         created_at_ms: now_ms(),
         auto_alias,
         proxy_url,
+        wireguard_config: None,
         proxy_via_relay: effective_via_relay,
         proxy_pool_id: clean_pool_id.clone(),
         proxy_pool_node_id: clean_pool_node_id.clone(),
@@ -7457,6 +7469,38 @@ impl SessionManager {
   }
 
   #[allow(clippy::too_many_arguments)]
+  pub async fn set_account_wireguard(
+    &self,
+    raw_provider: &str,
+    raw_uuid: &str,
+    raw_config: Option<&str>,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider)
+      .ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    let config = raw_config.map(str::trim).filter(|c| !c.is_empty());
+    if let Some(cfg_text) = config {
+      // Validasi penuh sebelum menyimpan; config rusak tidak disimpan.
+      crate::wireguard_bridge::parse_wireguard_config(cfg_text)
+        .map_err(|e| format!("Config WireGuard tidak valid: {e}"))?;
+    }
+    let mut locked = self.inner.lock().await;
+    let index = locked
+      .store
+      .accounts
+      .iter()
+      .position(|a| a.provider_id == provider_id && a.uuid == uuid)
+      .ok_or_else(|| "Tidak menemukan catatan akun yang cocok".to_string())?;
+    locked.store.accounts[index].wireguard_config = config.map(ToString::to_string);
+    save_store_atomic(&locked.store_path, &locked.store)?;
+    locked.notice = Some(if config.is_some() {
+      "WireGuard akun disimpan; koneksi akun ini melewati tunnel".to_string()
+    } else {
+      "WireGuard akun dihapus".to_string()
+    });
+    Ok(Self::snapshot_from_locked(&locked))
+  }
+
   pub async fn update_account_settings(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -31003,6 +31047,7 @@ mod tests {
       created_at_ms: 1,
       auto_alias: false,
       proxy_url: None,
+      wireguard_config: None,
       proxy_via_relay: false,
       proxy_pool_id: None,
       proxy_pool_node_id: None,

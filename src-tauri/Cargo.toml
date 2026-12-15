@@ -52,6 +52,9 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 if-addrs = "0.13"
 snow = "0.9"
 futures-util = "0.3"
+# WireGuard userspace per akun (murni Rust, tanpa C; aman untuk Android)
+boringtun = "0.6"
+smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp", "socket-dns"] }
 tauri-plugin-notification = "2.8.1"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

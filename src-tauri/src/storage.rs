@@ -535,6 +535,9 @@ pub struct AccountRecord {
   pub auto_alias: bool,
   #[serde(default)]
   pub proxy_url: Option<String>,
+  /// Isi file .conf WireGuard akun ini (userspace, per akun).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub wireguard_config: Option<String>,
   #[serde(default)]
   pub proxy_via_relay: bool,
   #[serde(default)]
@@ -1345,6 +1348,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       } else {
         false
       };
+      let wireguard_config = item_obj
+        .get("wireguardConfig")
+        .or_else(|| item_obj.get("wireguard_config"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
       let cue_agents = item_obj
         .get("cueAgents")
         .or_else(|| item_obj.get("cue_agents"))
@@ -1370,6 +1380,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         created_at_ms,
         auto_alias,
         proxy_url,
+        wireguard_config,
         proxy_via_relay,
         proxy_pool_id,
         proxy_pool_node_id,

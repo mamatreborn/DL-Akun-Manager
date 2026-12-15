@@ -14,6 +14,7 @@ mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
 mod proxy_bridge;
+mod wireguard_bridge;
 mod session_manager;
 mod singbox_sidecar;
 mod site_adapters;
@@ -121,6 +122,20 @@ async fn rename_account(
       proxy_via_relay,
     )
     .await
+}
+
+#[tauri::command]
+async fn set_account_wireguard(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  config: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman pengelola akun yang dapat mengubah config WireGuard".to_string());
+  }
+  mgr.set_account_wireguard(&provider_id, &uuid, config.as_deref()).await
 }
 
 #[tauri::command]
@@ -2534,6 +2549,7 @@ pub fn run() {
       select_provider,
       add_account,
       rename_account,
+      set_account_wireguard,
       test_account_proxy,
       update_relay_proxy_settings,
       fetch_subscription_nodes,

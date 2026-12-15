@@ -1918,7 +1918,7 @@ body,
   justify-content: stretch;
 }
 
-:root.ios-kb-open .mobile-shell .inline-modal.direct-fullscreen-overlay {
+:root[data-platform="ios"].ios-kb-open .mobile-shell .inline-modal.direct-fullscreen-overlay {
   top: var(--ios-vv-top, 0px);
   bottom: auto;
   height: var(--ios-vv-height, 100%);
@@ -9272,7 +9272,8 @@ body,
   overflow: hidden;
 }
 
-:root.ios-kb-open .wx-mobile {
+/* Hanya iOS: Android sudah adjustResize, menyusutkan lagi = celah di atas keyboard. */
+:root[data-platform="ios"].ios-kb-open .wx-mobile {
   top: var(--ios-vv-top, 0px);
   bottom: auto;
   height: var(--ios-vv-height, 100%);
@@ -9283,8 +9284,12 @@ body,
    keyboard ditutup) supaya daftar pesan tetap terlihat dan kolom input
    tidak memakan setengah layar. Baris input + tombol kirim tetap tampil. */
 :root.ios-kb-open .mobile-shell .group-composer {
-  padding: 6px 10px max(env(safe-area-inset-bottom, 0px), 6px);
+  /* Keyboard terbuka: pas di atas keyboard, tanpa ruang navbar tambahan. */
+  padding: 6px 10px 8px;
   gap: 0;
+}
+:root.ios-kb-open .wx-mobile .direct-fullscreen-overlay .group-composer {
+  padding-bottom: 8px;
 }
 :root.ios-kb-open .mobile-shell .group-composer .group-workflow-bar,
 :root.ios-kb-open .mobile-shell .group-composer .group-target-chips,
@@ -11577,4 +11582,46 @@ body.wx-col-resizing * {
 }
 .dl-chat-switch-item .dl-quick-dot {
   margin-left: auto;
+}
+
+/* === Prompt Terjadwal (v0.6.9-ID) === */
+.sched-item.is-disabled {
+  opacity: 0.55;
+}
+.sched-item-meta {
+  font-size: 12px;
+  opacity: 0.75;
+  margin-top: 4px;
+}
+.sched-item-error {
+  color: #dc2626;
+}
+.sched-item-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.sched-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border, rgba(0, 0, 0, 0.1));
+}
+.sched-form-title {
+  font-weight: 600;
+}
+.sched-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sched-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 120px;
+  font-size: 12.5px;
 }
