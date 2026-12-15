@@ -16,6 +16,7 @@ import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
@@ -106,6 +107,11 @@ internal object AccountSessionLanguage {
 class UiLanguageArgs {
     var language: String = ""
     var english: Boolean = false
+}
+
+@InvokeArg
+class StatusBarAppearanceArgs {
+    var dark: Boolean = false
 }
 
 @InvokeArg
@@ -246,6 +252,28 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
         AccountSessionLanguage.setLanguage(activity, language)
         invoke.resolve(JSObject())
+    }
+
+    @Command
+    fun setStatusBarAppearance(invoke: Invoke) {
+        val args = invoke.parseArgs(StatusBarAppearanceArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val window = activity.window
+                // Mode gelap: ikon status bar + navbar terang di latar gelap.
+                // Mode terang: ikon gelap di latar terang.
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !args.dark
+                controller.isAppearanceLightNavigationBars = !args.dark
+                @Suppress("DEPRECATION")
+                window.statusBarColor = if (args.dark) 0xFF0B0F14.toInt() else 0xFFF5F5F5.toInt()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = if (args.dark) 0xFF0B0F14.toInt() else 0xFFF5F5F5.toInt()
+            } catch (_: Exception) {
+                // Abaikan: tema web tetap berjalan walau status bar gagal diubah.
+            }
+            invoke.resolve(JSObject())
+        }
     }
 
     @Command

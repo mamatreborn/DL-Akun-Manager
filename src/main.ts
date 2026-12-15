@@ -781,7 +781,7 @@ function renderMessageMediaHtml(
           : `src="${safeUrl}"`;
         return `
           <div class="group-media-video-wrap">
-            <video class="group-media-video" ${srcAttr} controls preload="metadata"></video>
+            <video class="group-media-video" ${srcAttr} controls playsinline preload="metadata"></video>
             <div class="group-media-doc-ops">
               ${m.localPath ? `<button class="mini-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${tHtml("Simpan ke Unduhan")}</button>` : ""}
               ${!m.localPath && isSafeExternalHttpUrl(m.url) ? `<a class="mini-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${tHtml("Buka tautan")}</a>` : ""}
@@ -2302,7 +2302,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.8";
+const DL_APP_VERSION = "0.6.9";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";

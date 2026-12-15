@@ -1828,7 +1828,9 @@ body,
 }
 
 .mobile-shell .group-composer {
-  padding: 8px 10px max(env(safe-area-inset-bottom, 0px), 10px);
+  /* v0.6.9-ID: beri ruang dari navbar/gesture bar HP — di Android
+     safe-area-inset-bottom sering 0 sehingga tombol Kirim mepet/tertutup. */
+  padding: 8px 10px calc(env(safe-area-inset-bottom, 0px) + 22px);
   gap: 6px;
 }
 
@@ -9474,7 +9476,7 @@ body,
   border-top: 1px solid var(--wx-mob-divider);
   margin-left: calc(env(safe-area-inset-left, 0px) * -1);
   margin-right: calc(env(safe-area-inset-right, 0px) * -1);
-  padding: 5px calc(env(safe-area-inset-right, 0px) + 8px) calc(env(safe-area-inset-bottom, 0px) + 5px) calc(env(safe-area-inset-left, 0px) + 8px);
+  padding: 5px calc(env(safe-area-inset-right, 0px) + 8px) calc(env(safe-area-inset-bottom, 0px) + 16px) calc(env(safe-area-inset-left, 0px) + 8px);
 }
 
 .wx-mobile .mobile-nav-item {

@@ -233,6 +233,20 @@ pub async fn set_ui_language(app: &AppHandle, language: &str) -> Result<(), Stri
 }
 
 #[cfg(mobile)]
+pub async fn set_status_bar_appearance(app: &AppHandle, dark: bool) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "setStatusBarAppearance",
+      serde_json::json!({ "dark": dark }),
+    )
+    .with_timeout(plugin_timeout_secs("setStatusBarAppearance"), "setStatusBarAppearance").await?
+    .map(|_| ())
+    .map_err(|err| err.to_string())
+}
+
+#[cfg(mobile)]
 pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesResponse, String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge

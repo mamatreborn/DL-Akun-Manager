@@ -18896,7 +18896,12 @@ impl SessionManager {
       }
     }
     #[cfg(not(desktop))]
-    let _ = (app, mode);
+    {
+      let _ = mode;
+      // v0.6.9-ID: di HP, sesuaikan ikon status bar dengan tema — mode
+      // gelap memakai ikon terang supaya jam/baterai tetap terlihat.
+      let _ = crate::platform::mobile::set_status_bar_appearance(app, effective_dark).await;
+    }
     Ok(())
   }
 
@@ -26552,7 +26557,10 @@ impl SessionManager {
 
       if let Some((mime, bytes)) = Self::decode_data_url_bytes(&trimmed_url) {
         fetched_mime = Some(mime);
-        if bytes.len() <= 15 * 1024 * 1024 {
+        // v0.6.9-ID: video hasil generate sering >15 MB sebagai data URL;
+        // samakan batas cache dengan batas unduh HTTP (25 MB) supaya video
+        // tersimpan lokal dan bisa diputar langsung di grup.
+        if bytes.len() <= 25 * 1024 * 1024 {
           bytes_opt = Some(bytes);
         }
       } else if crate::protocol_client::is_safe_public_url(&trimmed_url, false)

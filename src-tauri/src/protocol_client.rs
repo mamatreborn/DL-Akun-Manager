@@ -409,7 +409,7 @@ pub fn is_provider_first_party_media_url(
     return false;
   };
   let domains: &[&str] = match provider_id.as_str() {
-    "muse" => &["muse.ai", "hatch.ai"],
+    "muse" => &["muse.ai", "hatch.ai", "metaaivm.com", "meta.ai"],
     "cue" => &["manus.im", "cue.ai", "cue.im"],
     "hark" => &["hark.com", "hark.ai"],
     "dot" => &["openai.com", "chatgpt.com", "oaiusercontent.com"],
