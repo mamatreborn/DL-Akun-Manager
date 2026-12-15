@@ -350,20 +350,15 @@ async fn run_engine(
     return;
   }
 
-  let mut tunn = match Tunn::new(
+  // boringtun 0.7: Tunn::new mengembalikan Tunn langsung (bukan Result).
+  let mut tunn = Tunn::new(
     StaticSecret::from(cfg.private_key),
     PublicKey::from(cfg.peer_public_key),
     cfg.preshared_key,
     cfg.persistent_keepalive.or(Some(25)),
     0,
     None,
-  ) {
-    Ok(t) => t,
-    Err(e) => {
-      eprintln!("[wireguard] gagal membuat tunnel: {e}");
-      return;
-    }
-  };
+  );
 
   let mut device = WgDevice {
     rx: VecDeque::new(),
@@ -878,8 +873,8 @@ PersistentKeepalive = 25
     let b_priv = StaticSecret::from([9u8; 32]);
     let a_pub = PublicKey::from(&a_priv);
     let b_pub = PublicKey::from(&b_priv);
-    let mut a = Tunn::new(a_priv, b_pub, None, None, 1, None).unwrap();
-    let mut b = Tunn::new(b_priv, a_pub, None, None, 2, None).unwrap();
+    let mut a = Tunn::new(a_priv, b_pub, None, None, 1, None);
+    let mut b = Tunn::new(b_priv, a_pub, None, None, 2, None);
     let mut buf = vec![0u8; 2048];
     let init = match a.encapsulate(&[], &mut buf) {
       TunnResult::WriteToNetwork(p) => p.to_vec(),
