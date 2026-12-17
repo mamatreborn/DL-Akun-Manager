@@ -157,6 +157,12 @@ class CloseSessionArgs {
 }
 
 @InvokeArg
+class AppLockStateArgs {
+    var enabled: Boolean = false
+    var autoLock: String = "open"
+}
+
+@InvokeArg
 class DeleteProfileArgs {
     var uuid: String = ""
 }
@@ -384,6 +390,13 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             act?.closeAndFinishFromManager(keepPage = previous != null && args.switchSeq > previous.switchSeq)
             invoke.resolve(JSObject())
         }
+    }
+
+    @Command
+    fun setAppLockState(invoke: Invoke) {
+        val args = invoke.parseArgs(AppLockStateArgs::class.java)
+        AppLockGate.update(activity, args.enabled, args.autoLock)
+        invoke.resolve(JSObject())
     }
 
     @Command

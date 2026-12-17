@@ -4859,6 +4859,11 @@ pub struct AccountHealthResult {
   pub quota_percent: Option<u8>,
   pub quota_text: Option<String>,
   pub quota_detail: Option<QuotaDetail>,
+  // IP keluar lewat jalur efektif akun (probe ipinfo/ipify yang sama
+  // dengan Uji proxy); None bila probe gagal — frontend mempertahankan
+  // IP terakhir yang diketahui.
+  pub exit_ip: Option<String>,
+  pub exit_location: Option<String>,
 }
 
 #[cfg(desktop)]
@@ -8708,6 +8713,8 @@ impl SessionManager {
       quota_percent: acc.quota_percent,
       quota_text: acc.quota_text.clone(),
       quota_detail: acc.quota_detail.clone(),
+      exit_ip: None,
+      exit_location: None,
     };
 
     let effective_proxy = match effective {
@@ -8728,17 +8735,28 @@ impl SessionManager {
       .as_ref()
       .map(|u| u.to_string())
       .unwrap_or_default();
-    let (route_ok, latency_ms, route_message) =
-      match platform::test_account_proxy(&entry_url, &probe_raw).await {
-        Ok(r) => (r.ok, Some(r.latency_ms), r.message),
-        Err(e) => (false, None, e),
-      };
+    // Probe jalur + IP keluar bersamaan lewat jalur efektif yang sama
+    // (WireGuard > pool > proxy > langsung, hasil resolve di atas).
+    let (route_res, exit_info) = tokio::join!(
+      platform::test_account_proxy(&entry_url, &probe_raw),
+      platform::probe_proxy_exit_ip(&probe_raw)
+    );
+    let (route_ok, latency_ms, route_message) = match route_res {
+      Ok(r) => (r.ok, Some(r.latency_ms), r.message),
+      Err(e) => (false, None, e),
+    };
+    let (exit_ip, exit_location) = match exit_info {
+      Some((ip, loc)) => (Some(ip), loc),
+      None => (None, None),
+    };
 
     if !route_ok {
       return Ok(AccountHealthResult {
         route_ok,
         latency_ms,
         route_message,
+        exit_ip,
+        exit_location,
         session_message: "Sesi tidak bisa dicek karena jalur jaringan tidak menjangkau server"
           .to_string(),
         ..base
@@ -8750,6 +8768,8 @@ impl SessionManager {
         route_ok,
         latency_ms,
         route_message,
+        exit_ip,
+        exit_location,
         session_message:
           "Situs kustom tidak punya cek sesi protokol; hanya jalur jaringan yang diuji"
             .to_string(),
@@ -8765,6 +8785,8 @@ impl SessionManager {
         route_ok,
         latency_ms,
         route_message,
+        exit_ip: exit_ip.clone(),
+        exit_location: exit_location.clone(),
         session_message:
           "Platform ini tidak mendukung cek sesi protokol; hanya jalur jaringan yang diuji"
             .to_string(),
@@ -8816,6 +8838,8 @@ impl SessionManager {
       route_ok,
       latency_ms,
       route_message,
+      exit_ip,
+      exit_location,
       session_state,
       session_message,
       quota_percent: fresh.as_ref().and_then(|a| a.quota_percent).or(base.quota_percent),

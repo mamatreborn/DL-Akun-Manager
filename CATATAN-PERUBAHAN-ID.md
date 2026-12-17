@@ -1,3 +1,23 @@
+# Catatan Perubahan — DL Akun Manager v0.7.0-ID
+
+## v0.7.0-ID — kunci PIN, notifikasi grup selesai, cek kesehatan akun
+
+- **Kunci aplikasi (PIN)**: PIN 4–6 digit, hash SHA-256 ber-salt 20.000 iterasi (`dl.app_lock.v1`), layar kunci menutupi seluruh UI sebelum isi terlihat (termasuk gerbang native Android agar chat personal tidak sempat tampil), kunci otomatis saat dibuka/1/5/15 menit tidak aktif/ke latar belakang, 5× salah jeda 30 detik persisten. Tanpa biometrik; kunci layar, bukan enkripsi data; lupa PIN = reset data.
+- **Notifikasi grup selesai**: satu ringkasan per putaran grup (semua mode), jeda verifikasi 3,5 detik agar estafet tidak memicu prematur, tanpa isi pesan; menggantikan notifikasi per anggota bila aktif; tidak tampil bila grup sedang dibuka dan aplikasi di depan; klik membuka grup. Pengaturan di Pengaturan → Notifikasi pesan (default aktif).
+- **Cek kesehatan akun**: tombol di Kontak (HP + desktop) dan pintasan di Saya; menguji jalur efektif (WireGuard > pool > proxy > langsung) + sesi/kuota lewat refresh status ringan, tanpa mengirim pesan chat. Titik status hijau/kuning/merah/abu-abu + keterangan + jam cek di kartu, hasil tersimpan `dl.account_health.v1`; detail akun berisi rincian + Cek ulang/Login ulang/Matikan WireGuard.
+- **IP keluar di kartu akun**: IP + negara/kota + jenis jalur + jam cek, diperbarui oleh cek kesehatan, Uji proxy/pool, dan Ganti IP; tombol ⟳ per kartu; tanpa probe latar belakang.
+- **Rute awal**: membuka aplikasi selalu mendarat di tab Pesan setelah PIN; layar chat akun Android menutup diri sebelum terlihat saat kembali dari latar belakang, kecuali kembali dari pemilih file/kamera.
+
+## v0.6.9-ID — WireGuard per akun, Prompt Terjadwal, templat sekali-tap
+
+- **WireGuard per akun**: impor `.conf` (satu peer), tunnel userspace (boringtun 0.7 + smoltcp) ke SOCKS5 lokal, tanpa slot VPN Android, mengutamakan di atas proxy/pool; hanya TCP, DNS lewat tunnel.
+- **Prompt Terjadwal**: sekali/harian/mingguan ke grup atau akun, berjalan selama aplikasi terbuka, menyusul sekali saat dibuka lagi, tersimpan lokal per perangkat.
+- **Templat prompt sekali-tap**: tombol ⚡ di composer grup & personal, sisip di posisi kursor tanpa menghapus ketikan, simpan pesan jadi templat dengan nama/pintasan usulan otomatis, batas isi 2.000 → 4.000 karakter; pintasan `/` tidak berubah.
+- **Perbaikan**: jarak kolom ketik grup di atas keyboard/navbar, video grup (host media metaaivm.com/meta.ai, batas cache 25 MB, pemulihan media yang terlambat masuk riwayat), ikon status bar mode gelap.
+- **Build**: boringtun 0.6 menabrak snow/curve25519-dalek; naik ke boringtun 0.7 + Cargo.lock baru (snow 0.9.7, dalek 4.1.3).
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.6.8-ID
 
 Basis: v0.6.7-ID-fix4. Versi naik ke **0.6.8** (`package.json`, `tauri.conf.json`, `Cargo.toml`, `DL_APP_VERSION`). Empat permintaan Vivi: perbaiki crash/freeze grup Multi AI + loading lama + tombol tidak responsif; optimalkan kecepatan buka, RAM/baterai, ukuran APK; perkuat keamanan login/session + perbarui library usang; waktu ala WhatsApp di chat grup Multi AI. Tidak ada fitur yang dihapus; mekanisme login/cookie, ganti akun, dan kompatibilitas cadangan `.dlam`/`.maam` tidak diubah.

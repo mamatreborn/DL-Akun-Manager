@@ -332,6 +332,24 @@ pub async fn close_active_session(app: &AppHandle, switch_seq: u64) -> Result<()
 }
 
 #[cfg(mobile)]
+pub async fn set_app_lock_state(
+  app: &AppHandle,
+  enabled: bool,
+  auto_lock: &str,
+) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "setAppLockState",
+      serde_json::json!({ "enabled": enabled, "autoLock": auto_lock }),
+    )
+    .with_timeout(plugin_timeout_secs("setAppLockState"), "setAppLockState").await?
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
 pub async fn delete_profile(app: &AppHandle, uuid: &str) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge

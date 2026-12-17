@@ -1,5 +1,6 @@
 package com.dl.akunmanager
 
+import android.content.Context
 import android.net.Uri
 import app.tauri.plugin.Channel
 import app.tauri.plugin.JSObject
@@ -340,5 +341,52 @@ object AccountSessionCoordinator {
             put("viewInstanceId", spec.viewInstanceId)
         }
         ch.send(obj)
+    }
+}
+
+// Gerbang kunci PIN untuk activity native (chat akun & browser ringan).
+// Layar PIN hidup di UI utama (frontend), sedangkan chat akun adalah
+// activity terpisah di atasnya: tanpa gerbang ini, membuka aplikasi dari
+// ikon memulihkan activity chat terakhir dan isinya terlihat sebelum PIN
+// diminta. Status kunci dicerminkan frontend lewat perintah
+// setAppLockState dan disimpan di SharedPreferences agar tetap terbaca
+// saat proses dibuat ulang.
+object AppLockGate {
+    private const val PREFS = "dl_app_lock_gate"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_AUTO_LOCK = "auto_lock"
+
+    fun update(context: Context, enabled: Boolean, autoLock: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ENABLED, enabled)
+            .putString(KEY_AUTO_LOCK, autoLock)
+            .apply()
+    }
+
+    fun isEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ENABLED, false)
+
+    private fun autoLock(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_AUTO_LOCK, "open") ?: "open"
+
+    // Activity native harus menutup diri (kembali ke UI utama: layar PIN
+    // bila terkunci, tab Pesan bila tidak) saat aplikasi kembali dari
+    // latar belakang. Pengecualian hanya kembali dari alur eksternal yang
+    // memang dibuka dari chat (pemilih file, izin kamera/mikrofon, tautan
+    // luar) — dan itu pun tetap ditutup bila kunci PIN seharusnya sudah
+    // mengunci (mode latar belakang / batas idle terlampaui).
+    fun shouldCloseOnReturn(context: Context, stoppedElapsedMs: Long, externalReturn: Boolean): Boolean {
+        if (!externalReturn) return true
+        if (!isEnabled(context)) return false
+        return when (autoLock(context)) {
+            "background" -> true
+            "1" -> stoppedElapsedMs >= 60_000L
+            "5" -> stoppedElapsedMs >= 5 * 60_000L
+            "15" -> stoppedElapsedMs >= 15 * 60_000L
+            else -> false
+        }
     }
 }

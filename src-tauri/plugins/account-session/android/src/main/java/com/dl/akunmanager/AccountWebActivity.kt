@@ -120,6 +120,11 @@ class AccountWebActivity : AppCompatActivity() {
     private var lastDownloadedMime: String = "*/*"
     private var lastDownloadedFallbackDir: File? = null
     private var proxyOverrideApplied: Boolean = false
+    // Gerbang rute awal + kunci PIN: waktu activity berhenti (aplikasi ke
+    // latar) dan apakah kepergian berikutnya adalah alur eksternal dari
+    // chat sendiri (pemilih file/izin/tautan luar).
+    private var stoppedAtMs: Long = 0L
+    private var expectingExternalReturn: Boolean = false
 
     private data class BlobInitMeta(
         val generation: Long,
@@ -1089,6 +1094,17 @@ class AccountWebActivity : AppCompatActivity() {
         AccountSessionLanguage.init(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Activity dibuat ulang (proses mati / don't-keep-activities)
+        // sementara kunci PIN aktif: jangan pulihkan chat — tutup sebelum
+        // hierarki apa pun dibangun, UI utama menampilkan layar PIN dulu.
+        if (savedInstanceState != null && AppLockGate.isEnabled(this)) {
+            closingFromManager = true
+            AccountSessionCoordinator.currentActiveSpec()?.let { spec ->
+                AccountSessionCoordinator.emitActivityClosed(spec.switchSeq, spec.viewInstanceId)
+            }
+            finish()
+            return
+        }
         AccountSessionCoordinator.attachActivity(this)
         buildNativeHierarchy()
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -1132,8 +1148,37 @@ class AccountWebActivity : AppCompatActivity() {
         super.onSaveInstanceState(Bundle())
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (stoppedAtMs > 0L) {
+            val elapsed = System.currentTimeMillis() - stoppedAtMs
+            val external = expectingExternalReturn
+            stoppedAtMs = 0L
+            expectingExternalReturn = false
+            // Kembali dari latar belakang (termasuk dibuka dari ikon):
+            // tutup chat akun sebelum isinya sempat terlihat, mendarat di
+            // UI utama (layar PIN bila terkunci, tab Pesan bila tidak).
+            if (AppLockGate.shouldCloseOnReturn(this, elapsed, external)) {
+                returnToAccountList()
+            }
+        }
+    }
+
+    override fun onStop() {
+        if (!isFinishing && !isChangingConfigurations) {
+            stoppedAtMs = System.currentTimeMillis()
+        }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (!isFinishing) {
+            if (::mainWebContainer.isInitialized) mainWebContainer.visibility = View.VISIBLE
+            if (::popupOverlayRoot.isInitialized && popupWebView != null) {
+                popupOverlayRoot.visibility = View.VISIBLE
+            }
+        }
         val proxyRaw = currentSpec?.proxyUrl?.trim().orEmpty()
         if (proxyRaw.isNotEmpty() && !proxyOverrideApplied) {
             applyAndroidProxyIfNeeded(proxyRaw) {}
@@ -1144,6 +1189,10 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        // Sembunyikan isi chat sejak pause: tidak ada kedipan isi saat
+        // kembali dan thumbnail recent-apps tidak memuat isi chat.
+        if (::mainWebContainer.isInitialized) mainWebContainer.visibility = View.INVISIBLE
+        if (::popupOverlayRoot.isInitialized) popupOverlayRoot.visibility = View.INVISIBLE
         stopIdentityProbeLoop()
         mainWebView?.onPause()
         popupWebView?.onPause()
@@ -1673,7 +1722,7 @@ class AccountWebActivity : AppCompatActivity() {
                             if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                         }
                     }.getOrNull()
-                    if (primaryIntent != null && runCatching { fileChooserLauncher.launch(primaryIntent) }.isSuccess) {
+                    if (primaryIntent != null && runCatching { expectingExternalReturn = true; fileChooserLauncher.launch(primaryIntent) }.isSuccess) {
                         return true
                     }
                     val fallbackIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -1681,7 +1730,7 @@ class AccountWebActivity : AppCompatActivity() {
                         type = "*/*"
                         if (allowMultiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }
-                    if (runCatching { fileChooserLauncher.launch(fallbackIntent) }.isSuccess) {
+                    if (runCatching { expectingExternalReturn = true; fileChooserLauncher.launch(fallbackIntent) }.isSuccess) {
                         return true
                     }
                     cancelPendingFileChooser()
@@ -2285,6 +2334,7 @@ class AccountWebActivity : AppCompatActivity() {
         cancelPendingWebPermissionRequest()
         pendingWebPermissionRequest = request
         pendingWebPermissionAllowedResources = targetResources.toTypedArray()
+        expectingExternalReturn = true
         mediaPermissionLauncher.launch(missingPerms.toTypedArray())
     }
 
@@ -2963,13 +3013,14 @@ class AccountWebActivity : AppCompatActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
+            expectingExternalReturn = true
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
             val generic = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "*/*")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            if (runCatching { startActivity(generic) }.isFailure) {
+            if (runCatching { expectingExternalReturn = true; startActivity(generic) }.isFailure) {
                 showDownloadStatus(
                     text = AccountSessionLanguage.text("No app can open this file type. Find it in Downloads.", "Tidak ada aplikasi yang bisa membuka jenis file ini. Cari di Unduhan."),
                     canOpen = false,
@@ -2985,6 +3036,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun openDownloadsFolder() {
         val openedDownloads = runCatching {
+            expectingExternalReturn = true
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
         }.isSuccess
         if (openedDownloads) return
@@ -2994,6 +3046,7 @@ class AccountWebActivity : AppCompatActivity() {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
             }
+            expectingExternalReturn = true
             startActivity(docIntent)
         }.isSuccess
         if (!openedDoc) {

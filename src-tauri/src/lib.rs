@@ -698,6 +698,25 @@ async fn set_modal_active(
   mgr.set_modal_active(&app, active).await
 }
 
+// Cermin status kunci PIN ke lapisan native mobile (gerbang activity chat
+// akun Android). Desktop/iOS: tidak ada activity terpisah, jadi no-op.
+#[tauri::command]
+async fn set_app_lock_state(
+  app: AppHandle,
+  enabled: bool,
+  auto_lock: String,
+) -> Result<(), String> {
+  #[cfg(target_os = "android")]
+  {
+    crate::platform::mobile::set_app_lock_state(&app, enabled, &auto_lock).await
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    let _ = (app, enabled, auto_lock);
+    Ok(())
+  }
+}
+
 #[tauri::command]
 async fn set_ui_zoom(
   app: AppHandle,
@@ -2636,6 +2655,7 @@ pub fn run() {
       reveal_downloaded_file,
       switch_account,
       set_modal_active,
+      set_app_lock_state,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,

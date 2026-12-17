@@ -216,6 +216,13 @@ interface AccountHealthRecord {
   quotaPercent: number | null;
   quotaText: string | null;
   quotaDetail: QuotaDetail | null;
+  // IP keluar terakhir yang diketahui (probe lewat jalur efektif akun).
+  // Probe gagal tidak menghapusnya: exitIpFailedAtMs menandai kegagalan
+  // terakhir supaya kartu jujur soal kesegaran datanya.
+  exitIp: string | null;
+  exitLocation: string | null;
+  exitIpCheckedAtMs: number | null;
+  exitIpFailedAtMs: number | null;
 }
 
 const ACCOUNT_HEALTH_STORAGE_KEY = "dl.account_health.v1";
@@ -260,6 +267,13 @@ function loadAccountHealthRecords(): Record<string, AccountHealthRecord> {
         quotaText: typeof rec.quotaText === "string" ? rec.quotaText : null,
         quotaDetail:
           rec.quotaDetail && typeof rec.quotaDetail === "object" ? rec.quotaDetail : null,
+        exitIp: typeof rec.exitIp === "string" && rec.exitIp ? rec.exitIp : null,
+        exitLocation:
+          typeof rec.exitLocation === "string" && rec.exitLocation ? rec.exitLocation : null,
+        exitIpCheckedAtMs:
+          typeof rec.exitIpCheckedAtMs === "number" ? rec.exitIpCheckedAtMs : null,
+        exitIpFailedAtMs:
+          typeof rec.exitIpFailedAtMs === "number" ? rec.exitIpFailedAtMs : null,
       };
     }
     return out;
@@ -356,6 +370,65 @@ function renderAccountHealthLineHtml(acc: AccountRecord): string {
   return `<div class="account-health-line tone-${tone}" title="${escapeHtml(`${summary} · ${t("dicek {0}", timeText)}`)}"><span class="account-health-dot tone-${tone}"></span><span class="account-health-text">${escapeHtml(summary)}</span><span class="account-health-time">${escapeHtml(timeText)}</span></div>`;
 }
 
+function accountExitIpRouteShort(rec: AccountHealthRecord): string {
+  return rec.routeKind === "wireguard"
+    ? "WireGuard"
+    : rec.routeKind === "pool"
+      ? "Pool"
+      : rec.routeKind === "proxy"
+        ? "Proxy"
+        : t("Langsung");
+}
+
+// Baris IP keluar menetap di kartu akun (Kontak HP + desktop). IP hanya
+// tampil di kartu ini — tidak masuk notifikasi/log. Tombol ⟳ menjalankan
+// cek kesehatan satu akun (handler data-health-recheck-uuid yang sama).
+function renderAccountExitIpLineHtml(acc: AccountRecord): string {
+  const key = accountHealthKey(acc.providerId, acc.uuid);
+  const checking = accountHealthCheckingKeys.has(key);
+  const rec = accountHealthRecordFor(acc);
+  const refreshBtn = `<button class="account-exit-ip-refresh" data-provider-id="${escapeHtml(acc.providerId)}" data-health-recheck-uuid="${escapeHtml(acc.uuid)}" type="button" title="${tHtml("Cek ulang IP keluar")}" aria-label="${tHtml("Cek ulang IP keluar")}" ${checking ? "disabled" : ""}>⟳</button>`;
+  if (!rec || !rec.exitIp) {
+    const failed = rec?.exitIpFailedAtMs
+      ? ` · ${t("cek gagal {0}", formatShortTime(rec.exitIpFailedAtMs))}`
+      : "";
+    return `<div class="account-exit-ip-line tone-unknown"><span class="account-health-text">🌐 ${escapeHtml(t("IP belum dicek"))}${escapeHtml(failed)}</span>${refreshBtn}</div>`;
+  }
+  const parts = [rec.exitIp];
+  if (rec.exitLocation) parts.push(rec.exitLocation);
+  parts.push(accountExitIpRouteShort(rec));
+  if (rec.exitIpCheckedAtMs) parts.push(formatShortTime(rec.exitIpCheckedAtMs));
+  const failedNote =
+    rec.exitIpFailedAtMs &&
+    (!rec.exitIpCheckedAtMs || rec.exitIpFailedAtMs > rec.exitIpCheckedAtMs)
+      ? ` · ⚠️ ${t("cek terakhir gagal {0}", formatShortTime(rec.exitIpFailedAtMs))}`
+      : "";
+  const text = `🌐 ${parts.join(" · ")}${failedNote}`;
+  return `<div class="account-exit-ip-line" title="${escapeHtml(text)}"><span class="account-health-text">${escapeHtml(text)}</span>${refreshBtn}</div>`;
+}
+
+// Gabungkan hasil cek baru dengan IP lama: probe IP gagal mempertahankan
+// IP terakhir + tanda gagal, bukan menghapusnya.
+function mergeAccountHealthRecord(
+  prev: AccountHealthRecord | null,
+  rec: AccountHealthRecord
+): AccountHealthRecord {
+  if (rec.exitIp) {
+    return {
+      ...rec,
+      exitIpCheckedAtMs: rec.checkedAtMs,
+      exitIpFailedAtMs: null,
+    };
+  }
+  return {
+    ...rec,
+    exitIp: prev?.exitIp ?? null,
+    exitLocation: prev?.exitLocation ?? null,
+    exitIpCheckedAtMs: prev?.exitIpCheckedAtMs ?? null,
+    exitIpFailedAtMs: rec.checkedAtMs,
+  };
+}
+
 function accountHealthCounts(state: ManagerSnapshot): {
   ok: number;
   warn: number;
@@ -388,7 +461,10 @@ async function checkOneAccountHealth(acc: AccountRecord): Promise<void> {
       providerId: acc.providerId,
       uuid: acc.uuid,
     });
-    accountHealthRecords = { ...accountHealthRecords, [key]: rec };
+    accountHealthRecords = {
+      ...accountHealthRecords,
+      [key]: mergeAccountHealthRecord(accountHealthRecords[key] ?? null, rec),
+    };
   } catch (err) {
     accountHealthRecords = {
       ...accountHealthRecords,
@@ -412,6 +488,10 @@ async function checkOneAccountHealth(acc: AccountRecord): Promise<void> {
         quotaPercent: acc.quotaPercent,
         quotaText: acc.quotaText,
         quotaDetail: acc.quotaDetail,
+        exitIp: accountHealthRecords[key]?.exitIp ?? null,
+        exitLocation: accountHealthRecords[key]?.exitLocation ?? null,
+        exitIpCheckedAtMs: accountHealthRecords[key]?.exitIpCheckedAtMs ?? null,
+        exitIpFailedAtMs: Date.now(),
       },
     };
   }
@@ -498,6 +578,7 @@ function renderAccountHealthDetailHtml(acc: AccountRecord): string {
       <div class="wx-drawer-kv"><span>${tHtml("Sesi")}</span><strong title="${escapeHtml(rec.sessionMessage)}">${escapeHtml(sessionText)}</strong></div>
       <div class="wx-drawer-kv"><span>${tHtml("Kuota")}</span><strong>${escapeHtml(accountHealthQuotaText(rec))}</strong></div>
       <div class="wx-drawer-kv"><span>${tHtml("Jalur jaringan")}</span><strong title="${escapeHtml(rec.routeMessage)}">${escapeHtml(routeText)}</strong></div>
+      <div class="wx-drawer-kv"><span>${tHtml("IP keluar")}</span><strong>${escapeHtml(rec.exitIp ? `${rec.exitIp}${rec.exitLocation ? ` · ${rec.exitLocation}` : ""} · ${accountExitIpRouteShort(rec)}${rec.exitIpCheckedAtMs ? ` · ${formatShortTime(rec.exitIpCheckedAtMs)}` : ""}` : t("IP belum dicek"))}</strong></div>
       <div class="wx-drawer-kv"><span>${tHtml("Dicek terakhir")}</span><strong>${escapeHtml(formatShortTime(rec.checkedAtMs))}</strong></div>
       ${rec.sessionMessage ? `<div class="account-health-detail-note">${escapeHtml(rec.sessionMessage)}</div>` : ""}
       ${!rec.routeOk && rec.routeMessage ? `<div class="account-health-detail-note">${escapeHtml(rec.routeMessage)}</div>` : ""}
@@ -3670,6 +3751,8 @@ function renderDesktopContactsTab(
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("Buka percakapan"))}</div>
                                   ${renderAccountHealthLineHtml(acc)}
+          ${renderAccountExitIpLineHtml(acc)}
+                                  ${renderAccountExitIpLineHtml(acc)}
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
                                 </div>
                                 <div class="wx-row-ops row-ops">
@@ -6001,6 +6084,19 @@ let appLockError = "";
 let appLockShake = false;
 let appLockLastActivityAt = Date.now();
 let appLockCooldownTimer: number | null = null;
+// Pembukaan PIN pertama setelah start dingin mendarat di tab Pesan
+// (dashboard), bukan kembali ke chat personal akun terakhir.
+let appLockInitialUnlockPending = appLockLocked;
+
+// Cerminkan status kunci ke lapisan native (Android): chat akun adalah
+// activity native terpisah di atas UI utama, jadi gerbang PIN harus tahu
+// di sana juga agar isi chat tidak tampil sebelum PIN dimasukkan.
+function syncAppLockStateToNative(): void {
+  void invoke("set_app_lock_state", {
+    enabled: appLockEnabled(),
+    autoLock: appLockRecord?.autoLock ?? "open",
+  }).catch(() => {});
+}
 
 function saveAppLockRecord(): void {
   try {
@@ -6012,6 +6108,7 @@ function saveAppLockRecord(): void {
   } catch {
     // Penyimpanan diblokir/penuh: jangan jatuhkan aplikasi.
   }
+  syncAppLockStateToNative();
 }
 
 function appLockEnabled(): boolean {
@@ -6165,6 +6262,11 @@ function lockAppNow(): void {
 
 function unlockApp(): void {
   appLockLocked = false;
+  if (appLockInitialUnlockPending) {
+    appLockInitialUnlockPending = false;
+    mobileTab = "messages";
+    mobileGroupListOpen = false;
+  }
   appLockPinDraft = "";
   appLockError = "";
   appLockShake = false;
@@ -6378,6 +6480,7 @@ function initAppLock(): void {
     }
   });
   window.setInterval(appLockCheckIdle, 5000);
+  syncAppLockStateToNative();
   // Terkunci sejak awal: sembunyikan webview akun native juga.
   if (appLockLocked) {
     void invoke("set_modal_active", { active: true }).catch(() => {});
@@ -17585,6 +17688,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
       snapshot = nextState;
       syncViewModeFromSnapshot(snapshot);
+      // Sesi/IP baru: cek kesehatan sekali agar IP di kartu ikut segar.
+      const rotatedAcc = nextState.accounts.find(
+        (a) => a.providerId === currentModal.account.providerId && a.uuid === currentModal.account.uuid
+      );
+      if (rotatedAcc) void runAccountHealthCheck([rotatedAcc]);
       if (modal === currentModal) {
         currentModal.proxyTestResult = {
           ok: true,
@@ -17628,6 +17736,41 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
       if (modal === currentModal) {
         currentModal.proxyTestResult = res;
+      }
+      // IP hasil Uji ikut memperbarui kartu akun — kecuali akun memakai
+      // WireGuard, karena jalur efektifnya tunnel, bukan proxy yang diuji.
+      if (currentModal.kind === "rename" && res.exitIp && !currentModal.account.wireguardConfig) {
+        const acc = currentModal.account;
+        const key = accountHealthKey(acc.providerId, acc.uuid);
+        const prev = accountHealthRecords[key] ?? null;
+        const routeKind: AccountHealthRouteKind = currentModal.proxyPoolIdDraft.trim()
+          ? "pool"
+          : currentModal.proxyDraft.trim()
+            ? "proxy"
+            : "direct";
+        accountHealthRecords = {
+          ...accountHealthRecords,
+          [key]: {
+            providerId: acc.providerId,
+            uuid: acc.uuid,
+            checkedAtMs: prev?.checkedAtMs ?? Date.now(),
+            routeKind,
+            routeLabel: res.routeLabel ?? prev?.routeLabel ?? "",
+            routeOk: res.ok,
+            latencyMs: res.latencyMs,
+            routeMessage: prev?.routeMessage ?? "",
+            sessionState: prev?.sessionState ?? "unknown",
+            sessionMessage: prev?.sessionMessage ?? "",
+            quotaPercent: prev?.quotaPercent ?? acc.quotaPercent,
+            quotaText: prev?.quotaText ?? acc.quotaText,
+            quotaDetail: prev?.quotaDetail ?? acc.quotaDetail,
+            exitIp: res.exitIp,
+            exitLocation: res.exitLocation ?? null,
+            exitIpCheckedAtMs: Date.now(),
+            exitIpFailedAtMs: null,
+          },
+        };
+        saveAccountHealthRecords();
       }
     } catch (err) {
       if (modal === currentModal) {

@@ -2,7 +2,24 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.6.8-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.7.0-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.7.0-ID
+
+- **Kunci aplikasi (PIN)** — PIN 4–6 digit tersimpan sebagai hash ber-salt, layar kunci tampil sebelum isi aplikasi terlihat, kunci otomatis (saat dibuka / 1 / 5 / 15 menit tidak aktif / ke latar belakang), 5× salah PIN jeda 30 detik. Atur di Saya → Kunci Aplikasi (PIN). Kunci layar, bukan enkripsi data; lupa PIN berarti reset data.
+- **Notifikasi grup selesai** — satu notifikasi ringkasan saat semua anggota grup selesai menjawab ("Grup X selesai — 3 balasan selesai, 1 gagal"), klik membuka grupnya; tidak tampil bila grup itu sedang dibuka. Bisa dimatikan di Pengaturan → Notifikasi pesan.
+- **Cek kesehatan akun** — tombol "🩺 Cek semua akun" di tab Kontak: sesi, kuota, dan jalur jaringan (Langsung/Proxy/Pool/WireGuard) diuji tanpa mengirim pesan, jadi kuota tidak terbakar. Titik status hijau/kuning/merah + keterangan + jam cek di kartu akun, hasil tersimpan.
+- **IP keluar tampil di kartu akun** — IP + negara/kota + jenis jalur + jam cek terakhir, diperbarui setiap cek kesehatan/Uji proxy/Ganti IP, tombol ⟳ per kartu.
+- **Buka langsung dashboard** — aplikasi kini selalu mendarat di tab Pesan (setelah PIN bila aktif), bukan memulihkan chat personal terakhir.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
+
+## Yang baru di v0.6.9-ID
+
+- **WireGuard per akun** — impor file `.conf` WireGuard untuk tiap akun: tunnel userspace ke SOCKS5 lokal, tanpa memakai slot VPN Android, mengutamakan di atas proxy/pool. Hanya TCP, satu peer.
+- **Prompt Terjadwal** — prompt otomatis ke grup/akun sekali/harian/mingguan selama aplikasi terbuka, menyusul sekali saat aplikasi dibuka lagi.
+- **Templat prompt sekali-tap** — tombol ⚡ di kolom ketik grup & personal menyisipkan templat di posisi kursor; pesan yang sudah terkirim bisa disimpan jadi templat; batas isi 4.000 karakter. Pintasan `/` tetap bekerja.
+- **Perbaikan grup** — kolom ketik pas di atas keyboard/navbar, video baru di grup tampil dan bisa diputar di bubble, ikon status bar terbaca di mode gelap.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.6.8-ID
 

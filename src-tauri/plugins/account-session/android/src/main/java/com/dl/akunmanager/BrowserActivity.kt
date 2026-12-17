@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.URLUtil
@@ -38,6 +39,7 @@ class BrowserActivity : AppCompatActivity() {
   private lateinit var backButton: TextView
   private lateinit var forwardButton: TextView
   private lateinit var progressBar: ProgressBar
+  private var stoppedAtMs: Long = 0L
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -256,6 +258,34 @@ class BrowserActivity : AppCompatActivity() {
       loadBrowserUrl(initial)
     }
     refreshNavButtons()
+  }
+
+  override fun onStart() {
+    super.onStart()
+    if (stoppedAtMs > 0L) {
+      val elapsed = System.currentTimeMillis() - stoppedAtMs
+      stoppedAtMs = 0L
+      if (AppLockGate.shouldCloseOnReturn(this, elapsed, externalReturn = false)) {
+        finish()
+      }
+    }
+  }
+
+  override fun onStop() {
+    if (!isFinishing && !isChangingConfigurations) {
+      stoppedAtMs = System.currentTimeMillis()
+    }
+    super.onStop()
+  }
+
+  override fun onPause() {
+    if (::webView.isInitialized) webView.visibility = View.INVISIBLE
+    super.onPause()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (!isFinishing && ::webView.isInitialized) webView.visibility = View.VISIBLE
   }
 
   override fun onDestroy() {
