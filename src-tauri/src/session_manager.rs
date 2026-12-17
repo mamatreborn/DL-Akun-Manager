@@ -4839,6 +4839,28 @@ pub struct AccountProxyHealthResult {
   pub route_label: Option<String>,
 }
 
+// Cek Kesehatan Akun: hasil uji satu akun tanpa mengirim pesan chat.
+// route_kind: "direct" | "proxy" | "pool" | "wireguard".
+// session_state: "alive" | "expired" | "unknown" (unknown = tidak bisa
+// dibuktikan, mis. situs kustom tanpa protokol atau jalur mati).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountHealthResult {
+  pub provider_id: ProviderId,
+  pub uuid: String,
+  pub checked_at_ms: u64,
+  pub route_kind: String,
+  pub route_label: String,
+  pub route_ok: bool,
+  pub latency_ms: Option<u64>,
+  pub route_message: String,
+  pub session_state: String,
+  pub session_message: String,
+  pub quota_percent: Option<u8>,
+  pub quota_text: Option<String>,
+  pub quota_detail: Option<QuotaDetail>,
+}
+
 #[cfg(desktop)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -5465,6 +5487,18 @@ pub struct AiReplyNotificationPayload {
   pub only_when_background: bool,
 }
 
+struct PendingGroupFinishedCheck {
+  group_id: String,
+  // Id pesan pengguna terakhir saat putaran terdeteksi selesai; bila berubah,
+  // putaran baru sudah dimulai dan cek lama dibatalkan.
+  round_key: String,
+  // Jumlah pesan asisten sesudah pesan pengguna terakhir; bila bertambah,
+  // ada estafet/penugasan lanjutan dan cek lama dibatalkan (cek baru akan
+  // dijadwalkan saat lanjutan itu selesai).
+  assistant_count: usize,
+  due_ms: u64,
+}
+
 pub struct SessionManager {
   current_seq: Arc<AtomicU64>,
   active_view_id: Arc<AtomicU64>,
@@ -5477,6 +5511,13 @@ pub struct SessionManager {
   main_window_focused: AtomicBool,
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
+  // Grup yang sedang benar-benar dibuka di layar (dilaporkan frontend);
+  // dipakai menahan notifikasi "grup selesai" saat pengguna menontonnya.
+  viewing_group_id: std::sync::Mutex<Option<String>>,
+  // Cek tertunda "putaran grup selesai": diberi jeda singkat agar estafet
+  // Relai A2A / penugasan Komandan yang membuat pesan lanjutan sesaat
+  // setelah balasan sebelumnya selesai tidak memicu notifikasi terlalu dini.
+  pending_group_finished_checks: std::sync::Mutex<Vec<PendingGroupFinishedCheck>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
   store_mutation_version: AtomicU64,
   last_pushed_mutation_version: AtomicU64,
@@ -5546,6 +5587,8 @@ impl SessionManager {
       main_window_focused: AtomicBool::new(true),
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
+      viewing_group_id: std::sync::Mutex::new(None),
+      pending_group_finished_checks: std::sync::Mutex::new(Vec::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),
       store_mutation_version: AtomicU64::new(0),
       last_pushed_mutation_version: AtomicU64::new(0),
@@ -5696,6 +5739,17 @@ impl SessionManager {
     self.main_window_focused.store(focused, Ordering::SeqCst);
   }
 
+  // Frontend melaporkan apakah aplikasi di depan dan grup mana yang sedang
+  // dibuka di layar. Di mobile tidak ada event fokus jendela yang andal,
+  // jadi laporan ini (visibilitychange/focus/blur + tiap render) yang
+  // menentukan penahanan notifikasi "grup selesai".
+  pub fn report_app_visibility(&self, foreground: bool, viewing_group_id: Option<String>) {
+    self.main_window_focused.store(foreground, Ordering::SeqCst);
+    if let Ok(mut slot) = self.viewing_group_id.lock() {
+      *slot = viewing_group_id;
+    }
+  }
+
   pub(crate) fn format_notification_preview(content: &str, has_media: bool) -> String {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
@@ -5749,8 +5803,12 @@ impl SessionManager {
     provider_id: Option<String>,
     account_uuid: Option<String>,
     group_id: Option<String>,
+    // true khusus notifikasi ringkasan "grup selesai": memakai sakelar
+    // popup/suara yang sama, tetapi penahanannya sendiri (tidak tampil
+    // bila grup itu sedang dibuka dan aplikasi di depan).
+    is_group_finished: bool,
   ) {
-    let (show_popup, play_sound, only_when_background, is_same_chat) = {
+    let (show_popup, play_sound, only_when_background, is_same_chat, group_finished_enabled) = {
       let locked = self.inner.lock().await;
       let settings = &locked.store.settings;
       let same_chat = match kind {
@@ -5772,13 +5830,33 @@ impl SessionManager {
         settings.reply_sound_enabled,
         settings.notify_only_when_background,
         same_chat,
+        settings.group_finished_notification_enabled,
       )
     };
 
     if !show_popup && !play_sound {
       return;
     }
-    if only_when_background
+    if is_group_finished {
+      if !group_finished_enabled {
+        return;
+      }
+      // Jangan ganggu bila pengguna sedang membuka grup itu dan aplikasi
+      // di depan. Saat aplikasi terkunci PIN, frontend melaporkan tidak
+      // ada grup yang dibuka, jadi notifikasi tetap tampil (isinya hanya
+      // nama grup + hitungan, bukan isi pesan).
+      let viewing_same_group = group_id.is_some()
+        && self
+          .viewing_group_id
+          .lock()
+          .ok()
+          .and_then(|slot| slot.clone())
+          .as_deref()
+          == group_id.as_deref();
+      if self.main_window_focused.load(Ordering::SeqCst) && viewing_same_group {
+        return;
+      }
+    } else if only_when_background
       && cfg!(desktop)
       && self.main_window_focused.load(Ordering::SeqCst)
       && is_same_chat
@@ -5795,7 +5873,9 @@ impl SessionManager {
       group_id: group_id.clone(),
       play_sound,
       show_popup,
-      only_when_background,
+      // Keputusan tampil/tahan notifikasi grup selesai sudah diambil di
+      // atas; frontend tidak perlu menahan suaranya lagi.
+      only_when_background: only_when_background && !is_group_finished,
     };
     let _ = app.emit("ai-reply-notify", &payload);
 
@@ -5823,6 +5903,130 @@ impl SessionManager {
       let _ = tokio::task::spawn_blocking(move || {
         Self::send_system_notification(&app_h, notif_id, &title_owned, &body_owned);
       });
+    }
+  }
+
+  // Jadwalkan cek "putaran grup selesai" dengan jeda singkat. Mode Paralel
+  // dan Tinjauan membuat semua pesan balasan di awal, tetapi Relai A2A dan
+  // Komandan membuat pesan lanjutan sesaat setelah balasan sebelumnya
+  // selesai; jeda ini memberi waktu lanjutan itu muncul sebelum diputuskan
+  // putaran benar-benar selesai.
+  fn queue_group_finished_check(&self, group_id: &str, round_key: String, assistant_count: usize) {
+    if let Ok(mut pending) = self.pending_group_finished_checks.lock() {
+      pending.retain(|c| c.group_id != group_id);
+      pending.push(PendingGroupFinishedCheck {
+        group_id: group_id.to_string(),
+        round_key,
+        assistant_count,
+        due_ms: now_ms() + 3_500,
+      });
+    }
+  }
+
+  async fn process_pending_group_finished_checks(&self, app: &AppHandle) {
+    let due: Vec<PendingGroupFinishedCheck> = {
+      let Ok(mut pending) = self.pending_group_finished_checks.lock() else {
+        return;
+      };
+      let now = now_ms();
+      let mut due = Vec::new();
+      pending.retain(|c| {
+        if c.due_ms <= now {
+          due.push(PendingGroupFinishedCheck {
+            group_id: c.group_id.clone(),
+            round_key: c.round_key.clone(),
+            assistant_count: c.assistant_count,
+            due_ms: c.due_ms,
+          });
+          false
+        } else {
+          true
+        }
+      });
+      due
+    };
+    for check in due {
+      let summary = {
+        let locked = self.inner.lock().await;
+        if !locked.store.settings.group_finished_notification_enabled {
+          None
+        } else if let Some(g) = locked
+          .store
+          .group_chats
+          .iter()
+          .find(|g| g.id == check.group_id)
+        {
+          let last_user_idx = g.messages.iter().rposition(|m| m.role == "user");
+          let round_key = last_user_idx
+            .map(|idx| g.messages[idx].id.clone())
+            .unwrap_or_default();
+          let round_messages: &[GroupChatMessage] = match last_user_idx {
+            Some(idx) => &g.messages[idx + 1..],
+            None => &g.messages[..],
+          };
+          let assistant: Vec<&GroupChatMessage> = round_messages
+            .iter()
+            .filter(|m| m.role == "assistant")
+            .collect();
+          let still_active = assistant.iter().any(|m| {
+            matches!(
+              m.status,
+              GroupReplyStatus::Queued
+                | GroupReplyStatus::Sending
+                | GroupReplyStatus::Streaming
+                | GroupReplyStatus::WaitingApproval
+            )
+          });
+          if round_key != check.round_key
+            || assistant.len() != check.assistant_count
+            || still_active
+          {
+            None
+          } else {
+            let done = assistant
+              .iter()
+              .filter(|m| m.status == GroupReplyStatus::Done)
+              .count();
+            let failed = assistant
+              .iter()
+              .filter(|m| {
+                matches!(
+                  m.status,
+                  GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+                )
+              })
+              .count();
+            if done + failed == 0 {
+              None
+            } else {
+              Some((g.name.clone(), done, failed))
+            }
+          }
+        } else {
+          None
+        }
+      };
+      if let Some((group_name, done, failed)) = summary {
+        let mut parts: Vec<String> = Vec::new();
+        if done > 0 {
+          parts.push(format!("{done} balasan selesai"));
+        }
+        if failed > 0 {
+          parts.push(format!("{failed} balasan gagal"));
+        }
+        self
+          .notify_ai_reply(
+            app,
+            "group",
+            format!("Grup {group_name} selesai"),
+            parts.join(", "),
+            None,
+            None,
+            Some(check.group_id.clone()),
+            true,
+          )
+          .await;
+      }
     }
   }
 
@@ -5858,6 +6062,7 @@ impl SessionManager {
         Some(key.provider_id.as_str().to_string()),
         Some(key.uuid.clone()),
         None,
+        false,
       )
       .await;
   }
@@ -6408,6 +6613,20 @@ impl SessionManager {
     }
 
     self.retry_pending_cleanups(app).await;
+
+    // Pemroses cek tertunda notifikasi "grup selesai" (semua platform).
+    {
+      let mgr_group_finished = Arc::clone(self);
+      let app_group_finished = app.clone();
+      tauri::async_runtime::spawn(async move {
+        loop {
+          tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+          mgr_group_finished
+            .process_pending_group_finished_checks(&app_group_finished)
+            .await;
+        }
+      });
+    }
 
     let mgr_periodic = Arc::clone(self);
     let app_periodic = app.clone();
@@ -8363,6 +8582,253 @@ impl SessionManager {
       }
     }
     Ok(out)
+  }
+
+  // Cek Kesehatan Akun (satu akun): (1) jalur jaringan efektif akun ini
+  // (WireGuard > pool > proxy > langsung, sama seperti resolve_account_
+  // effective_proxy) diuji menjangkau alamat masuk layanan dengan probe
+  // HEAD/GET ringan yang sama seperti uji proxy; (2) sesi dibuktikan lewat
+  // refresh status protokol ringan yang sudah dipakai sinkronisasi kuota
+  // (check_session/fetch_account_status per layanan) — tidak ada pesan
+  // chat yang dikirim dan tidak ada kuota pesan yang terbakar. Situs
+  // kustom tidak punya protokol status, jadi sesinya "unknown" jujur.
+  pub async fn check_account_health(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<AccountHealthResult, String> {
+    let provider_id =
+      ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    let spec = resolve_provider(&provider_id)
+      .ok_or_else(|| "Tidak menemukan konfigurasi layanan yang sesuai".to_string())?;
+    let entry_url = spec.info.entry_url.clone();
+    let key = AccountKey {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+    };
+
+    let (acc, pool_name, effective) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == provider_id && a.uuid == uuid)
+        .cloned()
+        .ok_or_else(|| "Tidak menemukan catatan akun yang sesuai".to_string())?;
+      let pool_name = acc.proxy_pool_id.as_deref().and_then(|pid| {
+        locked
+          .store
+          .proxy_pools
+          .iter()
+          .find(|p| p.id == pid)
+          .map(|p| p.name.clone())
+      });
+      let effective = Self::resolve_account_effective_proxy(&locked.store, &acc);
+      (acc, pool_name, effective)
+    };
+
+    let wg_endpoint = acc
+      .wireguard_config
+      .as_deref()
+      .map(str::trim)
+      .filter(|c| !c.is_empty())
+      .and_then(|cfg| {
+        cfg.lines().find_map(|line| {
+          let (name, value) = line.split_once('=')?;
+          if name.trim().eq_ignore_ascii_case("endpoint") {
+            let v = value.trim();
+            if v.is_empty() {
+              None
+            } else {
+              Some(v.to_string())
+            }
+          } else {
+            None
+          }
+        })
+      });
+    let has_wireguard = acc
+      .wireguard_config
+      .as_deref()
+      .map(str::trim)
+      .is_some_and(|c| !c.is_empty());
+
+    let (route_kind, route_label) = if has_wireguard {
+      (
+        "wireguard".to_string(),
+        match &wg_endpoint {
+          Some(ep) => format!("WireGuard · {ep}"),
+          None => "WireGuard".to_string(),
+        },
+      )
+    } else if let Some(name) = &pool_name {
+      ("pool".to_string(), format!("Pool proxy · {name}"))
+    } else if acc
+      .proxy_url
+      .as_deref()
+      .map(str::trim)
+      .is_some_and(|p| !p.is_empty())
+    {
+      // Label hanya host:port — kredensial proxy tidak ikut ditampilkan.
+      let host_label = acc
+        .proxy_url
+        .as_deref()
+        .and_then(|raw| platform::parse_account_proxy(raw).ok().flatten())
+        .and_then(|u| {
+          u.host_str().map(|h| match u.port() {
+            Some(port) => format!("{h}:{port}"),
+            None => h.to_string(),
+          })
+        });
+      (
+        "proxy".to_string(),
+        match host_label {
+          Some(h) => format!("Proxy · {h}"),
+          None => "Proxy khusus".to_string(),
+        },
+      )
+    } else {
+      ("direct".to_string(), "Langsung".to_string())
+    };
+
+    let base = AccountHealthResult {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+      checked_at_ms: now_ms(),
+      route_kind,
+      route_label,
+      route_ok: false,
+      latency_ms: None,
+      route_message: String::new(),
+      session_state: "unknown".to_string(),
+      session_message: String::new(),
+      quota_percent: acc.quota_percent,
+      quota_text: acc.quota_text.clone(),
+      quota_detail: acc.quota_detail.clone(),
+    };
+
+    let effective_proxy = match effective {
+      Ok(url) => url,
+      Err(err) => {
+        return Ok(AccountHealthResult {
+          route_message: err,
+          session_message: "Sesi tidak bisa dicek karena jalur jaringan gagal disiapkan"
+            .to_string(),
+          ..base
+        });
+      }
+    };
+
+    // Probe jalur: permintaan HEAD (GET 1 byte bila HEAD ditolak) ke
+    // alamat masuk layanan lewat jalur efektif akun ini.
+    let probe_raw = effective_proxy
+      .as_ref()
+      .map(|u| u.to_string())
+      .unwrap_or_default();
+    let (route_ok, latency_ms, route_message) =
+      match platform::test_account_proxy(&entry_url, &probe_raw).await {
+        Ok(r) => (r.ok, Some(r.latency_ms), r.message),
+        Err(e) => (false, None, e),
+      };
+
+    if !route_ok {
+      return Ok(AccountHealthResult {
+        route_ok,
+        latency_ms,
+        route_message,
+        session_message: "Sesi tidak bisa dicek karena jalur jaringan tidak menjangkau server"
+          .to_string(),
+        ..base
+      });
+    }
+
+    if !provider_id.is_builtin() {
+      return Ok(AccountHealthResult {
+        route_ok,
+        latency_ms,
+        route_message,
+        session_message:
+          "Situs kustom tidak punya cek sesi protokol; hanya jalur jaringan yang diuji"
+            .to_string(),
+        ..base
+      });
+    }
+
+    // Desktop selain macOS/Windows tidak bisa membaca Cookie protokol;
+    // header kosong akan terlihat seperti sesi kedaluwarsa padahal belum
+    // tentu, jadi sesi dilaporkan tidak diketahui di platform itu.
+    if cfg!(all(desktop, not(any(target_os = "macos", windows)))) {
+      return Ok(AccountHealthResult {
+        route_ok,
+        latency_ms,
+        route_message,
+        session_message:
+          "Platform ini tidak mendukung cek sesi protokol; hanya jalur jaringan yang diuji"
+            .to_string(),
+        ..base
+      });
+    }
+
+    // Bukti sesi + kuota segar lewat refresh status ringan yang sama
+    // dengan sinkronisasi kuota berkala (tanpa pesan chat).
+    let refresh_result = if provider_id.is_cue() {
+      self.refresh_cue_account_status(app, &uuid).await
+    } else {
+      self
+        .refresh_lightweight_account_status(app, key.clone(), false)
+        .await
+    };
+
+    let fresh = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == provider_id && a.uuid == uuid)
+        .cloned()
+    };
+    let (session_state, session_message) = match refresh_result {
+      Err(err) => (
+        "unknown".to_string(),
+        format!("Cek sesi gagal: {err}"),
+      ),
+      Ok(_) => match fresh.as_ref().map(|a| &a.auth_state) {
+        Some(AuthState::Authenticated) => (
+          "alive".to_string(),
+          "Sesi masih hidup (penyegaran status protokol dijalankan saat cek)".to_string(),
+        ),
+        Some(AuthState::LoggedOut) => (
+          "expired".to_string(),
+          "Sesi kedaluwarsa — login ulang".to_string(),
+        ),
+        _ => (
+          "unknown".to_string(),
+          "Sesi tidak terkonfirmasi saat cek".to_string(),
+        ),
+      },
+    };
+
+    Ok(AccountHealthResult {
+      route_ok,
+      latency_ms,
+      route_message,
+      session_state,
+      session_message,
+      quota_percent: fresh.as_ref().and_then(|a| a.quota_percent).or(base.quota_percent),
+      quota_text: fresh
+        .as_ref()
+        .and_then(|a| a.quota_text.clone())
+        .or(base.quota_text),
+      quota_detail: fresh
+        .as_ref()
+        .and_then(|a| a.quota_detail.clone())
+        .or(base.quota_detail),
+      ..base
+    })
   }
 
   pub async fn copy_account_cookie(
@@ -10463,6 +10929,7 @@ impl SessionManager {
             Some("cue".to_string()),
             Some(uuid.to_string()),
             None,
+            false,
           )
           .await;
       }
@@ -12809,6 +13276,7 @@ impl SessionManager {
           Some(provider_id.as_str().to_string()),
           Some(account_uuid.to_string()),
           None,
+          false,
         )
         .await;
     }
@@ -16456,6 +16924,7 @@ impl SessionManager {
     reply_sound_custom_data_url: Option<String>,
     clear_reply_sound_custom: Option<bool>,
     notify_only_when_background: Option<bool>,
+    group_finished_notification_enabled: Option<bool>,
   ) -> Result<ManagerSnapshot, String> {
     let shortcut = raw_shortcut.trim().to_string();
     if shortcut.chars().count() > 80 {
@@ -16551,6 +17020,8 @@ impl SessionManager {
       };
       let next_notify_bg_only =
         notify_only_when_background.unwrap_or(previous.notify_only_when_background);
+      let next_group_finished = group_finished_notification_enabled
+        .unwrap_or(previous.group_finished_notification_enabled);
       locked.store.settings.minimize_to_tray = minimize_to_tray;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
@@ -16567,6 +17038,7 @@ impl SessionManager {
       locked.store.settings.reply_sound_custom_name = next_custom_name;
       locked.store.settings.reply_sound_custom_data_url = next_custom_data;
       locked.store.settings.notify_only_when_background = next_notify_bg_only;
+      locked.store.settings.group_finished_notification_enabled = next_group_finished;
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
         locked.store.settings = previous;
         return Err(err);
@@ -16649,7 +17121,9 @@ impl SessionManager {
       let _ = (warm_labels, should_trigger_prewarm);
     }
 
-    if snap.settings.reply_notification_enabled {
+    if snap.settings.reply_notification_enabled
+      || snap.settings.group_finished_notification_enabled
+    {
       let app_perm = app.clone();
       let _ = tokio::task::spawn_blocking(move || {
         use tauri_plugin_notification::{NotificationExt, PermissionState};
@@ -25413,8 +25887,9 @@ impl SessionManager {
     pending_approval: Option<Option<DirectApprovalRequest>>,
     persist: bool,
   ) -> bool {
-    let (snap_opt, notify_info) = {
+    let (snap_opt, notify_info, group_finished_candidate) = {
       let mut locked = self.inner.lock().await;
+      let group_finished_enabled = locked.store.settings.group_finished_notification_enabled;
       let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) else {
         return false;
       };
@@ -25462,23 +25937,80 @@ impl SessionManager {
         && status == GroupReplyStatus::Done
         && m.role == "assistant"
         && has_content
+        // Bila notifikasi "grup selesai" aktif, notifikasi per anggota
+        // ditahan agar tidak dobel: satu ringkasan saja di akhir putaran.
+        // Notifikasi menunggu konfirmasi di atas tetap tampil.
+        && !group_finished_enabled
       {
         let preview = Self::format_notification_preview(&m.content, !m.media.is_empty());
         Some((format!("{group_name} · {}", m.sender_name), preview))
       } else {
         None
       };
+      let msg_is_assistant = m.role == "assistant";
       // v0.6.8-ID: pangkas riwayat grup di jalur update juga (relay/komandan/
       // watcher menambah pesan tanpa lewat jalur kirim).
       cap_group_messages(&mut g.messages);
+      // Titik selesai putaran grup (semua mode: Paralel/Relai/Tinjauan/
+      // Komandan melewati fungsi ini): balasan ini baru saja mencapai
+      // status akhir dan tidak ada lagi balasan asisten yang aktif di
+      // grup. Menunggu konfirmasi dihitung masih aktif, jadi putaran
+      // belum dianggap selesai sebelum pengguna memutuskan.
+      let group_finished_candidate = if group_finished_enabled
+        && msg_is_assistant
+        && matches!(
+          status,
+          GroupReplyStatus::Done | GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+        )
+        && !matches!(
+          prev_status,
+          GroupReplyStatus::Done | GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+        )
+        && !g.messages.iter().any(|x| {
+          x.role == "assistant"
+            && matches!(
+              x.status,
+              GroupReplyStatus::Queued
+                | GroupReplyStatus::Sending
+                | GroupReplyStatus::Streaming
+                | GroupReplyStatus::WaitingApproval
+            )
+        }) {
+        let last_user_idx = g.messages.iter().rposition(|x| x.role == "user");
+        let round_key = last_user_idx
+          .map(|idx| g.messages[idx].id.clone())
+          .unwrap_or_default();
+        let assistant_count = match last_user_idx {
+          Some(idx) => g.messages[idx + 1..]
+            .iter()
+            .filter(|x| x.role == "assistant")
+            .count(),
+          None => g
+            .messages
+            .iter()
+            .filter(|x| x.role == "assistant")
+            .count(),
+        };
+        Some((round_key, assistant_count))
+      } else {
+        None
+      };
       if persist {
         let _ = save_store_atomic(&locked.store_path, &locked.store);
         if status == GroupReplyStatus::Done {
           self.mark_store_dirty();
         }
       }
-      (Some(Self::snapshot_from_locked(&locked)), notify_info)
+      (
+        Some(Self::snapshot_from_locked(&locked)),
+        notify_info,
+        group_finished_candidate,
+      )
     };
+
+    if let Some((round_key, assistant_count)) = group_finished_candidate {
+      self.queue_group_finished_check(group_id, round_key, assistant_count);
+    }
 
     if let Some(snap) = snap_opt {
       self.emit_snapshot(app, &snap);
@@ -25492,6 +26024,7 @@ impl SessionManager {
             None,
             None,
             Some(group_id.to_string()),
+            false,
           )
           .await;
       }

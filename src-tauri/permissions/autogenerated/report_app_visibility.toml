@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-report-app-visibility"
+description = "Enables the report_app_visibility command without any pre-configured scope."
+commands.allow = ["report_app_visibility"]
+
+[[permission]]
+identifier = "deny-report-app-visibility"
+description = "Denies the report_app_visibility command without any pre-configured scope."
+commands.deny = ["report_app_visibility"]

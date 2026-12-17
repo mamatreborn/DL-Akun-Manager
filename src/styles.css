@@ -11625,3 +11625,239 @@ body.wx-col-resizing * {
   flex: 1 1 120px;
   font-size: 12.5px;
 }
+
+/* Pemilih templat sekali-tap (tombol ⚡ di composer) */
+.tpl-picker-empty {
+  padding: 7px 10px;
+  white-space: normal;
+}
+.tpl-picker-manage {
+  border-top: 1px solid var(--border-strong);
+  border-radius: 0 0 7px 7px;
+}
+
+/* Kunci Aplikasi (PIN) */
+.app-lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--stage-bg);
+  color: var(--text-main);
+  padding: 20px;
+  overflow-y: auto;
+}
+.app-lock-card {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.app-lock-logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.16);
+}
+.app-lock-title {
+  font-size: 17px;
+  font-weight: 650;
+}
+.app-lock-dots {
+  display: flex;
+  gap: 14px;
+  min-height: 14px;
+}
+.app-lock-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 2px solid var(--border-strong);
+  background: transparent;
+}
+.app-lock-dot.filled {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.app-lock-dots.shake {
+  animation: app-lock-shake 0.35s ease;
+}
+@keyframes app-lock-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-7px); }
+  50% { transform: translateX(7px); }
+  75% { transform: translateX(-4px); }
+}
+.app-lock-hint {
+  font-size: 12.5px;
+  color: var(--text-sub);
+  min-height: 18px;
+}
+.app-lock-error {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--danger);
+  min-height: 18px;
+}
+.app-lock-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  gap: 12px;
+  justify-content: center;
+}
+.app-lock-key {
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--list-bg);
+  color: var(--text-main);
+  font-size: 26px;
+  font-weight: 560;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.app-lock-key:active:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+.app-lock-key:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.app-lock-key.is-empty {
+  border: none;
+  background: transparent;
+  cursor: default;
+}
+.app-lock-foot {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  max-width: 300px;
+}
+.app-lock-warn {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.app-lock-pin-input {
+  letter-spacing: 4px;
+  font-size: 16px;
+}
+
+/* === Cek Kesehatan Akun === */
+.account-health-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+}
+.account-health-bar-btn {
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.35));
+  background: var(--card-bg, transparent);
+  color: inherit;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.account-health-bar-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.account-health-bar-summary {
+  font-size: 11.5px;
+  color: var(--text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-health-line {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-sub);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.account-health-line.tone-warn {
+  color: #b45309;
+}
+.account-health-line.tone-bad {
+  color: #dc2626;
+  font-weight: 500;
+}
+.account-health-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-health-time {
+  flex-shrink: 0;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+.account-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #9ca3af;
+}
+.account-health-dot.tone-ok {
+  background: #07c160;
+}
+.account-health-dot.tone-warn {
+  background: #f59e0b;
+}
+.account-health-dot.tone-bad {
+  background: #fa5151;
+}
+.account-health-dot.tone-unknown {
+  background: #9ca3af;
+}
+.account-health-spinner {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(148, 163, 184, 0.35);
+  border-top-color: var(--primary, #07c160);
+  animation: dlam-spin 0.8s linear infinite;
+}
+.account-health-detail-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+.account-health-detail-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-sub);
+  margin-top: 6px;
+}
+.account-health-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

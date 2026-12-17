@@ -194,6 +194,328 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
   }
 }
 
+// === Cek Kesehatan Akun ===
+// Hasil cek terakhir per akun disimpan lokal (localStorage, pola Prompt
+// Terjadwal/kunci PIN) supaya titik status tetap tampil setelah aplikasi
+// dibuka lagi. Pengecekan sendiri di backend (check_account_health):
+// probe jalur efektif + refresh status protokol ringan, tanpa mengirim
+// pesan chat. Akun diuji maks 3 bersamaan agar tidak membanjiri server.
+type AccountHealthRouteKind = "direct" | "proxy" | "pool" | "wireguard";
+type AccountHealthSessionState = "alive" | "expired" | "unknown";
+interface AccountHealthRecord {
+  providerId: ProviderId;
+  uuid: string;
+  checkedAtMs: number;
+  routeKind: AccountHealthRouteKind;
+  routeLabel: string;
+  routeOk: boolean;
+  latencyMs: number | null;
+  routeMessage: string;
+  sessionState: AccountHealthSessionState;
+  sessionMessage: string;
+  quotaPercent: number | null;
+  quotaText: string | null;
+  quotaDetail: QuotaDetail | null;
+}
+
+const ACCOUNT_HEALTH_STORAGE_KEY = "dl.account_health.v1";
+const ACCOUNT_HEALTH_SLOW_MS = 2500;
+const ACCOUNT_HEALTH_MAX_PARALLEL = 3;
+
+function loadAccountHealthRecords(): Record<string, AccountHealthRecord> {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_HEALTH_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, AccountHealthRecord> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue;
+      const rec = value as Partial<AccountHealthRecord>;
+      if (
+        typeof rec.providerId !== "string" ||
+        typeof rec.uuid !== "string" ||
+        typeof rec.checkedAtMs !== "number"
+      ) {
+        continue;
+      }
+      out[key] = {
+        providerId: rec.providerId,
+        uuid: rec.uuid,
+        checkedAtMs: rec.checkedAtMs,
+        routeKind:
+          rec.routeKind === "proxy" || rec.routeKind === "pool" || rec.routeKind === "wireguard"
+            ? rec.routeKind
+            : "direct",
+        routeLabel: typeof rec.routeLabel === "string" ? rec.routeLabel : "",
+        routeOk: rec.routeOk === true,
+        latencyMs: typeof rec.latencyMs === "number" ? rec.latencyMs : null,
+        routeMessage: typeof rec.routeMessage === "string" ? rec.routeMessage : "",
+        sessionState:
+          rec.sessionState === "alive" || rec.sessionState === "expired"
+            ? rec.sessionState
+            : "unknown",
+        sessionMessage: typeof rec.sessionMessage === "string" ? rec.sessionMessage : "",
+        quotaPercent: typeof rec.quotaPercent === "number" ? rec.quotaPercent : null,
+        quotaText: typeof rec.quotaText === "string" ? rec.quotaText : null,
+        quotaDetail:
+          rec.quotaDetail && typeof rec.quotaDetail === "object" ? rec.quotaDetail : null,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+let accountHealthRecords: Record<string, AccountHealthRecord> = loadAccountHealthRecords();
+const accountHealthCheckingKeys = new Set<string>();
+let accountHealthRunTotal = 0;
+let accountHealthRunDone = 0;
+
+function accountHealthKey(providerId: ProviderId, uuid: string): string {
+  return `${providerId}:${uuid}`;
+}
+
+function saveAccountHealthRecords(): void {
+  try {
+    localStorage.setItem(ACCOUNT_HEALTH_STORAGE_KEY, JSON.stringify(accountHealthRecords));
+  } catch {
+    // Penyimpanan penuh/diblokir tidak boleh menjatuhkan aplikasi.
+  }
+}
+
+function accountHealthRecordFor(acc: AccountRecord): AccountHealthRecord | null {
+  return accountHealthRecords[accountHealthKey(acc.providerId, acc.uuid)] ?? null;
+}
+
+type AccountHealthTone = "ok" | "warn" | "bad" | "unknown";
+
+function accountHealthTone(acc: AccountRecord, rec: AccountHealthRecord): AccountHealthTone {
+  if (rec.sessionState === "expired" || !rec.routeOk) return "bad";
+  const quotaStatus = resolveQuotaState(acc).status;
+  if (quotaStatus === "low" || quotaStatus === "critical") return "warn";
+  if (typeof rec.latencyMs === "number" && rec.latencyMs > ACCOUNT_HEALTH_SLOW_MS) return "warn";
+  if (rec.sessionState === "unknown") return "warn";
+  return "ok";
+}
+
+function accountHealthQuotaText(rec: AccountHealthRecord): string {
+  if (typeof rec.quotaPercent === "number") {
+    return t("Kuota sisa {0}%", Math.max(0, Math.min(100, rec.quotaPercent)));
+  }
+  if (rec.quotaText && rec.quotaText.trim()) return tBackend(rec.quotaText.trim());
+  if (rec.quotaDetail?.planValue?.trim()) return tBackend(rec.quotaDetail.planValue.trim());
+  return t("kuota tidak diketahui");
+}
+
+function accountHealthRouteText(rec: AccountHealthRecord): string {
+  const base =
+    rec.routeKind === "wireguard"
+      ? rec.routeOk
+        ? t("WireGuard aktif")
+        : t("WireGuard bermasalah")
+      : rec.routeKind === "pool"
+        ? rec.routeOk
+          ? t("Pool proxy aktif")
+          : t("Pool proxy bermasalah")
+        : rec.routeKind === "proxy"
+          ? rec.routeOk
+            ? t("Proxy aktif")
+            : t("Proxy bermasalah")
+          : rec.routeOk
+            ? t("Jalur langsung")
+            : t("Jalur langsung bermasalah");
+  return typeof rec.latencyMs === "number" && rec.routeOk
+    ? `${base} · ${rec.latencyMs}ms`
+    : base;
+}
+
+function accountHealthSummaryText(_acc: AccountRecord, rec: AccountHealthRecord): string {
+  if (rec.sessionState === "expired") return t("Sesi kedaluwarsa — login ulang");
+  if (!rec.routeOk) return t("Jalur mati — {0}", accountHealthRouteText(rec));
+  const parts = [accountHealthQuotaText(rec), accountHealthRouteText(rec)];
+  if (rec.sessionState === "unknown") parts.push(t("sesi tidak diketahui"));
+  return parts.join(" · ");
+}
+
+// Baris titik status di kartu akun. Belum pernah dicek: titik abu-abu
+// "belum dicek" supaya jelas bedanya dari sehat/bermasalah.
+function renderAccountHealthLineHtml(acc: AccountRecord): string {
+  const key = accountHealthKey(acc.providerId, acc.uuid);
+  if (accountHealthCheckingKeys.has(key)) {
+    return `<div class="account-health-line is-checking"><span class="account-health-spinner" aria-hidden="true"></span><span>${tHtml("Memeriksa kesehatan…")}</span></div>`;
+  }
+  const rec = accountHealthRecordFor(acc);
+  if (!rec) {
+    return `<div class="account-health-line tone-unknown"><span class="account-health-dot tone-unknown"></span><span>${tHtml("Kesehatan belum dicek")}</span></div>`;
+  }
+  const tone = accountHealthTone(acc, rec);
+  const summary = accountHealthSummaryText(acc, rec);
+  const timeText = formatShortTime(rec.checkedAtMs);
+  return `<div class="account-health-line tone-${tone}" title="${escapeHtml(`${summary} · ${t("dicek {0}", timeText)}`)}"><span class="account-health-dot tone-${tone}"></span><span class="account-health-text">${escapeHtml(summary)}</span><span class="account-health-time">${escapeHtml(timeText)}</span></div>`;
+}
+
+function accountHealthCounts(state: ManagerSnapshot): {
+  ok: number;
+  warn: number;
+  bad: number;
+  unchecked: number;
+} {
+  const counts = { ok: 0, warn: 0, bad: 0, unchecked: 0 };
+  for (const acc of state.accounts) {
+    const rec = accountHealthRecordFor(acc);
+    if (!rec) {
+      counts.unchecked += 1;
+      continue;
+    }
+    const tone = accountHealthTone(acc, rec);
+    if (tone === "ok") counts.ok += 1;
+    else if (tone === "warn") counts.warn += 1;
+    else counts.bad += 1;
+  }
+  return counts;
+}
+
+function accountHealthRunning(): boolean {
+  return accountHealthCheckingKeys.size > 0;
+}
+
+async function checkOneAccountHealth(acc: AccountRecord): Promise<void> {
+  const key = accountHealthKey(acc.providerId, acc.uuid);
+  try {
+    const rec = await invoke<AccountHealthRecord>("check_account_health", {
+      providerId: acc.providerId,
+      uuid: acc.uuid,
+    });
+    accountHealthRecords = { ...accountHealthRecords, [key]: rec };
+  } catch (err) {
+    accountHealthRecords = {
+      ...accountHealthRecords,
+      [key]: {
+        providerId: acc.providerId,
+        uuid: acc.uuid,
+        checkedAtMs: Date.now(),
+        routeKind: acc.wireguardConfig
+          ? "wireguard"
+          : acc.proxyPoolId
+            ? "pool"
+            : acc.proxyUrl
+              ? "proxy"
+              : "direct",
+        routeLabel: "",
+        routeOk: false,
+        latencyMs: null,
+        routeMessage: String(err),
+        sessionState: "unknown",
+        sessionMessage: t("Cek kesehatan gagal dijalankan"),
+        quotaPercent: acc.quotaPercent,
+        quotaText: acc.quotaText,
+        quotaDetail: acc.quotaDetail,
+      },
+    };
+  }
+  saveAccountHealthRecords();
+}
+
+// Uji daftar akun maks 3 bersamaan; tombol pemanggil nonaktif selama
+// berjalan (accountHealthRunning) dan tiap kartu menunjukkan spinner.
+async function runAccountHealthCheck(accounts: AccountRecord[]): Promise<void> {
+  // Hormati kunci PIN: cek hanya berjalan saat aplikasi tidak terkunci.
+  if (appLockLocked || accounts.length === 0) return;
+  const queue = accounts.filter(
+    (acc) => !accountHealthCheckingKeys.has(accountHealthKey(acc.providerId, acc.uuid))
+  );
+  if (queue.length === 0) return;
+  accountHealthRunTotal = queue.length;
+  accountHealthRunDone = 0;
+  for (const acc of queue) {
+    accountHealthCheckingKeys.add(accountHealthKey(acc.providerId, acc.uuid));
+  }
+  rerenderPreservingScroll();
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < queue.length) {
+      const acc = queue[cursor];
+      cursor += 1;
+      await checkOneAccountHealth(acc);
+      accountHealthCheckingKeys.delete(accountHealthKey(acc.providerId, acc.uuid));
+      accountHealthRunDone += 1;
+      rerenderPreservingScroll();
+    }
+  };
+  const workers = Array.from(
+    { length: Math.min(ACCOUNT_HEALTH_MAX_PARALLEL, queue.length) },
+    () => worker()
+  );
+  await Promise.all(workers);
+  accountHealthRunTotal = 0;
+  accountHealthRunDone = 0;
+  rerenderPreservingScroll();
+}
+
+// Bilah di atas daftar Kontak (HP): tombol cek semua + ringkasan titik.
+function renderAccountHealthBarHtml(state: ManagerSnapshot): string {
+  if (state.accounts.length === 0) return "";
+  const counts = accountHealthCounts(state);
+  const running = accountHealthRunning();
+  const summaryParts: string[] = [];
+  if (counts.ok > 0) summaryParts.push(t("🟢 {0} sehat", counts.ok));
+  if (counts.warn > 0) summaryParts.push(t("🟡 {0} perhatian", counts.warn));
+  if (counts.bad > 0) summaryParts.push(t("🔴 {0} bermasalah", counts.bad));
+  if (counts.unchecked > 0) summaryParts.push(t("⚪ {0} belum dicek", counts.unchecked));
+  return `
+    <div class="account-health-bar">
+      <button id="check-all-health-btn" class="account-health-bar-btn" type="button" ${running ? "disabled" : ""}>${running ? escapeHtml(t("🩺 Memeriksa… {0}/{1}", accountHealthRunDone, accountHealthRunTotal)) : tHtml("🩺 Cek semua akun")}</button>
+      <span class="account-health-bar-summary">${escapeHtml(summaryParts.join(" · "))}</span>
+    </div>
+  `;
+}
+
+// Rincian hasil cek terakhir + tombol tindakan (detail akun: modal
+// Pengaturan akun di HP/desktop dan drawer detail desktop).
+function renderAccountHealthDetailHtml(acc: AccountRecord): string {
+  const key = accountHealthKey(acc.providerId, acc.uuid);
+  const checking = accountHealthCheckingKeys.has(key);
+  const rec = accountHealthRecordFor(acc);
+  const hasWireguard = Boolean(acc.wireguardConfig && acc.wireguardConfig.trim());
+  let bodyHtml: string;
+  if (checking) {
+    bodyHtml = `<div class="account-health-detail-line"><span class="account-health-spinner" aria-hidden="true"></span><span>${tHtml("Memeriksa kesehatan…")}</span></div>`;
+  } else if (!rec) {
+    bodyHtml = `<div class="account-health-detail-line"><span class="account-health-dot tone-unknown"></span><span>${tHtml("Belum pernah dicek. Cek menguji sesi, kuota, dan jalur jaringan tanpa mengirim pesan chat.")}</span></div>`;
+  } else {
+    const tone = accountHealthTone(acc, rec);
+    const sessionText =
+      rec.sessionState === "alive"
+        ? t("Sesi masih hidup")
+        : rec.sessionState === "expired"
+          ? t("Sesi kedaluwarsa — login ulang")
+          : t("Sesi tidak diketahui");
+    const routeText = `${rec.routeLabel || accountHealthRouteText(rec)}${rec.routeOk ? "" : ` — ${t("tidak menjangkau server")}`}${typeof rec.latencyMs === "number" ? ` · ${rec.latencyMs}ms` : ""}`;
+    bodyHtml = `
+      <div class="account-health-detail-line"><span class="account-health-dot tone-${tone}"></span><strong>${escapeHtml(accountHealthSummaryText(acc, rec))}</strong></div>
+      <div class="wx-drawer-kv"><span>${tHtml("Sesi")}</span><strong title="${escapeHtml(rec.sessionMessage)}">${escapeHtml(sessionText)}</strong></div>
+      <div class="wx-drawer-kv"><span>${tHtml("Kuota")}</span><strong>${escapeHtml(accountHealthQuotaText(rec))}</strong></div>
+      <div class="wx-drawer-kv"><span>${tHtml("Jalur jaringan")}</span><strong title="${escapeHtml(rec.routeMessage)}">${escapeHtml(routeText)}</strong></div>
+      <div class="wx-drawer-kv"><span>${tHtml("Dicek terakhir")}</span><strong>${escapeHtml(formatShortTime(rec.checkedAtMs))}</strong></div>
+      ${rec.sessionMessage ? `<div class="account-health-detail-note">${escapeHtml(rec.sessionMessage)}</div>` : ""}
+      ${!rec.routeOk && rec.routeMessage ? `<div class="account-health-detail-note">${escapeHtml(rec.routeMessage)}</div>` : ""}
+    `;
+  }
+  return `
+    <div class="account-health-detail">
+      ${bodyHtml}
+      <div class="account-health-actions">
+        <button class="btn mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-recheck-uuid="${escapeHtml(acc.uuid)}" type="button" ${checking ? "disabled" : ""}>${checking ? tHtml("Memeriksa…") : tHtml("🩺 Cek ulang")}</button>
+        <button class="btn mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button>
+        ${hasWireguard ? `<button class="btn danger-outline mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-wireguard-off-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Matikan WireGuard")}</button>` : ""}
+      </div>
+      ${hasWireguard ? `<div class="account-health-detail-note">${tHtml("Matikan WireGuard menghapus config tersimpan akun ini; untuk mengaktifkan lagi, impor ulang file .conf.")}</div>` : ""}
+    </div>
+  `;
+}
+
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
 type SettingsTab = "general" | "automation" | "notifications" | "integrations" | "network" | "about";
@@ -283,6 +605,15 @@ type ModalMode =
       error?: string;
     }
   | {
+      kind: "app-lock";
+      currentDraft: string;
+      newDraft: string;
+      confirmDraft: string;
+      disableDraft: string;
+      autoLockDraft: AppLockAutoMode;
+      error?: string;
+    }
+  | {
       kind: "note-editor";
       noteId: string | null;
       titleDraft: string;
@@ -319,6 +650,7 @@ type ModalMode =
       replySoundCustomDataUrl: string | null;
       clearReplySoundCustom: boolean;
       notifyOnlyWhenBackground: boolean;
+      groupFinishedNotificationEnabled: boolean;
       bridgeEnabled: boolean;
       bridgePort: number;
       bridgeMaxSteps: number;
@@ -1236,6 +1568,7 @@ const ICON_POOL_RAIL = `<svg width="20" height="20" viewBox="0 0 24 24" fill="no
 const ICON_MORE_DOTS = `<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+const ICON_LOCK = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
 const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
@@ -2313,7 +2646,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.6.9";
+const DL_APP_VERSION = "0.7.0";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -2807,6 +3140,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           ${ICON_UPDATE}
           <span>${updateState.result?.hasUpdate ? t("Baru") : t("Perbarui")}</span>
           ${updateState.result?.hasUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
+        </button>
+        <button id="open-app-lock-btn" class="wx-rail-util-btn" title="${tHtml("Kunci Aplikasi (PIN)")}" type="button">
+          ${ICON_LOCK}
+          <span>${tHtml("Kunci")}</span>
         </button>
         <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("Pengaturan ikon baki sistem dan pintasan global")}" type="button">
           ${ICON_SETTINGS}
@@ -3332,6 +3669,7 @@ function renderDesktopContactsTab(
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("Buka percakapan"))}</div>
+                                  ${renderAccountHealthLineHtml(acc)}
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
                                 </div>
                                 <div class="wx-row-ops row-ops">
@@ -3454,6 +3792,7 @@ function renderDesktopContactsTab(
       <button id="smart-switch-btn" class="wx-tool-chip" title="${tHtml("Beralih ke akun {0} dengan sisa kuota terbanyak", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_BOLT}<span>${tHtml("Beralih cerdas")}</span></button>
       <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("Urutkan {0} berdasarkan sisa kuota", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("Urut kuota")}</span></button>
       <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("Segarkan kuota semua platform")}" type="button">${ICON_REFRESH}<span>${tHtml("Segarkan kuota")}</span></button>
+      <button id="check-all-health-btn" class="wx-tool-chip" title="${tHtml("Uji sesi, kuota, dan jalur jaringan semua akun tanpa mengirim pesan")}" type="button" ${accountHealthRunning() || state.accounts.length === 0 ? "disabled" : ""}><span>${accountHealthRunning() ? escapeHtml(t("🩺 Memeriksa… {0}/{1}", accountHealthRunDone, accountHealthRunTotal)) : tHtml("🩺 Cek semua akun")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("Dasbor kuota dan status masuk")}" type="button"><span>${tHtml("Ringkasan")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("Tambah situs web kustom terisolasi")}" type="button">${ICON_PLUS}<span>${tHtml("Situs kustom")}</span></button>
     </div>
@@ -3841,6 +4180,9 @@ function renderDesktopDetailDrawer(
           <div class="wx-drawer-kv"><span>${tHtml("Rute proxy")}</span><strong title="${escapeHtml(drawerProxyText)}">${escapeHtml(drawerProxyText)}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("Penyamaran zona waktu")}</span><strong title="${escapeHtml(acc.timezone || t("Ikuti sistem"))}">${escapeHtml(acc.timezone || t("Ikuti sistem"))}</strong></div>
         </div>
+
+        <div class="wx-drawer-section-title">${tHtml("🩺 Kesehatan akun")}</div>
+        <div class="wx-drawer-card">${renderAccountHealthDetailHtml(acc)}</div>
 
         <div class="wx-drawer-section-title">${tHtml("Aksi cepat (2)")}</div>
         <div class="wx-drawer-actions">
@@ -5581,6 +5923,467 @@ function openScheduledPromptsModal(preferGroupId?: string | null): void {
   });
 }
 
+
+// === Kunci Aplikasi / PIN (frontend-only) ===
+// PIN tidak pernah disimpan mentah: yang disimpan hanya hash SHA-256 ber-salt
+// acak dengan iterasi (lihat APP_LOCK_ITERATIONS) di localStorage. SHA-256
+// dihitung dengan implementasi murni di bawah supaya tidak bergantung pada
+// crypto.subtle (WebCrypto) yang ketersediaannya berbeda antar WebView
+// (secure context). Salt acak memakai crypto.getRandomValues bila ada.
+// Ini kunci layar aplikasi, bukan enkripsi data: data di perangkat tidak
+// dienkripsi ulang oleh fitur ini.
+type AppLockAutoMode = "open" | "1" | "5" | "15" | "background";
+interface AppLockRecord {
+  enabled: boolean;
+  saltHex: string;
+  hashHex: string;
+  iterations: number;
+  pinLength: number;
+  autoLock: AppLockAutoMode;
+  failCount: number;
+  lockedUntilMs: number;
+}
+
+const APP_LOCK_STORAGE_KEY = "dl.app_lock.v1";
+const APP_LOCK_ITERATIONS = 20000;
+const APP_LOCK_MAX_FAILS = 5;
+const APP_LOCK_COOLDOWN_MS = 30_000;
+
+function loadAppLockRecord(): AppLockRecord | null {
+  try {
+    const raw = localStorage.getItem(APP_LOCK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AppLockRecord>;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      typeof parsed.saltHex !== "string" ||
+      typeof parsed.hashHex !== "string" ||
+      !parsed.saltHex ||
+      !parsed.hashHex
+    ) {
+      return null;
+    }
+    const autoLock: AppLockAutoMode =
+      parsed.autoLock === "1" ||
+      parsed.autoLock === "5" ||
+      parsed.autoLock === "15" ||
+      parsed.autoLock === "background"
+        ? parsed.autoLock
+        : "open";
+    return {
+      enabled: parsed.enabled === true,
+      saltHex: parsed.saltHex,
+      hashHex: parsed.hashHex,
+      iterations:
+        typeof parsed.iterations === "number" && parsed.iterations > 0
+          ? Math.floor(parsed.iterations)
+          : APP_LOCK_ITERATIONS,
+      pinLength:
+        typeof parsed.pinLength === "number" && parsed.pinLength >= 4 && parsed.pinLength <= 6
+          ? Math.floor(parsed.pinLength)
+          : 4,
+      autoLock,
+      failCount: typeof parsed.failCount === "number" ? Math.max(0, Math.floor(parsed.failCount)) : 0,
+      lockedUntilMs: typeof parsed.lockedUntilMs === "number" ? parsed.lockedUntilMs : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+let appLockRecord: AppLockRecord | null = loadAppLockRecord();
+// Aplikasi yang dibuka dengan kunci aktif langsung terkunci sebelum data
+// apa pun dirender (render() hanya menggambar layar kunci selama terkunci).
+let appLockLocked = Boolean(appLockRecord?.enabled);
+let appLockPinDraft = "";
+let appLockError = "";
+let appLockShake = false;
+let appLockLastActivityAt = Date.now();
+let appLockCooldownTimer: number | null = null;
+
+function saveAppLockRecord(): void {
+  try {
+    if (appLockRecord) {
+      localStorage.setItem(APP_LOCK_STORAGE_KEY, JSON.stringify(appLockRecord));
+    } else {
+      localStorage.removeItem(APP_LOCK_STORAGE_KEY);
+    }
+  } catch {
+    // Penyimpanan diblokir/penuh: jangan jatuhkan aplikasi.
+  }
+}
+
+function appLockEnabled(): boolean {
+  return Boolean(appLockRecord?.enabled);
+}
+
+function appLockAutoLabel(mode: AppLockAutoMode): string {
+  if (mode === "1") return t("Setelah 1 menit tidak aktif");
+  if (mode === "5") return t("Setelah 5 menit tidak aktif");
+  if (mode === "15") return t("Setelah 15 menit tidak aktif");
+  if (mode === "background") return t("Saat aplikasi ke latar belakang");
+  return t("Hanya saat aplikasi dibuka");
+}
+
+// --- SHA-256 murni (FIPS 180-4), input/output Uint8Array ---
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function sha256Bytes(input: Uint8Array): Uint8Array {
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bitLen = input.length * 8;
+  const paddedLen = (((input.length + 9 + 63) >> 6) << 6) >>> 0;
+  const msg = new Uint8Array(paddedLen);
+  msg.set(input);
+  msg[input.length] = 0x80;
+  const view = new DataView(msg.buffer);
+  view.setUint32(paddedLen - 4, bitLen >>> 0);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000));
+  const w = new Uint32Array(64);
+  for (let block = 0; block < paddedLen; block += 64) {
+    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(block + i * 4);
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i += 1) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + s1 + ch + SHA256_K[i] + w[i]) | 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (s0 + maj) | 0;
+      hh = g; g = f; f = e; e = (d + temp1) | 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+  }
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  h.forEach((word, i) => outView.setUint32(i * 4, word >>> 0));
+  return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(Math.floor(hex.length / 2));
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function appLockRandomSalt(): Uint8Array {
+  const salt = new Uint8Array(16);
+  try {
+    crypto.getRandomValues(salt);
+  } catch {
+    for (let i = 0; i < salt.length; i += 1) salt[i] = Math.floor(Math.random() * 256);
+  }
+  return salt;
+}
+
+// Hash beriterasi: h0 = SHA256(salt || PIN), lalu h = SHA256(h || salt)
+// diulang sampai `iterations` kali total.
+function appLockHashPin(pin: string, salt: Uint8Array, iterations: number): string {
+  const pinBytes = new TextEncoder().encode(pin);
+  let buf = new Uint8Array(salt.length + pinBytes.length);
+  buf.set(salt);
+  buf.set(pinBytes, salt.length);
+  let digest = sha256Bytes(buf);
+  for (let i = 1; i < iterations; i += 1) {
+    buf = new Uint8Array(digest.length + salt.length);
+    buf.set(digest);
+    buf.set(salt, digest.length);
+    digest = sha256Bytes(buf);
+  }
+  return bytesToHex(digest);
+}
+
+function appLockVerifyPin(pin: string): boolean {
+  if (!appLockRecord) return false;
+  const candidate = appLockHashPin(pin, hexToBytes(appLockRecord.saltHex), appLockRecord.iterations);
+  const expected = appLockRecord.hashHex;
+  if (candidate.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < candidate.length; i += 1) {
+    diff |= candidate.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function appLockSetPin(pin: string, autoLock: AppLockAutoMode): void {
+  const salt = appLockRandomSalt();
+  appLockRecord = {
+    enabled: true,
+    saltHex: bytesToHex(salt),
+    hashHex: appLockHashPin(pin, salt, APP_LOCK_ITERATIONS),
+    iterations: APP_LOCK_ITERATIONS,
+    pinLength: pin.length,
+    autoLock,
+    failCount: 0,
+    lockedUntilMs: 0,
+  };
+  saveAppLockRecord();
+}
+
+function appLockCooldownLeftMs(): number {
+  if (!appLockRecord) return 0;
+  return Math.max(0, appLockRecord.lockedUntilMs - Date.now());
+}
+
+function lockAppNow(): void {
+  if (!appLockEnabled() || appLockLocked) return;
+  appLockLocked = true;
+  appLockPinDraft = "";
+  appLockError = "";
+  appLockShake = false;
+  // Tutup modal apa pun supaya isinya tidak menunggu di balik layar kunci,
+  // dan sembunyikan webview akun native (desktop) lewat jalur modal yang sama.
+  modal = { kind: "none" };
+  const active = document.activeElement as HTMLElement | null;
+  active?.blur?.();
+  void invoke("set_modal_active", { active: true }).catch(() => {});
+  render();
+}
+
+function unlockApp(): void {
+  appLockLocked = false;
+  appLockPinDraft = "";
+  appLockError = "";
+  appLockShake = false;
+  appLockLastActivityAt = Date.now();
+  if (appLockRecord && (appLockRecord.failCount !== 0 || appLockRecord.lockedUntilMs !== 0)) {
+    appLockRecord.failCount = 0;
+    appLockRecord.lockedUntilMs = 0;
+    saveAppLockRecord();
+  }
+  if (modal.kind === "none") {
+    void invoke("set_modal_active", { active: false })
+      .then((next) => {
+        snapshot = next as ManagerSnapshot;
+        render();
+      })
+      .catch(() => render());
+  }
+  render();
+}
+
+// Catat satu PIN salah (layar kunci maupun pengaturan). Mengembalikan true
+// bila jeda anti-tebak baru saja dimulai.
+function appLockRegisterFail(): boolean {
+  if (!appLockRecord) return false;
+  appLockRecord.failCount += 1;
+  let cooldownStarted = false;
+  if (appLockRecord.failCount >= APP_LOCK_MAX_FAILS) {
+    appLockRecord.failCount = 0;
+    appLockRecord.lockedUntilMs = Date.now() + APP_LOCK_COOLDOWN_MS;
+    cooldownStarted = true;
+  }
+  saveAppLockRecord();
+  return cooldownStarted;
+}
+
+function appLockTryUnlock(): void {
+  if (!appLockLocked || !appLockRecord) return;
+  if (appLockCooldownLeftMs() > 0) return;
+  const pin = appLockPinDraft;
+  if (pin.length < 4) return;
+  if (appLockVerifyPin(pin)) {
+    unlockApp();
+    return;
+  }
+  appLockPinDraft = "";
+  appLockShake = true;
+  appLockError = appLockRegisterFail()
+    ? t("PIN salah {0} kali. Tunggu {1} detik sebelum mencoba lagi.", APP_LOCK_MAX_FAILS, Math.round(APP_LOCK_COOLDOWN_MS / 1000))
+    : t("PIN salah. Coba lagi.");
+  render();
+}
+
+function appLockPressDigit(digit: string): void {
+  if (!appLockLocked || appLockCooldownLeftMs() > 0) return;
+  if (!/^\d$/.test(digit)) return;
+  const maxLen = appLockRecord?.pinLength ?? 6;
+  if (appLockPinDraft.length >= maxLen) return;
+  appLockPinDraft += digit;
+  appLockError = "";
+  appLockShake = false;
+  if (appLockPinDraft.length >= maxLen) {
+    appLockTryUnlock();
+    return;
+  }
+  render();
+}
+
+function appLockPressBackspace(): void {
+  if (!appLockLocked || appLockCooldownLeftMs() > 0) return;
+  appLockPinDraft = appLockPinDraft.slice(0, -1);
+  appLockError = "";
+  appLockShake = false;
+  render();
+}
+
+function renderAppLockScreen(): string {
+  const pinLength = appLockRecord?.pinLength ?? 4;
+  const cooldownSec = Math.ceil(appLockCooldownLeftMs() / 1000);
+  const dots = Array.from({ length: pinLength }, (_, i) =>
+    `<span class="app-lock-dot ${i < appLockPinDraft.length ? "filled" : ""}"></span>`
+  ).join("");
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "back"];
+  const keypad = keys
+    .map((key) => {
+      if (key === "") return `<span class="app-lock-key is-empty" aria-hidden="true"></span>`;
+      if (key === "back") {
+        return `<button class="app-lock-key" type="button" data-app-lock-back="1" aria-label="${tHtml("Hapus digit terakhir")}" ${cooldownSec > 0 ? "disabled" : ""}>⌫</button>`;
+      }
+      return `<button class="app-lock-key" type="button" data-app-lock-digit="${key}" ${cooldownSec > 0 ? "disabled" : ""}>${key}</button>`;
+    })
+    .join("");
+  const statusHtml =
+    cooldownSec > 0
+      ? `<div class="app-lock-error" role="alert">${escapeHtml(t("Terlalu banyak PIN salah. Coba lagi dalam {0} detik.", cooldownSec))}</div>`
+      : appLockError
+        ? `<div class="app-lock-error" role="alert">${escapeHtml(appLockError)}</div>`
+        : `<div class="app-lock-hint">${tHtml("Masukkan PIN untuk membuka aplikasi")}</div>`;
+  return `
+    <div class="app-lock-screen" role="dialog" aria-modal="true" aria-label="${tHtml("Kunci Aplikasi")}">
+      <div class="app-lock-card">
+        ${renderAppLogo("app-lock-logo")}
+        <div class="app-lock-title">${tHtml("DL Akun Manager terkunci")}</div>
+        <div class="app-lock-dots ${appLockShake ? "shake" : ""}" aria-hidden="true">${dots}</div>
+        ${statusHtml}
+        <div class="app-lock-keypad">${keypad}</div>
+        <div class="app-lock-foot">${tHtml("Lupa PIN? Data aplikasi harus di-reset (hapus data aplikasi) — tidak ada pintu belakang.")}</div>
+      </div>
+    </div>
+  `;
+}
+
+function bindAppLockScreenEvents(): void {
+  document.querySelectorAll<HTMLButtonElement>("[data-app-lock-digit]").forEach((btn) => {
+    btn.addEventListener("click", () => appLockPressDigit(btn.dataset.appLockDigit ?? ""));
+  });
+  document.querySelector("[data-app-lock-back]")?.addEventListener("click", () => {
+    appLockPressBackspace();
+  });
+  // Hitung mundur jeda anti-tebak: perbarui layar kunci tiap detik selama jeda.
+  if (appLockCooldownTimer !== null) {
+    window.clearInterval(appLockCooldownTimer);
+    appLockCooldownTimer = null;
+  }
+  if (appLockLocked && appLockCooldownLeftMs() > 0) {
+    appLockCooldownTimer = window.setInterval(() => {
+      if (!appLockLocked) {
+        if (appLockCooldownTimer !== null) window.clearInterval(appLockCooldownTimer);
+        appLockCooldownTimer = null;
+        return;
+      }
+      render();
+    }, 1000);
+  }
+}
+
+function openAppLockModal(): void {
+  if (modal.kind !== "none") return;
+  void setModal({
+    kind: "app-lock",
+    currentDraft: "",
+    newDraft: "",
+    confirmDraft: "",
+    disableDraft: "",
+    autoLockDraft: appLockRecord?.autoLock ?? "open",
+  });
+}
+
+function appLockIdleLimitMs(): number | null {
+  const mode = appLockRecord?.autoLock;
+  if (mode === "1") return 60_000;
+  if (mode === "5") return 5 * 60_000;
+  if (mode === "15") return 15 * 60_000;
+  return null;
+}
+
+function appLockCheckIdle(): void {
+  if (!appLockEnabled() || appLockLocked) return;
+  const limit = appLockIdleLimitMs();
+  if (limit === null) return;
+  // Sedang mengetik aktif = ada aktivitas keyboard, jadi batas idle belum
+  // tercapai. Bila kolom ketik masih fokus (mis. membaca draf), beri tenggang
+  // tambahan 5 menit sebelum mengunci.
+  const active = document.activeElement as HTMLElement | null;
+  const editableFocused = Boolean(
+    active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)
+  );
+  const effectiveLimit = limit + (editableFocused ? 5 * 60_000 : 0);
+  if (Date.now() - appLockLastActivityAt >= effectiveLimit) {
+    lockAppNow();
+  }
+}
+
+let appLockInitialized = false;
+function initAppLock(): void {
+  if (appLockInitialized) return;
+  appLockInitialized = true;
+  const markActivity = () => {
+    const now = Date.now();
+    if (now - appLockLastActivityAt > 1000) appLockLastActivityAt = now;
+  };
+  window.addEventListener("pointerdown", markActivity, { passive: true, capture: true });
+  window.addEventListener("touchstart", markActivity, { passive: true, capture: true });
+  window.addEventListener("wheel", markActivity, { passive: true, capture: true });
+  window.addEventListener(
+    "keydown",
+    (ev) => {
+      markActivity();
+      if (!appLockLocked) return;
+      if (/^\d$/.test(ev.key)) {
+        ev.preventDefault();
+        appLockPressDigit(ev.key);
+      } else if (ev.key === "Backspace") {
+        ev.preventDefault();
+        appLockPressBackspace();
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        appLockTryUnlock();
+      }
+    },
+    { capture: true }
+  );
+  document.addEventListener("visibilitychange", () => {
+    if (!appLockEnabled() || appLockLocked) return;
+    if (document.visibilityState === "hidden") {
+      if (appLockRecord?.autoLock === "background") {
+        lockAppNow();
+      }
+    } else {
+      // Timer bisa ditahan saat di latar: cek idle begitu kembali terlihat.
+      appLockCheckIdle();
+    }
+  });
+  window.setInterval(appLockCheckIdle, 5000);
+  // Terkunci sejak awal: sembunyikan webview akun native juga.
+  if (appLockLocked) {
+    void invoke("set_modal_active", { active: true }).catch(() => {});
+  }
+}
+
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   const platform = state.platform;
   if (modal.kind === "none") return "";
@@ -6122,6 +6925,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <span class="setting-label">${tHtml("Tampilkan notifikasi sistem untuk balasan AI")}</span>
           <input id="modal-reply-notification-checkbox" class="setting-checkbox" type="checkbox" ${modal.replyNotificationEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
+        <label class="setting-row" for="modal-group-finished-notification-checkbox">
+          <span class="setting-label">${tHtml("Notifikasi grup selesai")}</span>
+          <input id="modal-group-finished-notification-checkbox" class="setting-checkbox" type="checkbox" ${modal.groupFinishedNotificationEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+        </label>
+        <div class="modal-hint">${tHtml("Satu notifikasi ringkasan saat semua anggota grup selesai atau gagal, menggantikan notifikasi per anggota. Tidak tampil bila grup itu sedang dibuka dan aplikasi di depan.")}</div>
         <label class="setting-row" for="modal-reply-sound-checkbox">
           <span class="setting-label">${tHtml("Putar suara untuk balasan AI")}</span>
           <input id="modal-reply-sound-checkbox" class="setting-checkbox" type="checkbox" ${modal.replySoundEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -6477,6 +7285,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
+          ${!creating && currentAcc ? `
+          <div class="cookie-import-section">
+            <label class="modal-desc">${tHtml("🩺 Kesehatan akun")}</label>
+            ${renderAccountHealthDetailHtml(currentAcc)}
+          </div>` : ""}
           ${!creating ? `
           <div class="cookie-import-section">
             <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
@@ -7342,7 +8155,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="modal-title">${tHtml("Pintasan prompt")}</div>
-          <div class="modal-desc">${tHtml("Di obrolan langsung atau grup, ketik")} <code>/</code> ${tHtml("untuk mencari prompt lewat pintasannya lalu menyisipkannya.")}</div>
+          <div class="modal-desc">${tHtml("Di obrolan langsung atau grup, ketuk tombol ⚡ untuk menyisipkan templat sekali tap, atau ketik")} <code>/</code> ${tHtml("untuk mencari lewat pintasannya. Pesan yang sudah ada juga bisa disimpan jadi templat lewat tombol ⚡ di bubble pesan.")}</div>
           <div class="tpl-list">
             ${
               templates.length === 0
@@ -7376,7 +8189,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <input id="tpl-shortcut-input" class="modal-input" maxlength="24" placeholder="${tHtml("Pintasan (mis. sum / tr / code)")}" value="${escapeHtml(tModal.shortcutDraft)}" ${saving ? "disabled" : ""} />
               <input id="tpl-title-input" class="modal-input" maxlength="40" placeholder="${tHtml("Nama templat (mis. Ringkas poin utama)")}" value="${escapeHtml(tModal.titleDraft)}" ${saving ? "disabled" : ""} />
             </div>
-            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="2000" placeholder="${tHtml("Masukkan teks prompt…")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
+            <textarea id="tpl-content-input" class="modal-textarea" rows="3" maxlength="4000" placeholder="${tHtml("Masukkan teks prompt…")}" ${saving ? "disabled" : ""}>${escapeHtml(tModal.contentDraft)}</textarea>
             <div class="skill-editor-actions">
               ${tModal.editingId ? `<button id="tpl-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Batalkan pengeditan")}</button>` : ""}
               <button id="tpl-save-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("Menyimpan...") : tModal.editingId ? t("Simpan perubahan") : t("+ Templat baru")}</button>
@@ -7478,6 +8291,74 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${sp.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(sp.error)}</div>` : ""}
             <button id="sched-add-btn" class="btn primary" type="button">${tHtml("Tambah jadwal")}</button>
           </div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "app-lock") {
+    const al = modal;
+    const enabled = appLockEnabled();
+    const autoOptions = (["open", "1", "5", "15", "background"] as AppLockAutoMode[])
+      .map(
+        (mode) =>
+          `<option value="${mode}" ${al.autoLockDraft === mode ? "selected" : ""}>${escapeHtml(appLockAutoLabel(mode))}</option>`
+      )
+      .join("");
+    const pinInput = (id: string, label: string, value: string, placeholder: string) => `
+            <label class="sched-field">
+              <span>${tHtml(label)}</span>
+              <input id="${id}" class="modal-input app-lock-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="${tHtml(placeholder)}" value="${escapeHtml(value)}" />
+            </label>`;
+    const warnHtml = `<div class="app-lock-warn" role="note">${tHtml("⚠ Lupa PIN = data aplikasi harus di-reset (hapus data aplikasi) dan semua akun harus masuk ulang. Tidak ada pintu belakang dan PIN tidak bisa dipulihkan. Kunci ini menutup layar aplikasi; data di perangkat tidak dienkripsi ulang.")}</div>`;
+    const bodyHtml = !enabled
+      ? `
+          <div class="modal-hint">${tHtml("Buat PIN 4–6 digit. Aplikasi akan meminta PIN ini setiap kali dibuka (atau sesuai pilihan kunci otomatis di bawah).")}</div>
+          <div class="sched-form">
+            ${pinInput("app-lock-new-input", "PIN baru (4–6 digit angka)", al.newDraft, "Mis. 123456")}
+            ${pinInput("app-lock-confirm-input", "Ulangi PIN baru", al.confirmDraft, "Ketik ulang PIN yang sama")}
+            <label class="sched-field">
+              <span>${tHtml("Kunci otomatis")}</span>
+              <select id="app-lock-auto-select" class="modal-input">${autoOptions}</select>
+            </label>
+            ${al.error ? `<div class="update-error-box" role="alert">${escapeHtml(al.error)}</div>` : ""}
+            <button id="app-lock-enable-btn" class="btn primary" type="button">${tHtml("Aktifkan kunci aplikasi")}</button>
+          </div>
+          ${warnHtml}
+        `
+      : `
+          <div class="modal-hint">${tHtml("Kunci aplikasi aktif · kunci otomatis: {0}", appLockAutoLabel(appLockRecord!.autoLock))}</div>
+          <div class="sched-form">
+            <label class="sched-field">
+              <span>${tHtml("Kunci otomatis")}</span>
+              <select id="app-lock-auto-select" class="modal-input">${autoOptions}</select>
+            </label>
+            <button id="app-lock-now-btn" class="btn" type="button">${tHtml("🔒 Kunci sekarang")}</button>
+          </div>
+          <div class="sched-form">
+            <div class="sched-form-title">${tHtml("Ganti PIN")}</div>
+            ${pinInput("app-lock-current-input", "PIN lama", al.currentDraft, "PIN yang sekarang")}
+            ${pinInput("app-lock-new-input", "PIN baru (4–6 digit angka)", al.newDraft, "Mis. 123456")}
+            ${pinInput("app-lock-confirm-input", "Ulangi PIN baru", al.confirmDraft, "Ketik ulang PIN yang sama")}
+            <button id="app-lock-change-btn" class="btn primary" type="button">${tHtml("Ganti PIN")}</button>
+          </div>
+          <div class="sched-form">
+            <div class="sched-form-title">${tHtml("Matikan kunci aplikasi")}</div>
+            ${pinInput("app-lock-disable-input", "Masukkan PIN untuk mematikan", al.disableDraft, "PIN yang sekarang")}
+            <button id="app-lock-disable-btn" class="btn danger" type="button">${tHtml("Matikan kunci")}</button>
+          </div>
+          ${al.error ? `<div class="update-error-box" role="alert">${escapeHtml(al.error)}</div>` : ""}
+          ${warnHtml}
+        `;
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="ext-form-head">
+            <div class="modal-title">${tHtml("🔒 Kunci Aplikasi (PIN)")}</div>
+          </div>
+          ${bodyHtml}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
           </div>
@@ -8107,6 +8988,7 @@ function renderAccountRowHtml(
           </div>
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("Email tidak tersedia")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Ganti nama")}</button></div>` : ""}
           ${compactSubHtml}
+          ${renderAccountHealthLineHtml(acc)}
           ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         </div>
         <div class="row-ops">
@@ -8660,6 +9542,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     </div>
     ${conflictsHtml}
     ${renderDlQuickSwitchHtml(state)}
+    ${renderAccountHealthBarHtml(state)}
     <div class="mobile-im-scroll">
       <div class="qq-group-list">
         ${groupsHtml}
@@ -8757,6 +9640,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${collectDashboardAlertItems(state).length > 0 ? `<span class="me-update-badge">${tHtml("Notifikasi {0}", collectDashboardAlertItems(state).length)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="open-account-health-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">🩺</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Kesehatan akun")}</span>
+              <span class="me-cell-sub">${escapeHtml((() => { const c = accountHealthCounts(state); const parts: string[] = []; if (c.ok > 0) parts.push(t("{0} sehat", c.ok)); if (c.warn > 0) parts.push(t("{0} perhatian", c.warn)); if (c.bad > 0) parts.push(t("{0} bermasalah", c.bad)); if (c.unchecked > 0) parts.push(t("{0} belum dicek", c.unchecked)); return parts.length > 0 ? parts.join(" · ") : t("Uji sesi, kuota, dan jalur semua akun"); })())}</span>
+            </span>
+            ${accountHealthCounts(state).bad > 0 ? `<span class="me-update-badge">${accountHealthCounts(state).bad}</span>` : ""}
+            <span class="me-cell-arrow">›</span>
+          </button>
           <button id="open-custom-provider-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_PLUS}</span>
             <span class="me-cell-main">
@@ -8845,6 +9737,24 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             </span>
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="open-app-lock-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_LOCK}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Kunci Aplikasi (PIN)")}</span>
+              <span class="me-cell-sub">${appLockEnabled() ? escapeHtml(t("Aktif · {0}", appLockAutoLabel(appLockRecord!.autoLock))) : tHtml("Minta PIN saat aplikasi dibuka")}</span>
+            </span>
+            <span class="me-cell-val">${appLockEnabled() ? tHtml("Aktif") : tHtml("Nonaktif")}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
+          ${appLockEnabled() ? `
+          <button id="lock-now-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_LOCK}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Kunci sekarang")}</span>
+              <span class="me-cell-sub">${tHtml("Kunci aplikasi saat ini juga, PIN diminta untuk membuka lagi")}</span>
+            </span>
+            <span class="me-cell-arrow">›</span>
+          </button>` : ""}
           <button id="theme-toggle-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${themeIcon(themeMode)}</span>
             <span class="me-cell-main">
@@ -9189,7 +10099,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                         ${userMediaHtml}
                         ${msg.content.trim() ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, [])}</div>` : ""}
                       </div>
-                      ${msg.content.trim() ? `<div class="chat-msg-actions user"><button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Salin")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("Simpan catatan (2)")}</button></div>` : ""}
+                      ${msg.content.trim() ? `<div class="chat-msg-actions user"><button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Salin")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("Simpan catatan (2)")}</button><button class="mini-link-btn" data-save-tpl-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("Simpan templat")}</button></div>` : ""}
                     </div>
                     ${renderUserAvatarHtml()}
                   </div>
@@ -9260,7 +10170,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                   ? `<button class="mini-link-btn" data-direct-cancel-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Berhenti")}</button>`
                   : "";
               const copyBtnHtml = msg.content.trim()
-                ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Salin")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("Simpan catatan (2)")}</button>`
+                ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("Salin")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("Simpan catatan (2)")}</button><button class="mini-link-btn" data-save-tpl-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("Simpan templat")}</button>`
                 : "";
               const metaParts = [
                 !isMobile ? `<span class="group-msg-name">${escapeHtml(cfg.displayName)}</span>` : "",
@@ -9420,7 +10330,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
         <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
         <div class="group-input-row">
           <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
-          <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Kelola atau sisipkan prompt (ketik / untuk membuka)")}">${ICON_TEMPLATE}</button>
+          <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Templat prompt — ketuk untuk menyisipkan (atau ketik /)")}" aria-label="${tHtml("Templat prompt")}">${ICON_TEMPLATE}</button>
           <button id="direct-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Sisipkan dari catatan")}">${ICON_NOTEBOOK_SM}</button>
           <textarea
             id="cue-direct-input"
@@ -10827,6 +11737,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <div class="group-save-ctx-wrap">
                         <button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Salin pesan")}" aria-label="${tHtml("Salin pesan")}" type="button">${ICON_COPY}</button>
                         <button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan ke catatan")}" aria-label="${tHtml("Simpan ke catatan")}" type="button">${ICON_NOTEBOOK_SM}</button>
+                        <button class="group-pin-icon-btn" data-save-tpl-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan sebagai templat prompt")}" aria-label="${tHtml("Simpan sebagai templat prompt")}" type="button">${ICON_TEMPLATE}</button>
                         <button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan ke konteks bersama")}" aria-label="${tHtml("Simpan ke konteks bersama")}" type="button">${ICON_PIN}</button>
                       </div>
                     </div>
@@ -10915,7 +11826,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ? `<button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan ke konteks bersama")}" aria-label="${tHtml("Simpan ke konteks bersama")}" type="button">${ICON_PIN}</button>`
               : "";
             const copyBtnHtml = msg.content.trim()
-              ? `<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Salin pesan")}" aria-label="${tHtml("Salin pesan")}" type="button">${ICON_COPY}</button><button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan ke catatan")}" aria-label="${tHtml("Simpan ke catatan")}" type="button">${ICON_NOTEBOOK_SM}</button>`
+              ? `<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Salin pesan")}" aria-label="${tHtml("Salin pesan")}" type="button">${ICON_COPY}</button><button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan ke catatan")}" aria-label="${tHtml("Simpan ke catatan")}" type="button">${ICON_NOTEBOOK_SM}</button><button class="group-pin-icon-btn" data-save-tpl-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("Simpan sebagai templat prompt")}" aria-label="${tHtml("Simpan sebagai templat prompt")}" type="button">${ICON_TEMPLATE}</button>`
               : "";
             const pinHoverAction =
               syncBtnHtml || pinBtnHtml || copyBtnHtml
@@ -11362,7 +12273,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <input id="group-file-input" type="file" multiple hidden />
           <div class="group-input-row">
             <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Tambahkan gambar, video, atau file (dukung seret & tempel, maks. 3 file sekali, tiap file ≤ 20 MB)")}" ${groupSending ? "disabled" : ""}>+</button>
-            <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Pintasan prompt (ketik / untuk membuka)")}">${ICON_TEMPLATE}</button>
+            <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Templat prompt — ketuk untuk menyisipkan (atau ketik /)")}" aria-label="${tHtml("Templat prompt")}">${ICON_TEMPLATE}</button>
             <button id="group-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Sisipkan dari catatan")}">${ICON_NOTEBOOK_SM}</button>
             <textarea
               id="group-chat-input"
@@ -11379,9 +12290,40 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   `;
 }
 
+// Laporkan ke backend apakah aplikasi di depan dan grup mana yang sedang
+// dibuka, agar notifikasi "grup selesai" tidak tampil saat pengguna sedang
+// menonton grup itu. Terkunci PIN = tidak ada grup yang dibuka, jadi
+// notifikasi tetap tampil (isinya hanya nama grup + hitungan).
+let lastReportedVisibility = "";
+function reportAppVisibility(foregroundOverride?: boolean): void {
+  const foreground = foregroundOverride ?? (!document.hidden && document.hasFocus());
+  const viewingGroupId =
+    !appLockLocked &&
+    snapshot &&
+    viewMode === "groups" &&
+    snapshot.activeGroupId &&
+    (!isMobilePlatform(snapshot.platform) || !mobileGroupListOpen)
+      ? snapshot.activeGroupId
+      : null;
+  const key = `${foreground}|${viewingGroupId ?? ""}`;
+  if (key === lastReportedVisibility) return;
+  lastReportedVisibility = key;
+  void invoke("report_app_visibility", { foreground, viewingGroupId }).catch(() => {
+    lastReportedVisibility = "";
+  });
+}
+
 function render(): void {
+  reportAppVisibility();
   const root = document.querySelector<HTMLElement>("#app");
-  if (!root || !snapshot) return;
+  if (!root) return;
+  if (appLockLocked) {
+    // Terkunci: hanya layar kunci yang ada di DOM, isi chat tidak dirender.
+    root.innerHTML = renderAppLockScreen();
+    bindAppLockScreenEvents();
+    return;
+  }
+  if (!snapshot) return;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
 
@@ -12603,6 +13545,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelectorAll<HTMLButtonElement>("[data-save-tpl-group-id]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mid = btn.dataset.saveTplGroupId;
+      const activeGroup = state.activeGroupId
+        ? state.groupChats.find((g) => g.id === state.activeGroupId)
+        : undefined;
+      const msg = activeGroup?.messages.find((m) => m.id === mid);
+      if (!msg?.content?.trim()) return;
+      void openPromptTemplatesModal(msg.content);
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-save-note-group-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const mid = btn.dataset.saveNoteGroupId;
@@ -13146,6 +14100,109 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
   };
 
+  // Sisipkan templat di posisi kursor tanpa menghapus teks yang sudah
+  // diketik; tambah baris baru pemisah bila teks di sekitarnya menempel.
+  const insertTemplateAtCursor = (
+    inputEl: HTMLTextAreaElement,
+    content: string,
+    onDraftChange: (nextVal: string) => void
+  ): void => {
+    const start = inputEl.selectionStart ?? inputEl.value.length;
+    const end = inputEl.selectionEnd ?? start;
+    const before = inputEl.value.slice(0, start);
+    const after = inputEl.value.slice(end);
+    const prefix = before && !/\s$/.test(before) ? "\n" : "";
+    const suffix = after && !/^\s/.test(after) ? "\n" : "";
+    const nextVal = before + prefix + content + suffix + after;
+    inputEl.value = nextVal;
+    onDraftChange(nextVal);
+    const cursor = (before + prefix + content).length;
+    inputEl.focus();
+    inputEl.setSelectionRange(cursor, cursor);
+  };
+
+  // Pemilih templat sekali-tap: tombol ⚡ di composer membuka daftar
+  // templat (storage yang sama dengan pintasan "/"); sekali tap langsung
+  // menyisipkan. Menu memakai elemen slash-menu yang sudah ada, melayang
+  // di atas composer sehingga layout/jarak keyboard tidak berubah.
+  const bindTemplatePicker = (
+    btnEl: HTMLElement | null,
+    inputEl: HTMLTextAreaElement | null,
+    menuEl: HTMLElement | null,
+    onDraftChange: (nextVal: string) => void,
+    onManage: () => void
+  ): void => {
+    if (!btnEl || !inputEl || !menuEl) return;
+    let pickerOpen = false;
+    const hidePicker = () => {
+      pickerOpen = false;
+      menuEl.hidden = true;
+      menuEl.innerHTML = "";
+    };
+    const showPicker = () => {
+      const templates = state.promptTemplates ?? [];
+      pickerOpen = true;
+      menuEl.innerHTML =
+        `<div class="group-mention-group-title">${tHtml("Templat prompt — ketuk untuk menyisipkan")}</div>` +
+        (templates.length === 0
+          ? `<div class="group-mention-item-sub tpl-picker-empty">${tHtml("Belum ada templat. Buat lewat Kelola templat, atau simpan dari pesan.")}</div>`
+          : templates
+              .map(
+                (t, i) => `
+          <button class="group-mention-item" data-tpl-pick-idx="${i}" type="button">
+            <span class="group-mention-item-label">/${escapeHtml(t.shortcut)} · ${escapeHtml(t.title)}</span>
+            <span class="group-mention-item-sub">${escapeHtml(t.content.replace(/\s+/g, " ").slice(0, 48))}</span>
+          </button>
+        `
+              )
+              .join("")) +
+        `<button class="group-mention-item tpl-picker-manage" data-tpl-manage="1" type="button">
+            <span class="group-mention-item-label">${tHtml("Kelola templat…")}</span>
+            <span class="group-mention-item-sub">${tHtml("Tambah / ubah / hapus")}</span>
+          </button>`;
+      menuEl.hidden = false;
+      menuEl.querySelectorAll<HTMLButtonElement>("[data-tpl-pick-idx]").forEach((btn) => {
+        btn.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          const picked = templates[Number(btn.dataset.tplPickIdx ?? "-1")];
+          hidePicker();
+          if (picked) insertTemplateAtCursor(inputEl, picked.content, onDraftChange);
+        });
+      });
+      menuEl
+        .querySelector<HTMLButtonElement>("[data-tpl-manage]")
+        ?.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          hidePicker();
+          onManage();
+        });
+    };
+    btnEl.addEventListener("mousedown", (ev) => {
+      // Jaga fokus + posisi kursor di kolom ketik saat daftar dibuka.
+      ev.preventDefault();
+    });
+    btnEl.addEventListener("click", () => {
+      if (pickerOpen && !menuEl.hidden) {
+        hidePicker();
+      } else {
+        showPicker();
+      }
+    });
+    document.addEventListener("mousedown", (ev) => {
+      if (!pickerOpen) return;
+      const target = ev.target as Node | null;
+      if (target && (menuEl.contains(target) || btnEl.contains(target))) return;
+      hidePicker();
+    });
+    inputEl.addEventListener("keydown", (ev) => {
+      if (pickerOpen && ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        hidePicker();
+      }
+    });
+  };
+
   const groupInputEl = document.querySelector<HTMLTextAreaElement>("#group-chat-input");
   if (groupInputEl && state.activeGroupId) {
     const activeGid = state.activeGroupId;
@@ -13400,6 +14457,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         groupDrafts[activeGid] = nextVal;
       }
     );
+    bindTemplatePicker(
+      document.querySelector<HTMLElement>("#group-template-btn"),
+      groupInputEl,
+      document.querySelector<HTMLElement>("#group-slash-menu"),
+      (nextVal) => {
+        groupDrafts[activeGid] = nextVal;
+      },
+      () => {
+        void openPromptTemplatesModal();
+      }
+    );
 
     groupInputEl.addEventListener("input", () => {
       groupDrafts[activeGid] = groupInputEl.value;
@@ -13497,6 +14565,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       replySoundCustomDataUrl: state.settings.replySoundCustomDataUrl ?? null,
       clearReplySoundCustom: false,
       notifyOnlyWhenBackground: Boolean(state.settings.notifyOnlyWhenBackground),
+      groupFinishedNotificationEnabled: state.settings.groupFinishedNotificationEnabled ?? true,
       bridgeEnabled: Boolean(bridgeCfg?.enabled),
       bridgePort: bridgeCfg?.port && bridgeCfg.port >= 1024 ? bridgeCfg.port : 17865,
       bridgeMaxSteps: bridgeCfg?.maxAgentSteps && bridgeCfg.maxAgentSteps >= 1 ? bridgeCfg.maxAgentSteps : 12,
@@ -15085,6 +16154,75 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  // Cek Kesehatan Akun: tombol di Kontak (HP + desktop), pintasan Saya,
+  // dan tombol tindakan di detail akun.
+  document.querySelector("#check-all-health-btn")?.addEventListener("click", () => {
+    if (accountHealthRunning()) return;
+    void runAccountHealthCheck(state.accounts);
+  });
+  document.querySelector("#open-account-health-btn")?.addEventListener("click", () => {
+    mobileTab = "contacts";
+    mobileQuickMenuOpen = false;
+    render();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-health-recheck-uuid]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.healthRecheckUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (acc) void runAccountHealthCheck([acc]);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-health-login-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.healthLoginUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      // Buka sesi akun itu: halaman login muncul bila sesi kedaluwarsa.
+      if (modal.kind !== "none" && modal.kind !== "cue-auth") {
+        await setModal({ kind: "none" });
+      }
+      await openAccountSession(targetPid, uuid);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-health-wireguard-off-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.healthWireguardOffUuid;
+      if (!uuid || btn.disabled) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      btn.disabled = true;
+      try {
+        // Perilaku existing set_account_wireguard dengan config null:
+        // config tersimpan dihapus (bukan sekadar dinonaktifkan).
+        const next = await invoke<ManagerSnapshot>("set_account_wireguard", {
+          providerId: targetPid,
+          uuid,
+          config: null,
+        });
+        snapshot = next;
+        if (modal.kind === "rename" && modal.account.providerId === targetPid && modal.account.uuid === uuid) {
+          const acc = next.accounts.find(
+            (a) => a.providerId === targetPid && a.uuid === uuid
+          );
+          if (acc) {
+            modal.account = acc;
+            modal.wireguardDraft = "";
+          }
+        }
+        rerenderPreservingScroll();
+      } catch (err) {
+        if (snapshot) {
+          snapshot = { ...snapshot, notice: String(err) };
+        }
+        rerenderPreservingScroll();
+      }
+    });
+  });
+
   const openAddModal = async () => {
     await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
   };
@@ -15214,6 +16352,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (msg?.content) {
           void copyTextWithFlash(msg.content, btn);
         }
+      });
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-save-tpl-direct-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mid = btn.dataset.saveTplDirectId;
+        const chat = (state.cueDirectChats ?? []).find(
+          (c) => (c.providerId ?? "cue") === activeDirectPid && c.accountUuid === activeCueUuid
+        );
+        const msg = chat?.messages.find((m) => m.id === mid);
+        if (!msg?.content?.trim()) return;
+        void openPromptTemplatesModal(msg.content);
       });
     });
     document.querySelectorAll<HTMLButtonElement>("[data-save-note-direct-id]").forEach((btn) => {
@@ -15815,6 +16964,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       document.querySelector<HTMLElement>("#direct-slash-menu"),
       (nextVal) => {
         cueDirectDrafts[activeDraftKey] = nextVal;
+      }
+    );
+    bindTemplatePicker(
+      document.querySelector<HTMLElement>("#direct-template-btn"),
+      cueDirectInput,
+      document.querySelector<HTMLElement>("#direct-slash-menu"),
+      (nextVal) => {
+        cueDirectDrafts[activeDraftKey] = nextVal;
+      },
+      () => {
+        void openPromptTemplatesModal();
       }
     );
     cueDirectInput?.addEventListener("keydown", (e) => {
@@ -16656,6 +17816,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#modal-notify-background-only-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.notifyOnlyWhenBackground = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelector<HTMLInputElement>("#modal-group-finished-notification-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.groupFinishedNotificationEnabled = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
   document.querySelector("#modal-test-notify-btn")?.addEventListener("click", async () => {
@@ -17687,6 +18852,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             : currentModal.replySoundCustomDataUrl,
           clearReplySoundCustom: currentModal.clearReplySoundCustom,
           notifyOnlyWhenBackground: currentModal.notifyOnlyWhenBackground,
+          groupFinishedNotificationEnabled: currentModal.groupFinishedNotificationEnabled,
         });
         if (saved && bridgeChanged) {
           try {
@@ -17884,14 +19050,39 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   };
 
-  const openPromptTemplatesModal = async () => {
+  const openPromptTemplatesModal = async (prefillContent?: string) => {
     if (modal.kind !== "none") return;
+    const content = (prefillContent ?? "").trim().slice(0, 4000);
+    let titleDraft = "";
+    let shortcutDraft = "";
+    if (content) {
+      titleDraft = content
+        .split(/\r?\n/)[0]
+        .replace(/^#+\s*/, "")
+        .trim()
+        .slice(0, 40);
+      const base =
+        titleDraft
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 20) || "templat";
+      const taken = new Set(
+        (state.promptTemplates ?? []).map((t) => t.shortcut.toLowerCase())
+      );
+      shortcutDraft = base;
+      let n = 2;
+      while (taken.has(shortcutDraft)) {
+        shortcutDraft = `${base}-${n}`;
+        n += 1;
+      }
+    }
     await setModal({
       kind: "prompt-templates",
       editingId: null,
-      shortcutDraft: "",
-      titleDraft: "",
-      contentDraft: "",
+      shortcutDraft,
+      titleDraft,
+      contentDraft: content,
     });
   };
 
@@ -17902,12 +19093,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void openCustomProviderModal();
   });
   document.querySelector("#open-prompt-templates-btn")?.addEventListener("click", () => {
-    void openPromptTemplatesModal();
-  });
-  document.querySelector("#direct-template-btn")?.addEventListener("click", () => {
-    void openPromptTemplatesModal();
-  });
-  document.querySelector("#group-template-btn")?.addEventListener("click", () => {
     void openPromptTemplatesModal();
   });
   document.querySelector("#direct-note-btn")?.addEventListener("click", () => {
@@ -18048,6 +19233,105 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const item = scheduledPrompts.find((entry) => entry.id === btn.dataset.schedSendNow);
       if (item) void fireScheduledPrompt(item, true);
     });
+  });
+  document.querySelector("#open-app-lock-btn")?.addEventListener("click", () => {
+    openAppLockModal();
+  });
+  document.querySelector("#lock-now-btn")?.addEventListener("click", () => {
+    lockAppNow();
+  });
+  const bindAppLockDraft = (selector: string, field: "currentDraft" | "newDraft" | "confirmDraft" | "disableDraft") => {
+    document.querySelector<HTMLInputElement>(selector)?.addEventListener("input", (ev) => {
+      const input = ev.currentTarget as HTMLInputElement;
+      input.value = input.value.replace(/\D/g, "").slice(0, 6);
+      if (modal.kind === "app-lock") modal[field] = input.value;
+    });
+  };
+  bindAppLockDraft("#app-lock-current-input", "currentDraft");
+  bindAppLockDraft("#app-lock-new-input", "newDraft");
+  bindAppLockDraft("#app-lock-confirm-input", "confirmDraft");
+  bindAppLockDraft("#app-lock-disable-input", "disableDraft");
+  document.querySelector<HTMLSelectElement>("#app-lock-auto-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "app-lock") return;
+    const value = (ev.currentTarget as HTMLSelectElement).value as AppLockAutoMode;
+    modal.autoLockDraft = value;
+    if (appLockRecord?.enabled) {
+      appLockRecord.autoLock = value;
+      saveAppLockRecord();
+      appLockLastActivityAt = Date.now();
+      showInlineNotice(t("Kunci otomatis: {0}", appLockAutoLabel(value)));
+      render();
+    }
+  });
+  const appLockFormError = (message: string) => {
+    if (modal.kind === "app-lock") {
+      modal.error = message;
+      render();
+    }
+  };
+  document.querySelector("#app-lock-enable-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "app-lock") return;
+    const pin = modal.newDraft;
+    if (!/^\d{4,6}$/.test(pin)) {
+      appLockFormError(t("PIN harus 4–6 digit angka."));
+      return;
+    }
+    if (pin !== modal.confirmDraft) {
+      appLockFormError(t("PIN baru dan ulangannya tidak sama."));
+      return;
+    }
+    appLockSetPin(pin, modal.autoLockDraft);
+    appLockLastActivityAt = Date.now();
+    void setModal({ kind: "none" });
+    showInlineNotice(t("Kunci aplikasi aktif. PIN akan diminta saat aplikasi dibuka."));
+  });
+  document.querySelector("#app-lock-change-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "app-lock") return;
+    if (appLockCooldownLeftMs() > 0) {
+      appLockFormError(t("Terlalu banyak PIN salah. Tunggu {0} detik.", Math.ceil(appLockCooldownLeftMs() / 1000)));
+      return;
+    }
+    if (!appLockVerifyPin(modal.currentDraft)) {
+      appLockRegisterFail();
+      appLockFormError(t("PIN lama salah."));
+      return;
+    }
+    const pin = modal.newDraft;
+    if (!/^\d{4,6}$/.test(pin)) {
+      appLockFormError(t("PIN baru harus 4–6 digit angka."));
+      return;
+    }
+    if (pin !== modal.confirmDraft) {
+      appLockFormError(t("PIN baru dan ulangannya tidak sama."));
+      return;
+    }
+    appLockSetPin(pin, appLockRecord?.autoLock ?? modal.autoLockDraft);
+    modal.currentDraft = "";
+    modal.newDraft = "";
+    modal.confirmDraft = "";
+    modal.error = undefined;
+    showInlineNotice(t("PIN berhasil diganti."));
+    render();
+  });
+  document.querySelector("#app-lock-disable-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "app-lock") return;
+    if (appLockCooldownLeftMs() > 0) {
+      appLockFormError(t("Terlalu banyak PIN salah. Tunggu {0} detik.", Math.ceil(appLockCooldownLeftMs() / 1000)));
+      return;
+    }
+    if (!appLockVerifyPin(modal.disableDraft)) {
+      appLockRegisterFail();
+      appLockFormError(t("PIN salah. Kunci aplikasi tetap aktif."));
+      return;
+    }
+    appLockRecord = null;
+    saveAppLockRecord();
+    appLockLocked = false;
+    void setModal({ kind: "none" });
+    showInlineNotice(t("Kunci aplikasi dimatikan."));
+  });
+  document.querySelector("#app-lock-now-btn")?.addEventListener("click", () => {
+    lockAppNow();
   });
 
   document.querySelector("#notes-new-btn")?.addEventListener("click", () => {
@@ -18714,6 +19998,11 @@ function scheduleSnapshotRender(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  initAppLock();
+  if (appLockLocked) {
+    // Tampilkan layar kunci secepatnya, sebelum data aplikasi dimuat.
+    render();
+  }
   // v0.6.5-ID: jangan biarkan error tak tertangani membuat layar blank diam-diam.
   window.addEventListener("unhandledrejection", (ev) => {
     const reason = (ev as PromiseRejectionEvent).reason;
@@ -18897,6 +20186,8 @@ async function bootstrap(): Promise<void> {
   });
 
   window.addEventListener("keydown", async (ev) => {
+    // Terkunci: pintasan keyboard (zoom, pindah akun, Escape) tidak jalan.
+    if (appLockLocked) return;
     if (
       snapshot &&
       !isMobilePlatform(snapshot.platform) &&
@@ -19132,12 +20423,14 @@ async function bootstrap(): Promise<void> {
     void maybeAutoCheckForUpdates();
   }, 30 * 60 * 1000);
   window.addEventListener("focus", () => {
+    reportAppVisibility(!document.hidden);
     if (clearUnreadForActiveSelection(snapshot)) {
       rerenderPreservingScroll();
     }
     void maybeAutoCheckForUpdates();
   });
   window.addEventListener("blur", () => {
+    reportAppVisibility(false);
     hideQuotaHoverPopover();
   });
   document.addEventListener("mousedown", () => {
@@ -19177,6 +20470,7 @@ async function bootstrap(): Promise<void> {
     void maybeAutoCheckForUpdates();
   });
   document.addEventListener("visibilitychange", () => {
+    reportAppVisibility(document.visibilityState === "visible" && document.hasFocus());
     if (document.visibilityState === "visible") {
       if (clearUnreadForActiveSelection(snapshot)) {
         rerenderPreservingScroll();

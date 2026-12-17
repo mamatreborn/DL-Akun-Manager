@@ -383,6 +383,10 @@ pub struct AppSettings {
   pub reply_sound_custom_data_url: Option<String>,
   #[serde(default)]
   pub notify_only_when_background: bool,
+  // Notifikasi ringkasan saat satu putaran grup multi-AI selesai semua
+  // (menggantikan notifikasi per anggota untuk balasan grup).
+  #[serde(default = "default_true")]
+  pub group_finished_notification_enabled: bool,
   #[serde(default)]
   pub ai_note_access_enabled: bool,
   #[serde(default)]
@@ -414,6 +418,7 @@ impl Default for AppSettings {
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
       notify_only_when_background: false,
+      group_finished_notification_enabled: true,
       ai_note_access_enabled: false,
       relay_proxy: RelayProxyConfig::default(),
       webdav: WebDavConfig::default(),
@@ -1553,6 +1558,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       .and_then(|v| v.as_bool())
     {
       settings.notify_only_when_background = bg_only;
+    }
+    if let Some(group_finished) = settings_obj
+      .get("groupFinishedNotificationEnabled")
+      .or_else(|| settings_obj.get("group_finished_notification_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.group_finished_notification_enabled = group_finished;
     }
     if let Some(ai_notes) = settings_obj
       .get("aiNoteAccessEnabled")
@@ -3005,6 +3017,7 @@ mod tests {
     assert!(migrated.settings.reply_sound_custom_name.is_none());
     assert!(migrated.settings.reply_sound_custom_data_url.is_none());
     assert!(!migrated.settings.notify_only_when_background);
+    assert!(migrated.settings.group_finished_notification_enabled);
 
     let custom = json!({
       "version": 2,
@@ -3017,7 +3030,8 @@ mod tests {
         "replySoundVolume": 95,
         "replySoundCustomName": "ding.wav",
         "replySoundCustomDataUrl": "data:audio/wav;base64,AAAA",
-        "notifyOnlyWhenBackground": true
+        "notifyOnlyWhenBackground": true,
+        "groupFinishedNotificationEnabled": false
       }
     });
     let (migrated_custom, _) = migrate_from_value(custom).expect("migrate custom notification settings");
@@ -3032,6 +3046,7 @@ mod tests {
       Some("data:audio/wav;base64,AAAA")
     );
     assert!(migrated_custom.settings.notify_only_when_background);
+    assert!(!migrated_custom.settings.group_finished_notification_enabled);
 
     let invalid_preset = json!({
       "version": 2,

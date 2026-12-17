@@ -999,6 +999,20 @@ async fn check_accounts_proxy_health(
 }
 
 #[tauri::command]
+async fn check_account_health(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<session_manager::AccountHealthResult, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman pengelola akun yang dapat mengecek kesehatan akun".to_string());
+  }
+  mgr.check_account_health(&app, &provider_id, &uuid).await
+}
+
+#[tauri::command]
 async fn reload_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1048,6 +1062,7 @@ async fn update_app_settings(
   reply_sound_custom_data_url: Option<String>,
   clear_reply_sound_custom: Option<bool>,
   notify_only_when_background: Option<bool>,
+  group_finished_notification_enabled: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat mengubah pengaturan aplikasi".to_string());
@@ -1072,8 +1087,23 @@ async fn update_app_settings(
       reply_sound_custom_data_url,
       clear_reply_sound_custom,
       notify_only_when_background,
+      group_finished_notification_enabled,
     )
     .await
+}
+
+#[tauri::command]
+async fn report_app_visibility(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  foreground: bool,
+  viewing_group_id: Option<String>,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman pengelola akun yang dapat melaporkan visibilitas aplikasi".to_string());
+  }
+  mgr.report_app_visibility(foreground, viewing_group_id);
+  Ok(())
 }
 
 #[tauri::command]
@@ -2496,8 +2526,11 @@ pub fn run() {
         let app_for_mobile = app.handle().clone();
         let mgr_for_mobile = Arc::clone(&session_mgr);
         mobile_wv.on_window_event(move |event| {
-          if let tauri::WindowEvent::Focused(true) = event {
-            mgr_for_mobile.trigger_cloud_pull_on_resume(&app_for_mobile, 60_000);
+          if let tauri::WindowEvent::Focused(focused) = event {
+            mgr_for_mobile.set_main_window_focused(*focused);
+            if *focused {
+              mgr_for_mobile.trigger_cloud_pull_on_resume(&app_for_mobile, 60_000);
+            }
           }
         });
       }
@@ -2558,6 +2591,7 @@ pub fn run() {
       delete_proxy_pool,
       test_proxy_pool,
       check_accounts_proxy_health,
+      check_account_health,
       copy_account_cookie,
       import_account_cookies,
       start_cue_browser_login,
@@ -2612,6 +2646,7 @@ pub fn run() {
       dismiss_notice,
       trigger_quota_sync,
       update_app_settings,
+      report_app_visibility,
       test_reply_notification,
       switch_direct_chat_topic,
       delete_direct_chat_topic,
