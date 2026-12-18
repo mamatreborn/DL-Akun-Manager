@@ -19,7 +19,8 @@ use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
   load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_desktop_views,
   normalize_reply_sound_preset, normalize_ui_zoom_percent, normalize_uuid, now_ms,
-  parse_cue_role_uuid, save_store_atomic, AccountKey, AccountRecord, AccountsStoreFile,
+  normalize_account_label, parse_cue_role_uuid, save_store_atomic, AccountKey, AccountRecord,
+  AccountsStoreFile,
   AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState,
   CloudSyncProvider, ConflictItem, CueDirectChatRecord, CustomProviderRecord,
   DirectApprovalRequest, DirectChatTopic, ExternalAgentKind, ExternalAgentRecord, GroupChatRecord,
@@ -7480,6 +7481,8 @@ impl SessionManager {
         lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
+        label: None,
+        label_color: None,
       };
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
@@ -7736,11 +7739,14 @@ impl SessionManager {
     raw_proxy_pool_id: Option<&str>,
     raw_proxy_pool_node_id: Option<&str>,
     proxy_via_relay: Option<bool>,
+    raw_label: Option<&str>,
+    raw_label_color: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
     let alias = raw_alias.trim();
     if alias.is_empty()
+      && raw_label.is_none()
       && raw_timezone.is_none()
       && raw_proxy_pool_id.is_none()
       && (raw_proxy_url.is_none() || !platform::SUPPORTS_ACCOUNT_PROXY)
@@ -7813,6 +7819,13 @@ impl SessionManager {
 
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
+    }
+    // v0.7.2 Fitur E: label hanya diubah bila pemanggil mengirimnya
+    // (Some("") = hapus label; None = pertahankan label lama).
+    if raw_label.is_some() {
+      let (label, label_color) = normalize_account_label(raw_label, raw_label_color);
+      updated.label = label;
+      updated.label_color = label_color;
     }
     let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
       || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
@@ -17797,6 +17810,14 @@ impl SessionManager {
           if existing.active_cue_agent_uid.is_none() && incoming.active_cue_agent_uid.is_some() {
             existing.active_cue_agent_uid = incoming.active_cue_agent_uid;
           }
+          // Label dari backup hanya menimpa bila backup memang membawa
+          // label; backup lama (tanpa field label) tidak menghapus label lokal.
+          if incoming.label.is_some() {
+            let (label, label_color) =
+              normalize_account_label(incoming.label.as_deref(), incoming.label_color.as_deref());
+            existing.label = label;
+            existing.label_color = label_color;
+          }
           updated_accounts += 1;
         } else {
           let mut rec = incoming;
@@ -17824,6 +17845,10 @@ impl SessionManager {
             rec.proxy_session_nonce = None;
           }
           rec.timezone = tz_valid;
+          let (label, label_color) =
+            normalize_account_label(rec.label.as_deref(), rec.label_color.as_deref());
+          rec.label = label;
+          rec.label_color = label_color;
           rec.auth_state = AuthState::Unknown;
           rec.cookie_expires_at_ms = None;
           rec.cookie_session_only = false;
@@ -18262,13 +18287,38 @@ impl SessionManager {
     passphrase: String,
     include_proxy: bool,
     account_keys: Option<Vec<String>>,
+    requested_filename: Option<String>,
   ) -> Result<crate::sync_bundle::ExportSyncBundleResponse, String> {
     let (payload, cookie_account_count) = self
       .build_sync_bundle_payload(app, include_proxy, account_keys.as_deref())
       .await?;
     let account_count = payload.accounts.len();
     let bundle_json = crate::sync_bundle::encrypt_sync_bundle(&payload, &passphrase)?;
-    let filename = format!("account-manager-sync-{}.dlam", now_ms() / 1000);
+    // v0.7.2 Fitur D: nama file boleh diminta pemanggil (backup otomatis
+    // memakai nama bertanggal berawalan dl-akun-backup-otomatis- supaya
+    // tidak menimpa backup manual). Tanpa permintaan, nama lama tetap.
+    // Validasi sama dengan save_sync_bundle_file: basename .dlam saja.
+    let filename = match requested_filename {
+      Some(raw) => {
+        let clean = raw
+          .trim()
+          .trim_matches('/')
+          .rsplit('/')
+          .next()
+          .unwrap_or("")
+          .to_string();
+        if clean.is_empty()
+          || clean.contains('\\')
+          || clean == "."
+          || clean == ".."
+          || !(clean.ends_with(".dlam") || clean.ends_with(".maam"))
+        {
+          return Err("Nama file cadangan tidak valid (harus .dlam)".to_string());
+        }
+        clean
+      }
+      None => format!("account-manager-sync-{}.dlam", now_ms() / 1000),
+    };
 
     // v0.6.3-ID: tulis file ke folder Download di SEMUA platform, bukan
     // hanya desktop. Sebelumnya mobile mengembalikan saved_path/download_id
@@ -31621,6 +31671,8 @@ mod tests {
       lightweight_chat: false,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      label: None,
+      label_color: None,
     }
   }
 

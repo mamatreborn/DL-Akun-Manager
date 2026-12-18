@@ -108,6 +108,8 @@ async fn rename_account(
   proxy_pool_id: Option<String>,
   proxy_pool_node_id: Option<String>,
   proxy_via_relay: Option<bool>,
+  label: Option<String>,
+  label_color: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .update_account_settings(
@@ -120,6 +122,8 @@ async fn rename_account(
       proxy_pool_id.as_deref(),
       proxy_pool_node_id.as_deref(),
       proxy_via_relay,
+      label.as_deref(),
+      label_color.as_deref(),
     )
     .await
 }
@@ -1678,6 +1682,7 @@ async fn export_sync_bundle(
   passphrase: String,
   include_proxy: Option<bool>,
   account_keys: Option<Vec<String>>,
+  filename: Option<String>,
 ) -> Result<ExportSyncBundleResponse, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat mengekspor cadangan sinkronisasi".to_string());
@@ -1688,6 +1693,7 @@ async fn export_sync_bundle(
       passphrase,
       include_proxy.unwrap_or(false),
       account_keys,
+      filename,
     )
     .await
 }

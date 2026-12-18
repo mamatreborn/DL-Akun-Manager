@@ -2,7 +2,21 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.7.0-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.7.2-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.7.2-ID
+
+- **Draft per grup** — ketikan di kolom grup (dan chat personal per akun) tersimpan otomatis, bertahan pindah grup/tab dan setelah aplikasi ditutup; terkirim = draft bersih; ikon ✎ menandai percakapan berdraft. Lampiran tidak ikut draft.
+- **Variabel templat** — templat Pintasan prompt boleh berisi `{{durasi}}`; saat disisipkan lewat ⚡ atau `/`, aplikasi menanyakan isinya satu-satu dan mengingat nilai terakhir.
+- **Pencarian pesan grup ditingkatkan** — daftar hasil (pengirim, jam, cuplikan tersorot), ketuk hasil melompat dan menyorot bubble asalnya, termasuk pesan lama di luar 60 terakhir.
+- **Backup otomatis terjadwal** — `.dlam` tersimpan sendiri harian/mingguan ke folder Download saat aplikasi terbuka (menyusul sekali bila terlewat), nama bertanggal, tombol Backup sekarang. Atur di Saya.
+- **Label akun** — label teks bebas + 8 warna dari edit akun; chip berwarna di Kontak, Pesan, dan pemilih anggota grup; filter label di Kontak; label ikut backup `.dlam`.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
+
+## Yang baru di v0.7.1-ID
+
+- **Galeri media grup** — tombol 🖼️ di header grup (HP + desktop) membuka semua gambar dan video grup itu dalam grid thumbnail, terbaru di atas, lengkap dengan nama anggota dan jamnya. Filter Semua/Gambar/Video, tap untuk pratinjau besar (video diputar di tempat), Unduh ke folder Unduhan, Bagikan, dan "Lihat pesan" untuk melompat ke bubble asalnya. Media yang tautannya kedaluwarsa tampil sebagai placeholder jujur.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.7.0-ID
 

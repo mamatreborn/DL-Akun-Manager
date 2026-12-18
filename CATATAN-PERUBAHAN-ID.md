@@ -1,4 +1,23 @@
-# Catatan Perubahan — DL Akun Manager v0.7.0-ID
+# Catatan Perubahan — DL Akun Manager v0.7.2-ID
+
+## v0.7.2-ID — draft per grup, variabel templat, pencarian grup, backup otomatis, label akun
+
+- **Draft per grup 📝**: ketikan composer grup per grup dan chat personal per akun tersimpan otomatis ke localStorage (`dl.composer_drafts.v1`), bertahan pindah grup/tab dan setelah aplikasi ditutup; terkirim membersihkan draft, gagal kirim mengembalikan teks; indikator ✎ di daftar percakapan/Kontak. Lampiran tidak ikut draft.
+- **Variabel templat ⚡**: templat boleh berisi `{{nama_variabel}}`; sisip lewat ⚡ atau `/` membuka modal isi variabel (variabel berulang ditanya sekali, nilai terakhir diingat di `dl.template_var_values.v1`, Batal tidak menyisipkan); tanpa variabel perilaku seperti sebelumnya.
+- **Pencarian pesan grup 🔍**: pencarian lama ditingkatkan dengan daftar hasil (pengirim + jam + cuplikan tersorot, maks 100 terbaru), ketuk hasil melompat + menyorot bubble termasuk di luar 60 pesan terakhir.
+- **Backup otomatis terjadwal 💾**: Saya → Backup otomatis terjadwal; harian/mingguan ke folder Download (`dl-akun-backup-otomatis-YYYYMMDD-HHmm.dlam`), hanya saat aplikasi terbuka, catch-up sekali bila terlewat, tunduk kunci PIN, Backup sekarang, info backup terakhir. File otomatis lama tidak dihapus otomatis.
+- **Label akun 🏷️**: label teks bebas (maks 24 karakter) + 8 warna dari edit akun; chip di Kontak, Pesan, pemilih anggota grup; filter label di Kontak; field opsional di data akun sehingga data/backup lama tetap terbaca, label ikut backup `.dlam`.
+
+---
+
+# Catatan Perubahan — DL Akun Manager v0.7.1-ID
+
+## v0.7.1-ID — galeri media grup
+
+- **Galeri media grup**: tombol ikon galeri di header grup HP + desktop (plus tombol berlabel di laci alat grup HP) membuka modal berisi semua gambar/video dari pesan grup itu, terbaru di atas, grid thumbnail dengan nama anggota pengirim + jam/tanggal; video berikon play + durasi setelah metadata terbaca. Filter Semua/Gambar/Video dengan jumlahnya.
+- **Pratinjau**: tap item membuka pratinjau besar di modal yang sama (gambar penuh, video controls + autoplay), dengan Unduh ke Unduhan (jalur `save_cached_media_to_downloads` yang sudah ada; media tanpa cache lokal memakai "Buka tautan asli"), Bagikan lewat Web Share API bila perangkat mendukung, dan "Lihat pesan" yang menutup galeri, memperluas batas render bila perlu, lalu menggulir + menyorot bubble asalnya.
+- **Sumber data**: tampilan atas `msg.media` yang sama dengan bubble (termasuk video hasil pemulihan riwayat); tidak ada penyimpanan media kedua dan tidak ada perintah Tauri baru. Media gagal dimuat/kedaluwarsa tampil placeholder "Tidak dapat dimuat".
+- **Kinerja**: tampil awal 60 item + "Muat lebih banyak", thumbnail gambar lazy-load, video hanya preload metadata. Galeri tunduk kunci PIN yang sama (layar kunci menggantikan seluruh UI).
 
 ## v0.7.0-ID — kunci PIN, notifikasi grup selesai, cek kesehatan akun
 

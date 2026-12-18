@@ -38,6 +38,7 @@ import type {
   SaveSyncBundleFileResponse,
   GroupChatMessage,
   GroupChatRecord,
+  GroupMediaAttachment,
   GroupMemberRole,
   GroupSharedSkill,
   GroupWorkflowMode,
@@ -91,6 +92,8 @@ type AccountDraft = {
   lightweightChat?: boolean;
   wireguardDraft?: string;
   wireguardSaving?: boolean;
+  labelDraft?: string;
+  labelColorDraft?: string;
 };
 
 const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
@@ -685,6 +688,7 @@ type ModalMode =
       weekdayDraft: number;
       error?: string;
     }
+  | { kind: "auto-backup"; error?: string }
   | {
       kind: "app-lock";
       currentDraft: string;
@@ -828,6 +832,13 @@ type ModalMode =
       error?: string;
     }
   | {
+      kind: "template-vars";
+      templateTitle: string;
+      content: string;
+      variables: string[];
+      values: Record<string, string>;
+    }
+  | {
       kind: "prompt-templates";
       editingId: string | null;
       shortcutDraft: string;
@@ -841,6 +852,13 @@ type ModalMode =
       providerFilter: string;
       statusFilter: "all" | "alerts" | "available";
       refreshingAll?: boolean;
+    }
+  | {
+      kind: "group-gallery";
+      groupId: string;
+      filter: "all" | "image" | "video";
+      limit: number;
+      previewKey: string | null;
     }
   | {
       kind: "media-preview";
@@ -1266,6 +1284,161 @@ function renderMessageMediaHtml(
   return `<div class="group-msg-media">${cards}</div>`;
 }
 
+// v0.7.1-ID: Galeri media grup — tampilan atas data media pesan grup yang
+// sama (msg.media), tanpa penyimpanan media kedua. Terbaru di atas.
+const GROUP_GALLERY_PAGE = 60;
+
+type GroupGalleryItem = {
+  key: string;
+  msgId: string;
+  media: GroupMediaAttachment;
+  senderName: string;
+  createdAtMs: number;
+};
+
+function collectGroupGalleryItems(
+  state: ManagerSnapshot,
+  group: GroupChatRecord
+): GroupGalleryItem[] {
+  const items: GroupGalleryItem[] = [];
+  for (let i = group.messages.length - 1; i >= 0; i -= 1) {
+    const msg = group.messages[i];
+    const media = msg.media ?? [];
+    for (let j = media.length - 1; j >= 0; j -= 1) {
+      const m = media[j];
+      if (m.kind !== "image" && m.kind !== "video") continue;
+      if (!m.url && !m.localPath) continue;
+      items.push({
+        key: `${msg.id}:${j}`,
+        msgId: msg.id,
+        media: m,
+        senderName:
+          msg.role === "user"
+            ? t("Saya")
+            : resolveGroupMessageSenderName(state, msg) || msg.senderName || t("Anggota"),
+        createdAtMs: msg.createdAtMs,
+      });
+    }
+  }
+  return items;
+}
+
+function galleryItemTimeLabel(createdAtMs: number): string {
+  if (!createdAtMs || !Number.isFinite(createdAtMs) || createdAtMs <= 0) return "";
+  return formatChatDividerTime(createdAtMs);
+}
+
+function renderGroupGalleryModal(
+  state: ManagerSnapshot,
+  gm: Extract<ModalMode, { kind: "group-gallery" }>
+): string {
+  const group = state.groupChats.find((g) => g.id === gm.groupId);
+  if (!group) return "";
+  const all = collectGroupGalleryItems(state, group);
+  const imageCount = all.filter((i) => i.media.kind === "image").length;
+  const videoCount = all.length - imageCount;
+  const filtered =
+    gm.filter === "all" ? all : all.filter((i) => i.media.kind === gm.filter);
+  const preview = gm.previewKey
+    ? (all.find((i) => i.key === gm.previewKey) ?? null)
+    : null;
+
+  const filterChip = (value: "all" | "image" | "video", label: string, count: number) =>
+    `<button class="preset-chip gallery-filter-chip ${gm.filter === value ? "active" : ""}" type="button" data-gallery-filter="${value}">${tHtml(label)} (${count})</button>`;
+
+  let bodyHtml = "";
+  if (preview) {
+    const m = preview.media;
+    const readyUrl =
+      (m.localPath ? mediaObjectUrlCache.get(m.localPath) : "") || m.url;
+    const name = m.name?.trim() || (m.kind === "video" ? t("Video") : t("Gambar"));
+    const mediaHtml =
+      m.kind === "video"
+        ? `<video class="media-preview-video gallery-preview-media" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} controls autoplay playsinline></video>`
+        : `<img class="media-preview-img gallery-preview-media" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} alt="${escapeHtml(name)}" />`;
+    const canShare =
+      typeof navigator !== "undefined" && "share" in navigator;
+    bodyHtml = `
+      <div class="gallery-preview-meta">
+        <span class="gallery-item-sender">${escapeHtml(preview.senderName)}</span>
+        <span class="gallery-item-time">${escapeHtml(galleryItemTimeLabel(preview.createdAtMs))}</span>
+        ${m.sizeBytes ? `<span class="gallery-item-time">${escapeHtml(formatFileBytes(m.sizeBytes))}</span>` : ""}
+      </div>
+      <div class="media-preview-stage gallery-preview-stage">${mediaHtml}
+        <div class="gallery-broken-note" hidden>${tHtml("Media ini tidak dapat dimuat (tautan mungkin sudah kedaluwarsa).")}</div>
+      </div>
+      <div class="modal-footer gallery-preview-footer">
+        <button id="gallery-back-btn" class="btn" type="button">${tHtml("← Galeri")}</button>
+        <button id="gallery-jump-btn" class="btn" type="button" data-gallery-jump-msg="${escapeHtml(preview.msgId)}">${tHtml("Lihat pesan")}</button>
+        ${canShare ? `<button id="gallery-share-btn" class="btn" type="button" data-gallery-share-key="${escapeHtml(preview.key)}">${tHtml("Bagikan")}</button>` : ""}
+        ${m.localPath ? `<button class="btn primary" data-media-save-cache="${escapeHtml(m.localPath)}" data-media-save-name="${escapeHtml(name)}" type="button">${tHtml("Unduh ke Unduhan")}</button>` : ""}
+        ${!m.localPath && isSafeExternalHttpUrl(m.url) ? `<a class="btn primary" href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer">${tHtml("Buka tautan asli")}</a>` : ""}
+      </div>`;
+  } else if (filtered.length === 0) {
+    bodyHtml = `<div class="modal-hint gallery-empty">${tHtml(
+      gm.filter === "video"
+        ? "Belum ada video di grup ini."
+        : gm.filter === "image"
+          ? "Belum ada gambar di grup ini."
+          : "Belum ada gambar atau video di grup ini. Media yang dihasilkan anggota grup akan muncul di sini."
+    )}</div>
+      <div class="modal-footer"><button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button></div>`;
+  } else {
+    const shown = filtered.slice(0, gm.limit);
+    const gridHtml = shown
+      .map((item) => {
+        const m = item.media;
+        const readyUrl =
+          (m.localPath ? mediaObjectUrlCache.get(m.localPath) : "") || m.url;
+        const thumb =
+          m.kind === "video"
+            ? `<video class="gallery-thumb-media" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} muted playsinline preload="metadata"></video>
+               <span class="gallery-play-badge" aria-hidden="true">▶</span>
+               <span class="gallery-duration" data-gallery-duration hidden></span>`
+            : `<img class="gallery-thumb-media" loading="lazy" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} alt="${escapeHtml(m.name || t("Gambar"))}" />`;
+        return `
+          <button class="gallery-item" type="button" data-gallery-item="${escapeHtml(item.key)}" title="${escapeHtml(item.senderName)}">
+            <span class="gallery-thumb-wrap">${thumb}
+              <span class="gallery-broken-note" hidden>${tHtml("Tidak dapat dimuat")}</span>
+            </span>
+            <span class="gallery-item-meta">
+              <span class="gallery-item-sender">${escapeHtml(item.senderName)}</span>
+              <span class="gallery-item-time">${escapeHtml(galleryItemTimeLabel(item.createdAtMs))}</span>
+            </span>
+          </button>`;
+      })
+      .join("");
+    bodyHtml = `
+      <div class="gallery-grid">${gridHtml}</div>
+      ${
+        filtered.length > shown.length
+          ? `<div class="gallery-more-wrap"><button id="gallery-load-more-btn" class="btn" type="button">${tHtml("Muat lebih banyak ({0} lagi)", filtered.length - shown.length)}</button></div>`
+          : ""
+      }
+      <div class="modal-footer"><button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button></div>`;
+  }
+
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card group-gallery-modal-card">
+        <div class="ext-form-head">
+          <div class="modal-title">${tHtml("🖼️ Galeri media — {0}", escapeHtml(group.name))}</div>
+        </div>
+        ${
+          preview
+            ? ""
+            : `<div class="preset-chips gallery-filter-row">
+                ${filterChip("all", "Semua", all.length)}
+                ${filterChip("image", "Gambar", imageCount)}
+                ${filterChip("video", "Video", videoCount)}
+              </div>`
+        }
+        ${bodyHtml}
+      </div>
+    </div>
+  `;
+}
+
 let directTopicsOpen = false;
 // DL Akun Manager v0.6.2-ID: popover Ganti Akun di header chat.
 let dlChatSwitchOpen = false;
@@ -1531,8 +1704,237 @@ type DirectDraftAttachment = {
   dataBase64?: string;
   previewDataUrl?: string;
 };
-const cueDirectDrafts: Record<string, string> = {};
+// === Draft composer per grup / per akun (v0.7.2) ===
+// Ketikan composer yang belum terkirim tersimpan otomatis: grup per id
+// grup, chat personal per "provider:uuid" (kunci yang sama seperti draft
+// in-memory sebelumnya). Disimpan di localStorage (pola Prompt Terjadwal /
+// cek kesehatan akun) supaya bertahan pindah grup/tab dan setelah aplikasi
+// ditutup-dibuka lagi. Teks saja — lampiran tidak ikut draft. Terkirim =
+// draft dibersihkan lewat setter yang sama; gagal kirim = teks dikembalikan
+// (perilaku lama dipertahankan). Isi draft hanya dirender di composer,
+// yang tidak pernah tampil selama terkunci PIN (render hanya layar kunci).
+const COMPOSER_DRAFTS_STORAGE_KEY = "dl.composer_drafts.v1";
+
+type ComposerDraftStore = {
+  group: Record<string, string>;
+  direct: Record<string, string>;
+};
+
+function sanitizeComposerDraftRecord(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === "string" && value) out[key] = value;
+  }
+  return out;
+}
+
+function loadComposerDraftStore(): ComposerDraftStore {
+  try {
+    const raw = localStorage.getItem(COMPOSER_DRAFTS_STORAGE_KEY);
+    if (!raw) return { group: {}, direct: {} };
+    const parsed = JSON.parse(raw) as Partial<ComposerDraftStore>;
+    return {
+      group: sanitizeComposerDraftRecord(parsed.group),
+      direct: sanitizeComposerDraftRecord(parsed.direct),
+    };
+  } catch {
+    return { group: {}, direct: {} };
+  }
+}
+
+const composerDraftStore: ComposerDraftStore = loadComposerDraftStore();
+const cueDirectDrafts: Record<string, string> = composerDraftStore.direct;
 const directAttachedFiles: Record<string, DirectDraftAttachment[]> = {};
+
+function persistComposerDrafts(): void {
+  try {
+    localStorage.setItem(COMPOSER_DRAFTS_STORAGE_KEY, JSON.stringify(composerDraftStore));
+  } catch {
+    // Penyimpanan penuh/diblokir tidak boleh menjatuhkan aplikasi;
+    // draft tetap hidup di memori selama aplikasi terbuka.
+  }
+}
+
+function setGroupDraft(groupId: string, value: string): void {
+  if (value) composerDraftStore.group[groupId] = value;
+  else delete composerDraftStore.group[groupId];
+  persistComposerDrafts();
+}
+
+function setDirectDraft(draftKey: string, value: string): void {
+  if (value) composerDraftStore.direct[draftKey] = value;
+  else delete composerDraftStore.direct[draftKey];
+  persistComposerDrafts();
+}
+
+function hasGroupDraft(groupId: string): boolean {
+  return Boolean((composerDraftStore.group[groupId] ?? "").trim());
+}
+
+function hasDirectDraft(draftKey: string): boolean {
+  return Boolean((composerDraftStore.direct[draftKey] ?? "").trim());
+}
+
+// Indikator halus di daftar percakapan: grup/akun punya ketikan belum
+// terkirim. Hanya ikon pensil kecil di baris nama, layout tidak berubah.
+function renderComposerDraftIndicatorHtml(): string {
+  return `<span class="composer-draft-indicator" title="${tHtml("Ada draft belum terkirim")}" aria-label="${tHtml("Ada draft belum terkirim")}">✎</span>`;
+}
+
+// === Variabel templat {{nama_variabel}} (v0.7.2) ===
+// Isi templat Pintasan prompt boleh memuat {{nama}}; saat disisipkan lewat
+// tombol ⚡ maupun pintasan /, modal ringkas menanyakan isi tiap variabel
+// (label = nama variabel, nilai terakhir diingat sebagai usulan), lalu teks
+// final masuk composer di posisi kursor seperti sebelumnya. Variabel
+// berulang ditanya sekali. Tanpa variabel = perilaku persis seperti dulu.
+// Batal (tombol/Escape) = tidak menyisipkan apa pun. Modal memakai sistem
+// modal yang sama, jadi tidak pernah tampil selama terkunci PIN.
+const TEMPLATE_VARIABLE_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
+const TEMPLATE_VAR_VALUES_STORAGE_KEY = "dl.template_var_values.v1";
+
+function extractTemplateVariables(content: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const match of content.matchAll(TEMPLATE_VARIABLE_RE)) {
+    const name = match[1].trim();
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+function fillTemplateVariables(
+  content: string,
+  values: Record<string, string>
+): string {
+  return content.replace(TEMPLATE_VARIABLE_RE, (whole, rawName: string) => {
+    const name = rawName.trim();
+    return Object.hasOwn(values, name) ? values[name] : whole;
+  });
+}
+
+function loadTemplateVarValues(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(TEMPLATE_VAR_VALUES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "string" && value) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveTemplateVarValues(values: Record<string, string>): void {
+  try {
+    const merged = loadTemplateVarValues();
+    for (const [key, value] of Object.entries(values)) {
+      if (value) merged[key] = value;
+      else delete merged[key];
+    }
+    localStorage.setItem(TEMPLATE_VAR_VALUES_STORAGE_KEY, JSON.stringify(merged));
+  } catch {
+    // Penyimpanan penuh/diblokir tidak boleh menjatuhkan aplikasi.
+  }
+}
+
+// Konteks penyisipan yang menunggu isi variabel: composer asal, rentang
+// teks yang diganti (posisi kursor/seleksi untuk ⚡, rentang "/pintasan"
+// untuk /), dan setter draft composer itu.
+type PendingTemplateInsert = {
+  inputId: string;
+  mode: "cursor" | "slash";
+  start: number;
+  end: number;
+  baseValue: string;
+  onDraftChange: (nextVal: string) => void;
+};
+let pendingTemplateInsert: PendingTemplateInsert | null = null;
+
+// Penyisipan final ke composer; matematika teksnya sama persis dengan
+// perilaku lama (⚡: sisip di kursor + baris pemisah bila menempel;
+// /: ganti rentang pintasan). inputEl boleh null bila composer sudah tidak
+// ada di DOM — teks tetap masuk draft lewat onDraftChange.
+function applyTemplateInsertion(
+  inputEl: HTMLTextAreaElement | null,
+  baseValue: string,
+  content: string,
+  mode: "cursor" | "slash",
+  start: number,
+  end: number,
+  onDraftChange: (nextVal: string) => void
+): void {
+  const val = inputEl?.value ?? baseValue;
+  const from = Math.max(0, Math.min(start, val.length));
+  const to = Math.max(from, Math.min(end, val.length));
+  let nextVal: string;
+  let cursor: number;
+  if (mode === "slash") {
+    nextVal = val.slice(0, from) + content + val.slice(to);
+    cursor = from + content.length;
+  } else {
+    const before = val.slice(0, from);
+    const after = val.slice(to);
+    const prefix = before && !/\s$/.test(before) ? "\n" : "";
+    const suffix = after && !/^\s/.test(after) ? "\n" : "";
+    nextVal = before + prefix + content + suffix + after;
+    cursor = (before + prefix + content).length;
+  }
+  if (inputEl) inputEl.value = nextVal;
+  onDraftChange(nextVal);
+  if (inputEl) {
+    inputEl.focus();
+    inputEl.setSelectionRange(cursor, cursor);
+  }
+}
+
+// Titik masuk penyisipan templat dari ⚡ dan /: tanpa variabel langsung
+// disisipkan seperti dulu; ada variabel -> modal isi variabel dulu.
+function requestTemplateInsertion(
+  inputEl: HTMLTextAreaElement,
+  templateTitle: string,
+  content: string,
+  mode: "cursor" | "slash",
+  start: number,
+  end: number,
+  onDraftChange: (nextVal: string) => void
+): void {
+  const variables = extractTemplateVariables(content);
+  if (variables.length === 0) {
+    applyTemplateInsertion(inputEl, inputEl.value, content, mode, start, end, onDraftChange);
+    return;
+  }
+  if (modal.kind !== "none") return;
+  pendingTemplateInsert = {
+    inputId: inputEl.id,
+    mode,
+    start,
+    end,
+    baseValue: inputEl.value,
+    onDraftChange,
+  };
+  const lastValues = loadTemplateVarValues();
+  const values: Record<string, string> = {};
+  for (const name of variables) values[name] = lastValues[name] ?? "";
+  void setModal({
+    kind: "template-vars",
+    templateTitle,
+    content,
+    variables,
+    values,
+  }).then(() => {
+    const first = document.querySelector<HTMLInputElement>("[data-tpl-var-idx='0']");
+    first?.focus();
+    first?.select();
+  });
+}
 
 type ProviderLogoSpec = { src: string; fullBleed: boolean; monoDark?: boolean };
 
@@ -1655,6 +2057,7 @@ const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none
 const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
 const ICON_DASHBOARD = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>`;
 const ICON_TEMPLATE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
+const ICON_GALLERY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`;
 const ICON_HISTORY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
 const ICON_NOTEBOOK = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/></svg>`;
 const ICON_NOTEBOOK_SM = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="15" y2="7"/></svg>`;
@@ -1720,6 +2123,24 @@ function makeSearchSnippet(content: string, queryLower: string): string {
   const start = Math.max(0, idx - 18);
   const end = Math.min(flat.length, idx + queryLower.length + 46);
   return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+}
+
+// v0.7.2 Fitur C: sorot kata yang cocok di cuplikan hasil pencarian grup.
+// Teks di-escape dulu per potongan, jadi isi pesan tidak bisa menyuntik HTML.
+function highlightSearchSnippetHtml(snippet: string, queryLower: string): string {
+  if (!queryLower) return escapeHtml(snippet);
+  const lower = snippet.toLowerCase();
+  let html = "";
+  let pos = 0;
+  for (;;) {
+    const idx = lower.indexOf(queryLower, pos);
+    if (idx < 0) break;
+    html += escapeHtml(snippet.slice(pos, idx));
+    html += `<mark class="chat-search-mark">${escapeHtml(snippet.slice(idx, idx + queryLower.length))}</mark>`;
+    pos = idx + queryLower.length;
+  }
+  html += escapeHtml(snippet.slice(pos));
+  return html;
 }
 
 function searchAllMessages(state: ManagerSnapshot, rawQuery: string, limit = 24): GlobalSearchHit[] {
@@ -2479,6 +2900,88 @@ function dlAccountMatchesFilter(state: ManagerSnapshot, acc: AccountRecord): boo
   if (dlAccountFilter === "low") return presence.state === "limited" || presence.state === "low";
   return presence.state === "online";
 }
+
+// ---- v0.7.2 Fitur E: label akun 🏷️ (teks bebas + warna, dari edit akun) ----
+const ACCOUNT_LABEL_COLORS: Array<{ id: string; name: string; dot: string }> = [
+  { id: "biru", name: "Biru", dot: "#2563eb" },
+  { id: "hijau", name: "Hijau", dot: "#16a34a" },
+  { id: "ungu", name: "Ungu", dot: "#7c3aed" },
+  { id: "oranye", name: "Oranye", dot: "#ea580c" },
+  { id: "merah", name: "Merah", dot: "#dc2626" },
+  { id: "pink", name: "Pink", dot: "#db2777" },
+  { id: "kuning", name: "Kuning", dot: "#d97706" },
+  { id: "abu", name: "Abu-abu", dot: "#64748b" },
+];
+function normalizeLabelColorId(raw: string | null | undefined): string {
+  const clean = (raw ?? "").trim();
+  return ACCOUNT_LABEL_COLORS.some((c) => c.id === clean) ? clean : "biru";
+}
+function renderLabelChipHtml(label: string, colorId: string | null | undefined): string {
+  const clean = label.trim();
+  if (!clean) return "";
+  return `<span class="account-label-chip label-${normalizeLabelColorId(colorId)}" title="${escapeHtml(t("Label: {0}", clean))}">${escapeHtml(clean)}</span>`;
+}
+function renderAccountLabelChipHtml(acc: AccountRecord): string {
+  return renderLabelChipHtml(acc.label ?? "", acc.labelColor);
+}
+// Filter label khusus tab Kontak (terpisah dari filter status di atas;
+// daftar Pesan tidak ikut disembunyikan).
+const ACCOUNT_LABEL_FILTER_KEY = "dl_akun_label_filter_v1";
+let accountLabelFilter = "";
+try {
+  accountLabelFilter = (localStorage.getItem(ACCOUNT_LABEL_FILTER_KEY) ?? "").trim().toLowerCase();
+} catch {
+}
+function saveAccountLabelFilter(): void {
+  try {
+    if (accountLabelFilter) localStorage.setItem(ACCOUNT_LABEL_FILTER_KEY, accountLabelFilter);
+    else localStorage.removeItem(ACCOUNT_LABEL_FILTER_KEY);
+  } catch {
+  }
+}
+function collectAccountLabels(
+  state: ManagerSnapshot
+): Array<{ key: string; label: string; colorId: string; count: number }> {
+  const byKey = new Map<string, { key: string; label: string; colorId: string; count: number }>();
+  for (const acc of state.accounts) {
+    const label = (acc.label ?? "").trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    const existing = byKey.get(key);
+    if (existing) existing.count += 1;
+    else byKey.set(key, { key, label, colorId: normalizeLabelColorId(acc.labelColor), count: 1 });
+  }
+  return [...byKey.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+// Filter tersimpan yang labelnya sudah tidak ada di akun mana pun diabaikan,
+// supaya Kontak tidak kosong misterius setelah label terakhir dihapus.
+function effectiveAccountLabelFilter(state: ManagerSnapshot): string {
+  if (!accountLabelFilter) return "";
+  return state.accounts.some((a) => (a.label ?? "").trim().toLowerCase() === accountLabelFilter)
+    ? accountLabelFilter
+    : "";
+}
+function accountMatchesLabelFilter(state: ManagerSnapshot, acc: AccountRecord): boolean {
+  const active = effectiveAccountLabelFilter(state);
+  return !active || (acc.label ?? "").trim().toLowerCase() === active;
+}
+function renderAccountLabelFilterBarHtml(state: ManagerSnapshot): string {
+  const labels = collectAccountLabels(state);
+  if (labels.length === 0) return "";
+  const active = effectiveAccountLabelFilter(state);
+  return `
+    <div class="account-label-filter-bar" role="group" aria-label="${tHtml("Filter label")}">
+      <span class="account-label-filter-title">${tHtml("🏷️ Label")}</span>
+      <button class="dl-filter-pill ${!active ? "active" : ""}" data-account-label-filter="" type="button">${tHtml("Semua label")}</button>
+      ${labels
+        .map(
+          (l) =>
+            `<button class="dl-filter-pill account-label-filter-pill label-${l.colorId} ${active === l.key ? "active" : ""}" data-account-label-filter="${escapeHtml(l.key)}" type="button">${escapeHtml(l.label)} (${l.count})</button>`
+        )
+        .join("")}
+    </div>
+  `;
+}
 function dlOrderedQuickAccounts(state: ManagerSnapshot): AccountRecord[] {
   const enabled = new Set(state.providers.filter((prov) => prov.enabled).map((prov) => prov.id));
   return state.accounts
@@ -2612,7 +3115,7 @@ const MODAL_INNER_SCROLL_SELECTORS = [
 function modalOverlayClass(): string {
   return shouldAnimateModal ? "inline-modal animate-in" : "inline-modal";
 }
-const groupDrafts: Record<string, string> = {};
+const groupDrafts: Record<string, string> = composerDraftStore.group;
 // v0.6.8-ID: batas jumlah pesan grup yang dirender per grup (tombol
 // "Tampilkan pesan lama" menaikkannya) — render semua pesan tiap snapshot
 // membuat grup ramai terasa freeze di HP.
@@ -2727,7 +3230,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.0";
+const DL_APP_VERSION = "0.7.2";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -3213,6 +3716,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           ${ICON_SYNC}
           <span>${tHtml("Sinkron")}</span>
         </button>
+        <button id="open-auto-backup-btn" class="wx-rail-util-btn" title="${tHtml("Backup otomatis terjadwal ke folder Download")}" type="button">
+          <span aria-hidden="true">💾</span>
+          <span>${tHtml("Backup")}</span>
+        </button>
         <button id="theme-toggle-btn" class="wx-rail-util-btn" title="${tHtml("Tema: {0} (klik untuk mengubah)", themeLabel(themeMode))}" type="button">
           ${themeIcon(themeMode)}
           <span>${themeLabel(themeMode)}</span>
@@ -3447,6 +3954,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(g.name)}</span>
               <span class="wx-brand-tag group">${tHtml("Grup ({0})", g.members.length)}</span>
+              ${hasGroupDraft(g.id) ? renderComposerDraftIndicatorHtml() : ""}
               <span class="wx-chat-time">${escapeHtml(formatShortTime(lastTs))}</span>
             </div>
             <div class="wx-chat-sub">
@@ -3472,6 +3980,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     if (
       q &&
       !acc.alias.toLowerCase().includes(q) &&
+      !(acc.label ?? "").toLowerCase().includes(q) &&
       !prov.name.toLowerCase().includes(q) &&
       !prov.shortName.toLowerCase().includes(q) &&
       !(acc.proxyUrl ?? "").toLowerCase().includes(q)
@@ -3523,7 +4032,9 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              ${renderAccountLabelChipHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Langsung") : t(" · Web")}</span>
+              ${hasDirectDraft(`${acc.providerId}:${acc.uuid}`) ? renderComposerDraftIndicatorHtml() : ""}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
@@ -3676,12 +4187,15 @@ function renderDesktopContactsTab(
         ? pAccounts.filter(
             (a) =>
               a.alias.toLowerCase().includes(q) ||
+              (a.label ?? "").toLowerCase().includes(q) ||
               p.name.toLowerCase().includes(q) ||
               p.shortName.toLowerCase().includes(q) ||
               (a.proxyUrl ?? "").toLowerCase().includes(q)
           )
         : pAccounts;
-      const visibleFiltered = filtered.filter((acc) => dlAccountMatchesFilter(state, acc));
+      const visibleFiltered = filtered.filter(
+        (acc) => dlAccountMatchesFilter(state, acc) && accountMatchesLabelFilter(state, acc)
+      );
       if (q && filtered.length === 0 && !p.name.toLowerCase().includes(q)) {
         return "";
       }
@@ -3748,6 +4262,7 @@ function renderDesktopContactsTab(
                                 <div class="wx-contact-meta">
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                                    ${renderAccountLabelChipHtml(acc)}
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("Buka percakapan"))}</div>
                                   ${renderAccountHealthLineHtml(acc)}
@@ -3879,6 +4394,7 @@ function renderDesktopContactsTab(
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("Dasbor kuota dan status masuk")}" type="button"><span>${tHtml("Ringkasan")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("Tambah situs web kustom terisolasi")}" type="button">${ICON_PLUS}<span>${tHtml("Situs kustom")}</span></button>
     </div>
+    ${renderAccountLabelFilterBarHtml(state)}
     <div class="wx-contacts-scroll-body">
       ${sectionsHtml}
       ${extSectionHtml}
@@ -5509,6 +6025,11 @@ async function setModal(next: ModalMode): Promise<void> {
   if (isActive) {
     hideQuotaHoverPopover();
   }
+  if (prevKind === "template-vars" && next.kind !== "template-vars") {
+    // Batal/Escape: tidak menyisipkan. Jalur Sisipkan sudah mengambil
+    // konteksnya lebih dulu, jadi ini hanya membersihkan sisa batal.
+    pendingTemplateInsert = null;
+  }
   if (prevKind === "cue-auth" && next.kind !== "cue-auth") {
     cueStageBusy = false;
     cueDirectSending = false;
@@ -6487,6 +7008,149 @@ function initAppLock(): void {
   }
 }
 
+// === Backup Otomatis Terjadwal (v0.7.2 Fitur D) ===
+// Backup .dlam terenkripsi (jalur ekspor yang sama dengan ekspor manual di
+// Sinkronisasi) ke folder Download, nama bertanggal berawalan
+// dl-akun-backup-otomatis- supaya tidak menimpa backup manual. Berjalan
+// hanya saat aplikasi terbuka (cek saat start + berkala bareng Prompt
+// Terjadwal); yang terlewat saat aplikasi tertutup dijalankan sekali saat
+// aplikasi dibuka berikutnya. Tunduk kunci PIN: tidak jalan saat terkunci,
+// catch-up jalan setelah PIN dibuka. Pengaturan + kata sandi backup
+// tersimpan di localStorage perangkat ini (pola Prompt Terjadwal/kunci
+// PIN) — kata sandi memang harus tersimpan supaya backup bisa jalan tanpa
+// ditanya; UI menjelaskannya jujur. File otomatis lama TIDAK dihapus:
+// penghapusan file di folder Download publik Android (MediaStore) tidak
+// aman dilakukan dari sini, jadi UI meminta hapus manual bila menumpuk.
+type AutoBackupFrequency = "daily" | "weekly";
+interface AutoBackupSettings {
+  enabled: boolean;
+  frequency: AutoBackupFrequency;
+  passphrase: string;
+  lastRunAtMs: number;
+  lastFilename: string;
+  lastSavedPath: string;
+  lastError: string;
+  lastAttemptAtMs: number;
+}
+const AUTO_BACKUP_STORAGE_KEY = "dl.auto_backup.v1";
+const AUTO_BACKUP_INTERVAL_MS: Record<AutoBackupFrequency, number> = {
+  daily: 24 * 60 * 60 * 1000,
+  weekly: 7 * 24 * 60 * 60 * 1000,
+};
+// Gagal backup tidak dicoba lagi tiap cek berkala; tunggu 1 jam.
+const AUTO_BACKUP_RETRY_MS = 60 * 60 * 1000;
+
+function loadAutoBackupSettings(): AutoBackupSettings {
+  const fallback: AutoBackupSettings = {
+    enabled: false,
+    frequency: "daily",
+    passphrase: "",
+    lastRunAtMs: 0,
+    lastFilename: "",
+    lastSavedPath: "",
+    lastError: "",
+    lastAttemptAtMs: 0,
+  };
+  try {
+    const raw = localStorage.getItem(AUTO_BACKUP_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AutoBackupSettings>;
+    return {
+      enabled: parsed.enabled === true,
+      frequency: parsed.frequency === "weekly" ? "weekly" : "daily",
+      passphrase: typeof parsed.passphrase === "string" ? parsed.passphrase : "",
+      lastRunAtMs: Number.isFinite(parsed.lastRunAtMs) ? Number(parsed.lastRunAtMs) : 0,
+      lastFilename: typeof parsed.lastFilename === "string" ? parsed.lastFilename : "",
+      lastSavedPath: typeof parsed.lastSavedPath === "string" ? parsed.lastSavedPath : "",
+      lastError: typeof parsed.lastError === "string" ? parsed.lastError : "",
+      lastAttemptAtMs: Number.isFinite(parsed.lastAttemptAtMs)
+        ? Number(parsed.lastAttemptAtMs)
+        : 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+let autoBackupSettings: AutoBackupSettings = loadAutoBackupSettings();
+let autoBackupRunning = false;
+
+function saveAutoBackupSettings(): void {
+  try {
+    localStorage.setItem(AUTO_BACKUP_STORAGE_KEY, JSON.stringify(autoBackupSettings));
+  } catch {
+    // localStorage penuh/diblokir: pengaturan tetap berlaku sesi ini.
+  }
+}
+
+function autoBackupFilename(now: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `dl-akun-backup-otomatis-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.dlam`;
+}
+
+function autoBackupDueAtMs(): number {
+  const interval = AUTO_BACKUP_INTERVAL_MS[autoBackupSettings.frequency];
+  const due = autoBackupSettings.lastRunAtMs + interval;
+  if (autoBackupSettings.lastError && autoBackupSettings.lastAttemptAtMs > 0) {
+    return Math.max(due, autoBackupSettings.lastAttemptAtMs + AUTO_BACKUP_RETRY_MS);
+  }
+  return due;
+}
+
+async function runAutoBackup(manual: boolean): Promise<void> {
+  if (autoBackupRunning) return;
+  const passphrase = autoBackupSettings.passphrase.trim();
+  if (passphrase.length < 4) {
+    if (manual) {
+      showInlineNotice(t("Isi kata sandi backup dulu (minimal 4 karakter)."));
+    }
+    return;
+  }
+  autoBackupRunning = true;
+  autoBackupSettings.lastAttemptAtMs = Date.now();
+  saveAutoBackupSettings();
+  if (modal.kind === "auto-backup") render();
+  try {
+    const res = await invoke<ExportSyncBundleResponse>("export_sync_bundle", {
+      passphrase,
+      includeProxy: false,
+      accountKeys: null,
+      filename: autoBackupFilename(new Date()),
+    });
+    if (!res.savedPath) {
+      // Ekspor berhasil dibuat tapi file gagal ditulis ke folder Download
+      // (jalur ekspor mengembalikan savedPath kosong) — jangan mengaku
+      // tersimpan; catat sebagai gagal supaya dicoba lagi nanti.
+      throw new Error(t("file backup tidak berhasil ditulis ke folder Download"));
+    }
+    autoBackupSettings.lastRunAtMs = Date.now();
+    autoBackupSettings.lastFilename = res.filename;
+    autoBackupSettings.lastSavedPath = res.savedPath;
+    autoBackupSettings.lastError = "";
+    saveAutoBackupSettings();
+    showInlineNotice(
+      manual
+        ? t("Backup tersimpan: {0}", res.filename)
+        : t("Backup otomatis tersimpan: {0}", res.filename)
+    );
+  } catch (err) {
+    autoBackupSettings.lastError = String(err);
+    saveAutoBackupSettings();
+    showInlineNotice(t("Backup otomatis gagal: {0}", String(err)));
+  } finally {
+    autoBackupRunning = false;
+    if (modal.kind === "auto-backup") render();
+  }
+}
+
+function tickAutoBackup(): void {
+  if (!snapshot) return; // tunggu aplikasi selesai dimuat
+  if (appLockLocked) return; // tunduk kunci PIN; catch-up setelah dibuka
+  if (!autoBackupSettings.enabled || autoBackupRunning) return;
+  if (Date.now() < autoBackupDueAtMs()) return;
+  void runAutoBackup(false);
+}
+
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   const platform = state.platform;
   if (modal.kind === "none") return "";
@@ -7301,6 +7965,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card">
           <div class="modal-title">${title}</div>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("Nama tampilan")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
+          ${!creating ? `
+            <label class="modal-desc" for="modal-label-input">${tHtml("🏷️ Label akun (opsional)")}</label>
+            <div class="modal-label-row">
+              <input id="modal-label-input" class="modal-input" maxlength="24" placeholder="${tHtml("mis. utama, render video, render foto — kosongkan untuk tanpa label")}" aria-label="${tHtml("Label akun")}" value="${escapeHtml(accountModal.labelDraft ?? "")}" autocomplete="off" ${saving ? "disabled" : ""} />
+              <span id="modal-label-preview">${renderLabelChipHtml(accountModal.labelDraft ?? "", accountModal.labelColorDraft)}</span>
+            </div>
+            <div class="modal-label-colors" role="group" aria-label="${tHtml("Warna label")}">
+              ${ACCOUNT_LABEL_COLORS.map(
+                (c) =>
+                  `<button class="modal-label-color-btn ${normalizeLabelColorId(accountModal.labelColorDraft) === c.id ? "selected" : ""}" data-account-label-color="${c.id}" type="button" ${saving ? "disabled" : ""}><span class="modal-label-color-dot" style="background:${c.dot}"></span>${escapeHtml(t(c.name))}</button>`
+              ).join("")}
+            </div>
+            <div class="modal-hint">${tHtml("Chip label tampil di kartu Kontak, daftar Pesan, dan pemilih anggota grup, dan ikut tersimpan di backup .dlam. Kosongkan teksnya untuk menghapus label.")}</div>
+          ` : ""}
           ${supportsProxy ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("Rute proxy (pilih pool atau proxy khusus)")}</label>
@@ -7502,7 +8180,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         <span class="group-check-box">${checked ? "✓" : ""}</span>
                         ${renderMemberAvatarNode(state, acc, acc.alias, "mini")}
                         <span class="group-option-meta">
-                          <span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                          <span class="group-option-name-row"><span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>${renderAccountLabelChipHtml(acc)}</span>
                           ${cookieHint ? `<span class="group-option-sub">${escapeHtml(cookieHint.shortText)}</span>` : ""}
                         </span>
                       </button>
@@ -8250,6 +8928,32 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind === "template-vars") {
+    const vModal = modal;
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <div class="modal-title">${tHtml("Isi variabel templat")}</div>
+          <div class="modal-desc">${tHtml("Templat “{0}” punya variabel. Isi dulu, lalu teks final masuk ke kolom ketik di posisi kursor.", vModal.templateTitle)}</div>
+          <div class="tpl-vars-fields">
+            ${vModal.variables
+              .map(
+                (name, idx) => `
+              <label class="modal-desc" for="tpl-var-input-${idx}">${escapeHtml(name)}</label>
+              <input id="tpl-var-input-${idx}" class="modal-input" data-tpl-var-idx="${idx}" maxlength="1000" placeholder="${escapeHtml(name)}" value="${escapeHtml(vModal.values[name] ?? "")}" autocomplete="off" />
+            `
+              )
+              .join("")}
+          </div>
+          <div class="modal-hint">${tHtml("Nilai terakhir diingat sebagai usulan. Kosongkan bila variabel itu tidak perlu diisi.")}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Batal")}</button>
+            <button id="tpl-vars-confirm-btn" class="btn primary" type="button">${tHtml("Sisipkan")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   if (modal.kind === "prompt-templates") {
     const tModal = modal;
     const saving = Boolean(tModal.saving);
@@ -8259,6 +8963,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card group-knowledge-modal-card">
           <div class="modal-title">${tHtml("Pintasan prompt")}</div>
           <div class="modal-desc">${tHtml("Di obrolan langsung atau grup, ketuk tombol ⚡ untuk menyisipkan templat sekali tap, atau ketik")} <code>/</code> ${tHtml("untuk mencari lewat pintasannya. Pesan yang sudah ada juga bisa disimpan jadi templat lewat tombol ⚡ di bubble pesan.")}</div>
+          <div class="modal-hint">${tHtml("Variabel: tulis {0} di isi templat (mis. {1}). Saat templat disisipkan, aplikasi menanyakan isinya dulu; variabel yang sama ditanya sekali, dan nilai terakhir diingat sebagai usulan.", "<code>{{nama}}</code>", "<code>{{durasi}}</code>")}</div>
           <div class="tpl-list">
             ${
               templates.length === 0
@@ -8394,6 +9099,52 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${sp.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(sp.error)}</div>` : ""}
             <button id="sched-add-btn" class="btn primary" type="button">${tHtml("Tambah jadwal")}</button>
           </div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "auto-backup") {
+    const ab = autoBackupSettings;
+    const lastHtml =
+      ab.lastRunAtMs > 0
+        ? `<div class="modal-hint">${tHtml("Backup terakhir: {0} · {1}", escapeHtml(new Date(ab.lastRunAtMs).toLocaleString(getLanguage())), escapeHtml(ab.lastFilename))}${ab.lastSavedPath ? `<br/>${tHtml("Tersimpan:")}<code>${escapeHtml(ab.lastSavedPath)}</code>` : ""}</div>`
+        : `<div class="modal-hint">${tHtml("Belum pernah backup otomatis.")}</div>`;
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="ext-form-head">
+            <div class="modal-title">${tHtml("💾 Backup otomatis terjadwal")}</div>
+          </div>
+          <div class="modal-hint">${tHtml("Backup .dlam terenkripsi (isi sama dengan ekspor cadangan manual, tanpa proxy) disimpan otomatis ke folder Download dengan nama bertanggal (dl-akun-backup-otomatis-…), jadi tidak menimpa backup manualmu.")}</div>
+          <div class="sched-form">
+            <label class="ai-note-toggle-row ${ab.enabled ? "is-on" : ""}">
+              <span class="ai-note-toggle-text">
+                <strong>${tHtml("Aktifkan backup otomatis")}</strong>
+                <small>${ab.enabled ? tHtml("Aktif · {0}", ab.frequency === "weekly" ? t("seminggu sekali") : t("sehari sekali")) : tHtml("Nonaktif")}</small>
+              </span>
+              <input id="auto-backup-enabled" class="setting-checkbox" type="checkbox" ${ab.enabled ? "checked" : ""} />
+            </label>
+            <label class="sched-field">
+              <span>${tHtml("Frekuensi")}</span>
+              <select id="auto-backup-frequency" class="modal-input">
+                <option value="daily" ${ab.frequency === "daily" ? "selected" : ""}>${tHtml("Harian (sehari sekali)")}</option>
+                <option value="weekly" ${ab.frequency === "weekly" ? "selected" : ""}>${tHtml("Mingguan (seminggu sekali)")}</option>
+              </select>
+            </label>
+            <label class="sched-field">
+              <span>${tHtml("Kata sandi backup (minimal 4 karakter)")}</span>
+              <input id="auto-backup-passphrase" class="modal-input" type="password" maxlength="128" autocomplete="off" placeholder="${tHtml("Kata sandi untuk mengenkripsi file backup")}" value="${escapeHtml(ab.passphrase)}" />
+            </label>
+            ${modal.error ? `<div class="update-error-box" role="alert">${escapeHtml(modal.error)}</div>` : ""}
+            ${ab.lastError ? `<div class="update-error-box" role="alert">${tHtml("Backup terakhir gagal: {0}", escapeHtml(ab.lastError))}</div>` : ""}
+            <button id="auto-backup-now-btn" class="btn primary" type="button" ${autoBackupRunning ? "disabled" : ""}>${autoBackupRunning ? tHtml("Membuat backup…") : tHtml("Backup sekarang")}</button>
+          </div>
+          ${lastHtml}
+          <div class="modal-hint">${tHtml("Jujur soal batasnya: backup hanya berjalan saat aplikasi dibuka. Kalau jadwalnya terlewat saat aplikasi tertutup, backup dijalankan sekali saat aplikasi dibuka berikutnya (setelah kunci PIN dibuka, bila aktif). File backup lama tidak dihapus otomatis — bila menumpuk di folder Download, hapus yang lama manual lewat pengelola file.")}</div>
+          <div class="modal-hint">${tHtml("Kata sandi backup tersimpan di perangkat ini supaya backup bisa jalan tanpa ditanya. Jangan lupakan kata sandinya: kata sandi yang sama diperlukan saat mengimpor file backup. Mengganti kata sandi hanya berlaku untuk backup berikutnya; file lama tetap memakai kata sandi lamanya.")}</div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
           </div>
@@ -8857,6 +9608,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind === "group-gallery") {
+    return renderGroupGalleryModal(state, modal);
+  }
   if (modal.kind === "media-preview") {
     const mp = modal;
     const readyUrl = mp.loadedBlobUrl || (mp.localPath ? mediaObjectUrlCache.get(mp.localPath) : "") || mp.url;
@@ -9083,6 +9837,7 @@ function renderAccountRowHtml(
         <div class="account-meta">
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            ${renderAccountLabelChipHtml(acc)}
             ${proxyBadgeHtml}
             ${(acc.providerId === "hark" || acc.providerId === "muse" || acc.providerId === "dot") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("Obrolan ringan diaktifkan")}">${tHtml("Ringan")}</span>` : ""}
             ${shortcutHint}
@@ -9226,6 +9981,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(g.name)}</span>
               <span class="wx-brand-tag group">${tHtml("Grup ({0})", g.members.length)}</span>
+              ${hasGroupDraft(g.id) ? renderComposerDraftIndicatorHtml() : ""}
               ${isStreaming ? `<span class="loading-status-badge">${tHtml("Membalas")}</span>` : ""}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
@@ -9247,6 +10003,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     if (
       q &&
       !acc.alias.toLowerCase().includes(q) &&
+      !(acc.label ?? "").toLowerCase().includes(q) &&
       !prov.name.toLowerCase().includes(q) &&
       !prov.shortName.toLowerCase().includes(q) &&
       !(acc.quotaText ?? "").toLowerCase().includes(q)
@@ -9303,7 +10060,9 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              ${renderAccountLabelChipHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Langsung") : t(" · Web")}</span>
+              ${hasDirectDraft(`${acc.providerId}:${acc.uuid}`) ? renderComposerDraftIndicatorHtml() : ""}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
@@ -9507,6 +10266,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                               <div class="group-row-top">
                                 <span class="account-alias">${escapeHtml(g.name)}</span>
                                 <span class="group-count-pill">${tHtml("Anggota: {0}", g.members.length)}</span>
+                                ${hasGroupDraft(g.id) ? renderComposerDraftIndicatorHtml() : ""}
                                 ${hasNeedsAuth ? `<span class="quota-warning-badge low">${tHtml("Perlu persetujuan")}</span>` : ""}
                               </div>
                             </div>
@@ -9532,10 +10292,13 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
         ? allProviderAccs.filter(
             (a) =>
               a.alias.toLowerCase().includes(query) ||
+              (a.label ?? "").toLowerCase().includes(query) ||
               (a.quotaText ?? "").toLowerCase().includes(query)
           )
         : allProviderAccs;
-      const visibleAccs = filteredAccs.filter((acc) => dlAccountMatchesFilter(state, acc));
+      const visibleAccs = filteredAccs.filter(
+        (acc) => dlAccountMatchesFilter(state, acc) && accountMatchesLabelFilter(state, acc)
+      );
       if (query && visibleAccs.length === 0) return "";
       const collapsed = !forceExpand && mobileCollapsedGroups.has(groupKey);
       const authedCount = allProviderAccs.filter((a) => a.authState === "authenticated").length;
@@ -9646,6 +10409,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     ${conflictsHtml}
     ${renderDlQuickSwitchHtml(state)}
     ${renderAccountHealthBarHtml(state)}
+    ${renderAccountLabelFilterBarHtml(state)}
     <div class="mobile-im-scroll">
       <div class="qq-group-list">
         ${groupsHtml}
@@ -9794,6 +10558,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("Sinkronisasi terenkripsi")}</span>
               <span class="me-cell-sub">${tHtml("Impor dan ekspor LAN / WebDAV / file")}</span>
             </span>
+            <span class="me-cell-arrow">›</span>
+          </button>
+          <button id="open-auto-backup-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">💾</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Backup otomatis terjadwal")}</span>
+              <span class="me-cell-sub">${autoBackupSettings.enabled ? escapeHtml(t("Aktif · {0} ke folder Download", autoBackupSettings.frequency === "weekly" ? t("seminggu sekali") : t("sehari sekali"))) : tHtml("Backup .dlam harian/mingguan ke folder Download")}</span>
+            </span>
+            <span class="me-cell-val">${autoBackupSettings.enabled ? tHtml("Aktif") : tHtml("Nonaktif")}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="manage-external-agents-btn" class="me-cell" type="button">
@@ -11772,6 +12545,53 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       ? `<div class="group-show-older-wrap"><button class="group-show-older-btn" type="button" data-group-show-older="${escapeHtml(activeGroup.id)}">${tHtml("Tampilkan pesan lama ({0})", hiddenOlderCount)}</button></div>`
       : "";
 
+  // v0.7.2 Fitur C: daftar hasil pencarian grup (cuplikan + pengirim + jam)
+  // di bawah kolom cari yang sudah ada. Ketuk hasil = lompat + sorot bubble
+  // aslinya (pendingScrollMessageId, mekanisme yang sama dengan galeri),
+  // termasuk pesan lama di luar 60 terakhir karena matchedGroupMessages
+  // dicari dari seluruh riwayat grup. Daftar dibatasi 100 baris terbaru
+  // supaya render tetap ringan; jumlah total tetap ditampilkan jujur.
+  const GROUP_SEARCH_RESULTS_PAGE = 100;
+  const groupSearchResultsHtml =
+    groupSearchOpen && groupQ
+      ? (() => {
+          const newestFirst = [...matchedGroupMessages].reverse();
+          const shown = newestFirst.slice(0, GROUP_SEARCH_RESULTS_PAGE);
+          const rowsHtml = shown
+            .map((msg) => {
+              const senderLabel =
+                msg.role === "user"
+                  ? t("Saya")
+                  : resolveGroupMessageSenderName(state, msg) || t("Obrolan grup");
+              const snippet = msg.content.trim()
+                ? makeSearchSnippet(msg.content, groupQ)
+                : t("(pesan media, tanpa teks)");
+              return `
+                <button class="group-search-hit-row" type="button" data-group-search-jump="${escapeHtml(msg.id)}">
+                  <span class="group-search-hit-top">
+                    <span class="group-search-hit-name">${escapeHtml(senderLabel)}</span>
+                    <span class="group-search-hit-time">${escapeHtml(galleryItemTimeLabel(msg.createdAtMs))}</span>
+                  </span>
+                  <span class="group-search-hit-snippet">${highlightSearchSnippetHtml(snippet, groupQ)}</span>
+                </button>`;
+            })
+            .join("");
+          const truncatedNote =
+            newestFirst.length > shown.length
+              ? `<div class="group-search-results-note">${tHtml("Menampilkan {0} hasil terbaru dari {1} — persempit kata kunci untuk melihat yang lain.", shown.length, newestFirst.length)}</div>`
+              : "";
+          const bodyHtml =
+            newestFirst.length === 0
+              ? `<div class="group-search-results-note">${tHtml("Tidak ada hasil untuk “{0}”.", escapeHtml(groupSearchQuery))}</div>`
+              : rowsHtml + truncatedNote;
+          return `
+            <div class="group-search-results">
+              <div class="group-search-results-title">${tHtml("Hasil pencarian ({0}) — ketuk untuk melompat ke pesan", newestFirst.length)}</div>
+              ${bodyHtml}
+            </div>`;
+        })()
+      : "";
+
   let prevGroupMsgMs: number | null = null;
   const msgsHtml =
     activeGroup.messages.length === 0
@@ -12080,6 +12900,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       </div>
       <div class="group-header-actions wx-group-hdr-ops">
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("Cari pesan grup")}">${ICON_SEARCH}</button>
+        <button id="group-gallery-btn" class="wx-hdr-btn icon-only" type="button" title="${tHtml("Galeri media grup")}">${ICON_GALLERY}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("Konteks dan skill bersama")}">${tHtml("Pengetahuan{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
       </div>
     </div>
@@ -12137,6 +12958,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         </div>
         <div class="wx-mob-group-right">
           <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("Cari pesan grup")}">${ICON_SEARCH}</button>
+          <button id="group-gallery-btn" class="wx-hdr-btn icon-only" type="button" title="${tHtml("Galeri media grup")}">${ICON_GALLERY}</button>
           <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("Anggota dan alat")}">${ICON_MORE_DOTS}</button>
         </div>
       </div>
@@ -12193,6 +13015,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 : `
                   <button id="group-new-topic-btn" class="btn" type="button">${tHtml("Topik baru")}</button>
                   <button id="group-scheduled-btn" class="btn" type="button">${tHtml("⏰ Jadwal")}</button>
+                  <button id="group-gallery-btn" class="btn" type="button">${tHtml("🖼️ Galeri media")}</button>
                   ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("Simpan kesimpulan")}</span></button>` : ""}
                   <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("Pengetahuan{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
                   <button id="group-edit-members-btn" class="btn" type="button">${tHtml("Ubah anggota")}</button>
@@ -12220,6 +13043,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             </div>`
           : ""
       }
+      ${groupSearchResultsHtml}
       <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${msgsHtml}</div>
       <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
         ${
@@ -12433,6 +13257,7 @@ function render(): void {
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
     "modal-alias-input",
+    "modal-label-input",
     "modal-proxy-input",
     "modal-timezone-input",
     "modal-shortcut-input",
@@ -13623,6 +14448,155 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     rerenderPreservingScroll();
   });
 
+  // v0.7.2 Fitur C: ketuk hasil pencarian = tutup pencarian, perluas batas
+  // render bila pesan di luar 60 terakhir (cara yang sama dengan tombol
+  // "Lihat pesan" di galeri), lalu lompat + sorot bubble aslinya.
+  document.querySelectorAll<HTMLButtonElement>("[data-group-search-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const msgId = btn.dataset.groupSearchJump ?? "";
+      const group = state.groupChats.find((g) => g.id === state.activeGroupId);
+      if (!msgId || !group) return;
+      const idx = group.messages.findIndex((m) => m.id === msgId);
+      if (idx < 0) return;
+      const needed = group.messages.length - idx;
+      groupVisibleLimits[group.id] = Math.max(
+        groupVisibleLimits[group.id] ?? GROUP_RENDER_PAGE,
+        needed
+      );
+      groupSearchOpen = false;
+      groupSearchQuery = "";
+      pendingScrollMessageId = msgId;
+      render();
+    });
+  });
+
+document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!state.activeGroupId || modal.kind !== "none") return;
+      await setModal({
+        kind: "group-gallery",
+        groupId: state.activeGroupId,
+        filter: "all",
+        limit: GROUP_GALLERY_PAGE,
+        previewKey: null,
+      });
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-gallery-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-gallery") return;
+      const f = btn.dataset.galleryFilter;
+      if (f !== "all" && f !== "image" && f !== "video") return;
+      modal.filter = f;
+      modal.limit = GROUP_GALLERY_PAGE;
+      modal.previewKey = null;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-gallery-item]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-gallery") return;
+      modal.previewKey = btn.dataset.galleryItem ?? null;
+      render();
+    });
+  });
+
+  document.querySelector("#gallery-load-more-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-gallery") return;
+    modal.limit += GROUP_GALLERY_PAGE;
+    render();
+  });
+
+  document.querySelector("#gallery-back-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-gallery") return;
+    modal.previewKey = null;
+    render();
+  });
+
+  document.querySelector<HTMLButtonElement>("#gallery-jump-btn")?.addEventListener("click", async (ev) => {
+    if (modal.kind !== "group-gallery") return;
+    const msgId = (ev.currentTarget as HTMLButtonElement).dataset.galleryJumpMsg ?? "";
+    const group = state.groupChats.find((g) => g.id === (modal as { groupId: string }).groupId);
+    if (!msgId || !group) return;
+    const idx = group.messages.findIndex((m) => m.id === msgId);
+    if (idx >= 0) {
+      const needed = group.messages.length - idx;
+      groupVisibleLimits[group.id] = Math.max(
+        groupVisibleLimits[group.id] ?? GROUP_RENDER_PAGE,
+        needed
+      );
+    }
+    groupSearchOpen = false;
+    groupSearchQuery = "";
+    pendingScrollMessageId = msgId;
+    await setModal({ kind: "none" });
+    render();
+  });
+
+  document.querySelector<HTMLButtonElement>("#gallery-share-btn")?.addEventListener("click", async (ev) => {
+    if (modal.kind !== "group-gallery") return;
+    const key = (ev.currentTarget as HTMLButtonElement).dataset.galleryShareKey ?? "";
+    const group = state.groupChats.find((g) => g.id === (modal as { groupId: string }).groupId);
+    if (!group) return;
+    const item = collectGroupGalleryItems(state, group).find((i) => i.key === key);
+    if (!item) return;
+    const m = item.media;
+    const name = m.name?.trim() || (m.kind === "video" ? "video.mp4" : "gambar.png");
+    try {
+      let blob: Blob;
+      if (m.localPath) {
+        const blobUrl = await getOrCreateMediaBlobUrl(m.localPath);
+        blob = await (await fetch(blobUrl)).blob();
+      } else {
+        const resp = await fetch(m.url);
+        if (!resp.ok) throw new Error(String(resp.status));
+        blob = await resp.blob();
+      }
+      const file = new File([blob], name, { type: blob.type });
+      const nav = navigator as Navigator & {
+        canShare?: (data: { files: File[] }) => boolean;
+        share: (data: { files: File[]; title?: string }) => Promise<void>;
+      };
+      if (nav.canShare && !nav.canShare({ files: [file] })) {
+        showInlineNotice(t("Perangkat ini tidak mendukung berbagi file dari aplikasi."));
+        return;
+      }
+      await nav.share({ files: [file], title: name });
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") {
+        showInlineNotice(t("Gagal membagikan media: {0}", String(err)));
+      }
+    }
+  });
+
+  // Thumbnail/pratinjau galeri: placeholder jujur bila media gagal dimuat,
+  // dan durasi video diisi setelah metadata terbaca.
+  document
+    .querySelectorAll<HTMLImageElement | HTMLVideoElement>(".gallery-thumb-media, .gallery-preview-media")
+    .forEach((el) => {
+      if (el.dataset.galleryBound === "1") return;
+      el.dataset.galleryBound = "1";
+      el.addEventListener("error", () => {
+        el.classList.add("is-broken");
+        const note = el.parentElement?.querySelector<HTMLElement>(".gallery-broken-note");
+        if (note) note.hidden = false;
+      });
+      if (el instanceof HTMLVideoElement) {
+        el.addEventListener("loadedmetadata", () => {
+          const badge = el.parentElement?.querySelector<HTMLElement>("[data-gallery-duration]");
+          if (badge && Number.isFinite(el.duration) && el.duration > 0) {
+            const total = Math.round(el.duration);
+            const mm = Math.floor(total / 60);
+            const ss = String(total % 60).padStart(2, "0");
+            badge.textContent = `${mm}:${ss}`;
+            badge.hidden = false;
+          }
+        });
+      }
+    });
+
   document.querySelector("#group-export-md-btn")?.addEventListener("click", () => {
     const activeGroup = state.activeGroupId
       ? state.groupChats.find((g) => g.id === state.activeGroupId)
@@ -13714,7 +14688,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const gid = state.activeGroupId;
     newTopicConfirmGroupId = null;
     if (!gid) return;
-    groupDrafts[gid] = "";
+    setGroupDraft(gid, "");
     groupTargets[gid] = [];
     groupAutoChannels[gid] = [];
     await callCommand("start_group_new_topic", { groupId: gid, keepSharedContext });
@@ -14040,7 +15014,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
     groupSending = true;
     forceChatScrollBottomKeys.add(`group:${gid}`);
-    groupDrafts[gid] = "";
+    setGroupDraft(gid, "");
     groupAttachedFiles[gid] = [];
     render();
     restoreScrollPosition();
@@ -14059,7 +15033,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     } finally {
       groupSending = false;
       if (!ok) {
-        if (!groupDrafts[gid] && raw) groupDrafts[gid] = raw;
+        if (!groupDrafts[gid] && raw) setGroupDraft(gid, raw);
         if ((groupAttachedFiles[gid] ?? []).length === 0 && files.length > 0) {
           groupAttachedFiles[gid] = files;
         }
@@ -14093,13 +15067,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const picked = filtered[idx];
       if (!picked || !inputEl || activeStart < 0) return;
       const cursor = inputEl.selectionStart ?? inputEl.value.length;
-      const val = inputEl.value;
-      const nextVal = val.slice(0, activeStart) + picked.content + val.slice(cursor);
-      inputEl.value = nextVal;
-      onDraftChange(nextVal);
-      const nextCursor = activeStart + picked.content.length;
-      inputEl.setSelectionRange(nextCursor, nextCursor);
+      const start = activeStart;
       hide();
+      // Ada {{variabel}} -> modal isi variabel dulu; tanpa variabel
+      // langsung mengganti rentang "/pintasan" seperti sebelumnya.
+      requestTemplateInsertion(inputEl, picked.title, picked.content, "slash", start, cursor, onDraftChange);
     };
 
     const renderMenu = () => {
@@ -14205,23 +15177,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   // Sisipkan templat di posisi kursor tanpa menghapus teks yang sudah
   // diketik; tambah baris baru pemisah bila teks di sekitarnya menempel.
+  // Ada {{variabel}} -> modal isi variabel dulu (requestTemplateInsertion).
   const insertTemplateAtCursor = (
     inputEl: HTMLTextAreaElement,
+    templateTitle: string,
     content: string,
     onDraftChange: (nextVal: string) => void
   ): void => {
     const start = inputEl.selectionStart ?? inputEl.value.length;
     const end = inputEl.selectionEnd ?? start;
-    const before = inputEl.value.slice(0, start);
-    const after = inputEl.value.slice(end);
-    const prefix = before && !/\s$/.test(before) ? "\n" : "";
-    const suffix = after && !/^\s/.test(after) ? "\n" : "";
-    const nextVal = before + prefix + content + suffix + after;
-    inputEl.value = nextVal;
-    onDraftChange(nextVal);
-    const cursor = (before + prefix + content).length;
-    inputEl.focus();
-    inputEl.setSelectionRange(cursor, cursor);
+    requestTemplateInsertion(inputEl, templateTitle, content, "cursor", start, end, onDraftChange);
   };
 
   // Pemilih templat sekali-tap: tombol ⚡ di composer membuka daftar
@@ -14269,7 +15234,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           ev.preventDefault();
           const picked = templates[Number(btn.dataset.tplPickIdx ?? "-1")];
           hidePicker();
-          if (picked) insertTemplateAtCursor(inputEl, picked.content, onDraftChange);
+          if (picked) insertTemplateAtCursor(inputEl, picked.title, picked.content, onDraftChange);
         });
       });
       menuEl
@@ -14476,7 +15441,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const inserted = `@${picked.insert} `;
       const nextVal = val.slice(0, activeMentionStart) + inserted + val.slice(cursor);
       groupInputEl.value = nextVal;
-      groupDrafts[activeGid] = nextVal;
+      setGroupDraft(activeGid, nextVal);
       const nextCursor = activeMentionStart + inserted.length;
       groupInputEl.setSelectionRange(nextCursor, nextCursor);
       hideMentionMenu();
@@ -14557,7 +15522,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       groupInputEl,
       document.querySelector<HTMLElement>("#group-slash-menu"),
       (nextVal) => {
-        groupDrafts[activeGid] = nextVal;
+        setGroupDraft(activeGid, nextVal);
       }
     );
     bindTemplatePicker(
@@ -14565,7 +15530,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       groupInputEl,
       document.querySelector<HTMLElement>("#group-slash-menu"),
       (nextVal) => {
-        groupDrafts[activeGid] = nextVal;
+        setGroupDraft(activeGid, nextVal);
       },
       () => {
         void openPromptTemplatesModal();
@@ -14573,7 +15538,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     );
 
     groupInputEl.addEventListener("input", () => {
-      groupDrafts[activeGid] = groupInputEl.value;
+      setGroupDraft(activeGid, groupInputEl.value);
       syncInlineMentionAutoExclusion();
       updateComposerHint();
       syncMentionMenu();
@@ -17021,7 +17986,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         });
         forceChatScrollBottomKeys.add(directScrollKey);
-        cueDirectDrafts[activeDraftKey] = "";
+        setDirectDraft(activeDraftKey, "");
         directAttachedFiles[activeDraftKey] = [];
       } catch (err) {
         cueStageError = String(err);
@@ -17032,7 +17997,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
 
     cueDirectInput?.addEventListener("input", () => {
-      cueDirectDrafts[activeDraftKey] = cueDirectInput.value;
+      setDirectDraft(activeDraftKey, cueDirectInput.value);
     });
     cueDirectInput?.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -17066,7 +18031,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cueDirectInput,
       document.querySelector<HTMLElement>("#direct-slash-menu"),
       (nextVal) => {
-        cueDirectDrafts[activeDraftKey] = nextVal;
+        setDirectDraft(activeDraftKey, nextVal);
       }
     );
     bindTemplatePicker(
@@ -17074,7 +18039,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cueDirectInput,
       document.querySelector<HTMLElement>("#direct-slash-menu"),
       (nextVal) => {
-        cueDirectDrafts[activeDraftKey] = nextVal;
+        setDirectDraft(activeDraftKey, nextVal);
       },
       () => {
         void openPromptTemplatesModal();
@@ -17385,6 +18350,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
           timezoneDraft: acc.timezone ?? "",
           cookieDraft: "",
+          labelDraft: acc.label ?? "",
+          labelColorDraft: normalizeLabelColorId(acc.labelColor),
           wireguardDraft: acc.wireguardConfig ?? "",
           lightweightChat: Boolean(acc.lightweightChat),
         });
@@ -17576,6 +18543,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next || dlAccountFilter === next) return;
       dlAccountFilter = next;
       saveDlAccountFilter();
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-account-label-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = (btn.dataset.accountLabelFilter ?? "").trim().toLowerCase();
+      if (accountLabelFilter === next) return;
+      accountLabelFilter = next;
+      saveAccountLabelFilter();
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-account-label-color]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "rename" || modal.saving) return;
+      modal.labelColorDraft = normalizeLabelColorId(btn.dataset.accountLabelColor);
       render();
     });
   });
@@ -18814,7 +19799,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document
     .querySelectorAll<HTMLInputElement>(
-      "#modal-alias-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
+      "#modal-alias-input, #modal-label-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
     )
     .forEach((input) => {
       input.addEventListener("input", () => {
@@ -18825,6 +19810,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             document.querySelector("#proxy-test-result")?.remove();
           } else if (input.id === "modal-timezone-input") {
             modal.timezoneDraft = input.value;
+          } else if (input.id === "modal-label-input") {
+            modal.labelDraft = input.value;
+            const preview = document.querySelector("#modal-label-preview");
+            if (preview) {
+              preview.innerHTML = renderLabelChipHtml(input.value, modal.labelColorDraft);
+            }
           } else {
             modal.draft = input.value;
           }
@@ -18932,6 +19923,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: supportsProxy ? proxyPoolId ?? "" : undefined,
             proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
             proxyViaRelay,
+            label: (currentModal.labelDraft ?? "").trim(),
+            labelColor: normalizeLabelColorId(currentModal.labelColorDraft),
           });
         if (
           saved &&
@@ -19253,6 +20246,45 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#open-scheduled-prompts-btn")?.addEventListener("click", () => {
     openScheduledPromptsModal(null);
   });
+  document.querySelectorAll("#open-auto-backup-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "none") return;
+      void setModal({ kind: "auto-backup" });
+    });
+  });
+  document.querySelector<HTMLInputElement>("#auto-backup-passphrase")?.addEventListener("input", (ev) => {
+    // Simpan langsung tanpa render ulang supaya fokus ketik tidak hilang.
+    autoBackupSettings.passphrase = (ev.currentTarget as HTMLInputElement).value;
+    saveAutoBackupSettings();
+  });
+  document.querySelector<HTMLSelectElement>("#auto-backup-frequency")?.addEventListener("change", (ev) => {
+    autoBackupSettings.frequency =
+      (ev.currentTarget as HTMLSelectElement).value === "weekly" ? "weekly" : "daily";
+    saveAutoBackupSettings();
+    render();
+  });
+  document.querySelector<HTMLInputElement>("#auto-backup-enabled")?.addEventListener("change", (ev) => {
+    const wantEnabled = (ev.currentTarget as HTMLInputElement).checked;
+    if (wantEnabled && autoBackupSettings.passphrase.trim().length < 4) {
+      if (modal.kind === "auto-backup") {
+        modal.error = t("Isi kata sandi backup dulu (minimal 4 karakter), baru aktifkan backup otomatis.");
+      }
+      render();
+      return;
+    }
+    autoBackupSettings.enabled = wantEnabled;
+    saveAutoBackupSettings();
+    if (modal.kind === "auto-backup") modal.error = undefined;
+    render();
+    if (wantEnabled) {
+      // Baru diaktifkan dan belum pernah/sudah lewat jadwal: langsung jalan
+      // sekali sekarang (tick yang sama dengan cek berkala).
+      tickAutoBackup();
+    }
+  });
+  document.querySelector("#auto-backup-now-btn")?.addEventListener("click", () => {
+    void runAutoBackup(true);
+  });
   document.querySelector("#group-scheduled-btn")?.addEventListener("click", () => {
     openScheduledPromptsModal(state.activeGroupId);
   });
@@ -19526,11 +20558,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const snippet = `[${t("Catatan (2)")}: ${note.title}]\n${note.content}`;
       if (modal.target === "group" && state.activeGroupId) {
         const cur = groupDrafts[state.activeGroupId] ?? "";
-        groupDrafts[state.activeGroupId] = cur.trim() ? `${cur}\n\n${snippet}` : snippet;
+        setGroupDraft(state.activeGroupId, cur.trim() ? `${cur}\n\n${snippet}` : snippet);
       } else if (state.activeAccount) {
         const key = `${state.activeAccount.providerId}:${state.activeAccount.uuid}`;
         const cur = cueDirectDrafts[key] ?? "";
-        cueDirectDrafts[key] = cur.trim() ? `${cur}\n\n${snippet}` : snippet;
+        setDirectDraft(key, cur.trim() ? `${cur}\n\n${snippet}` : snippet);
       }
       await setModal({ kind: "none" });
     });
@@ -19682,11 +20714,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const snippet = `[${title}]\n${modal.contentDraft.trim()}`;
     if (viewMode === "groups" && state.activeGroupId) {
       const cur = groupDrafts[state.activeGroupId] ?? "";
-      groupDrafts[state.activeGroupId] = cur.trim() ? `${cur}\n\n${snippet}` : snippet;
+      setGroupDraft(state.activeGroupId, cur.trim() ? `${cur}\n\n${snippet}` : snippet);
     } else if (state.activeAccount) {
       const key = `${state.activeAccount.providerId}:${state.activeAccount.uuid}`;
       const cur = cueDirectDrafts[key] ?? "";
-      cueDirectDrafts[key] = cur.trim() ? `${cur}\n\n${snippet}` : snippet;
+      setDirectDraft(key, cur.trim() ? `${cur}\n\n${snippet}` : snippet);
     }
     await setModal({ kind: "none" });
   });
@@ -19849,6 +20881,41 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelectorAll<HTMLInputElement>("[data-tpl-var-idx]").forEach((input) => {
+    input.addEventListener("input", () => {
+      if (modal.kind !== "template-vars") return;
+      const name = modal.variables[Number(input.dataset.tplVarIdx ?? "-1")];
+      if (name) modal.values[name] = input.value;
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        document.querySelector<HTMLButtonElement>("#tpl-vars-confirm-btn")?.click();
+      }
+    });
+  });
+  document.querySelector("#tpl-vars-confirm-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "template-vars") return;
+    const pending = pendingTemplateInsert;
+    pendingTemplateInsert = null;
+    saveTemplateVarValues(cur.values);
+    const filled = fillTemplateVariables(cur.content, cur.values);
+    await setModal({ kind: "none" });
+    if (!pending) return;
+    const inputEl = pending.inputId
+      ? document.querySelector<HTMLTextAreaElement>(`#${pending.inputId}`)
+      : null;
+    applyTemplateInsertion(
+      inputEl,
+      pending.baseValue,
+      filled,
+      pending.mode,
+      pending.start,
+      pending.end,
+      pending.onDraftChange
+    );
+  });
   document.querySelector<HTMLInputElement>("#tpl-shortcut-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "prompt-templates") modal.shortcutDraft = (ev.currentTarget as HTMLInputElement).value;
   });
@@ -20553,11 +21620,15 @@ async function bootstrap(): Promise<void> {
   }, 3000);
   // Prompt Terjadwal: catch-up sesaat setelah aplikasi dibuka, lalu cek
   // berkala tiap 20 detik selama aplikasi terbuka.
+  // Backup Otomatis (Fitur D) menumpang cek yang sama: catch-up sekali
+  // saat dibuka (bila jadwal terlewat), lalu berkala ringan.
   setTimeout(() => {
     tickScheduledPrompts();
+    tickAutoBackup();
   }, 1500);
   window.setInterval(() => {
     tickScheduledPrompts();
+    tickAutoBackup();
   }, 20_000);
   window.setInterval(() => {
     // v0.6.8-ID: cek pembaruan berkala dilewati saat di latar; saat aplikasi

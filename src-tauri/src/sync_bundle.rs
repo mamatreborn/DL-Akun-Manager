@@ -2201,6 +2201,8 @@ mod tests {
         lightweight_chat: false,
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
+        label: Some("render video".to_string()),
+        label_color: Some("ungu".to_string()),
       }],
       account_cookies: cookies,
       dot_oauth_credentials: BTreeMap::new(),
@@ -2231,6 +2233,9 @@ mod tests {
     let dec = decrypt_sync_bundle(&encrypted, "pass1234").expect("decrypt ok");
     assert_eq!(dec.accounts.len(), 1);
     assert_eq!(dec.accounts[0].alias, "work@example.com");
+    // Label akun ikut backup .dlam (field di AccountRecord).
+    assert_eq!(dec.accounts[0].label.as_deref(), Some("render video"));
+    assert_eq!(dec.accounts[0].label_color.as_deref(), Some("ungu"));
     assert_eq!(dec.proxy_pools.len(), 1);
     assert_eq!(dec.proxy_pools[0].proxies, vec!["socks5://127.0.0.1:1080".to_string()]);
     assert_eq!(dec.proxy_pools[0].updated_at_ms, 1700000000000);

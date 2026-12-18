@@ -281,6 +281,8 @@ export interface AccountRecord {
   lightweightChat?: boolean;
   cueAgents?: CueAgentProfile[];
   activeCueAgentUid?: string | null;
+  label?: string | null;
+  labelColor?: string | null;
 }
 
 export interface ConflictItem {

@@ -575,6 +575,44 @@ pub struct AccountRecord {
   pub cue_agents: Vec<CueAgentProfile>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub active_cue_agent_uid: Option<String>,
+  /// v0.7.2 Fitur E: label bebas akun (mis. "utama", "render video").
+  /// Opsional/default: data lama tanpa field ini tetap terbaca, dan
+  /// skip_serializing_if membuat akun tanpa label tidak menulis field baru.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label: Option<String>,
+  /// Warna chip label: salah satu kunci ACCOUNT_LABEL_COLORS.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub label_color: Option<String>,
+}
+
+/// Kunci warna chip label akun yang sah (frontend memetakan ke warna CSS).
+pub const ACCOUNT_LABEL_COLORS: [&str; 8] = [
+  "biru", "hijau", "ungu", "oranye", "merah", "pink", "kuning", "abu",
+];
+
+/// Normalisasi label akun: teks dipangkas maks 24 karakter, kosong berarti
+/// tanpa label (warna ikut kosong); warna tak dikenal jatuh ke "biru".
+pub fn normalize_account_label(
+  raw_label: Option<&str>,
+  raw_color: Option<&str>,
+) -> (Option<String>, Option<String>) {
+  let label: String = raw_label
+    .unwrap_or_default()
+    .trim()
+    .chars()
+    .take(24)
+    .collect::<String>()
+    .trim()
+    .to_string();
+  if label.is_empty() {
+    return (None, None);
+  }
+  let color = raw_color
+    .map(str::trim)
+    .filter(|c| ACCOUNT_LABEL_COLORS.contains(c))
+    .unwrap_or("biru")
+    .to_string();
+  (Some(label), Some(color))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1372,6 +1410,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+      let (label, label_color) = normalize_account_label(
+        item_obj.get("label").and_then(|v| v.as_str()),
+        item_obj
+          .get("labelColor")
+          .or_else(|| item_obj.get("label_color"))
+          .and_then(|v| v.as_str()),
+      );
       let auth_updated_at_ms = item_obj
         .get("authUpdatedAtMs")
         .or_else(|| item_obj.get("auth_updated_at_ms"))
@@ -1402,6 +1447,8 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         lightweight_chat,
         cue_agents,
         active_cue_agent_uid,
+        label,
+        label_color,
       });
     }
   }
@@ -2586,6 +2633,34 @@ mod tests {
     assert_eq!(store.accounts[3].proxy_url, None);
     assert!(store.settings.minimize_to_tray);
     assert!(!store.settings.global_shortcut.is_empty());
+  }
+
+  #[test]
+  fn migrate_account_label_optional_and_color_validated() {
+    // Data lama tanpa label tetap terbaca (label kosong); label yang ada
+    // dipertahankan; warna tak dikenal jatuh ke biru; label kosong = tanpa label.
+    let raw = json!({
+      "version": 2,
+      "accounts": [
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000011", "alias": "lama" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000012", "alias": "berlabel",
+          "label": " render video ", "labelColor": "ungu" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000013", "alias": "warna-aneh",
+          "label": "utama", "label_color": "pelangi" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000014", "alias": "kosong",
+          "label": "   ", "labelColor": "merah" }
+      ]
+    });
+    let (store, _) = migrate_from_value(raw).expect("migrate label");
+    assert_eq!(store.accounts.len(), 4);
+    assert_eq!(store.accounts[0].label, None);
+    assert_eq!(store.accounts[0].label_color, None);
+    assert_eq!(store.accounts[1].label.as_deref(), Some("render video"));
+    assert_eq!(store.accounts[1].label_color.as_deref(), Some("ungu"));
+    assert_eq!(store.accounts[2].label.as_deref(), Some("utama"));
+    assert_eq!(store.accounts[2].label_color.as_deref(), Some("biru"));
+    assert_eq!(store.accounts[3].label, None);
+    assert_eq!(store.accounts[3].label_color, None);
   }
 
   #[test]
