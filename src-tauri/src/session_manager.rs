@@ -7372,8 +7372,21 @@ impl SessionManager {
     raw_proxy_pool_id: Option<&str>,
     raw_proxy_pool_node_id: Option<&str>,
     proxy_via_relay: Option<bool>,
+    raw_wireguard_config: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
+    // WireGuard opsional saat tambah akun: validasi penuh SEBELUM akun
+    // dibuat, supaya config rusak = error dan akun tidak tercipta.
+    // Config yang valid disimpan ke record sebelum save_store dan sebelum
+    // switch_account_internal/jalur cookie, jadi berlaku sejak login pertama.
+    let wireguard_config = raw_wireguard_config
+      .map(str::trim)
+      .filter(|c| !c.is_empty())
+      .map(ToString::to_string);
+    if let Some(cfg_text) = wireguard_config.as_deref() {
+      crate::wireguard_bridge::parse_wireguard_config(cfg_text)
+        .map_err(|e| format!("Config WireGuard tidak valid: {e}"))?;
+    }
     let trimmed = raw_alias.trim();
     let (alias, auto_alias) = if trimmed.is_empty() {
       ("Akun menunggu login".to_string(), true)
@@ -7468,7 +7481,7 @@ impl SessionManager {
         created_at_ms: now_ms(),
         auto_alias,
         proxy_url,
-        wireguard_config: None,
+        wireguard_config,
         proxy_via_relay: effective_via_relay,
         proxy_pool_id: clean_pool_id.clone(),
         proxy_pool_node_id: clean_pool_node_id.clone(),

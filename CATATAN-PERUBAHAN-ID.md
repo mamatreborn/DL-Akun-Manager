@@ -1,6 +1,20 @@
+# Catatan Perubahan — DL Akun Manager v0.7.4-ID
+
+## v0.7.4-ID — jaringan lanjutan terlipat, WireGuard sejak tambah akun, chip Kontak
+
+- **Bagian lipat 🌐 Jaringan lanjutan (Proxy & WireGuard)**: blok proxy/pool yang sudah ada dan blok WireGuard di modal tambah/edit akun kini satu `<details>`; tertutup bawaan, terbuka otomatis bila akun yang diedit sudah punya WireGuard/proxy/pool, dan keadaan lipat bertahan saat render ulang (mis. hasil uji proxy). Judul lipatan hanya menampilkan status ("🛡️ WireGuard terpasang"/"diisi"), tidak pernah isi config.
+- **WireGuard di modal tambah akun**: textarea yang sama kini tersedia saat menambah akun, dengan petunjuk jujur bahwa config diterapkan saat "Buat dan buka", sebelum halaman login dibuka, plus tombol Hapus isian (belum ada yang tersimpan, jadi tidak ada tombol Impor/Simpan di mode tambah). Backend `add_account` menerima `wireguard_config` opsional: divalidasi penuh sebelum akun dibuat (config rusak = error, akun tidak tercipta) dan disimpan ke record sebelum sesi/login dibuka, termasuk jalur impor Cookie. Kosong = perilaku lama persis.
+- **Peringatan rahasia**: kedua mode menampilkan peringatan config berisi PrivateKey dan tidak boleh dibagikan. Isi config hanya tampil di textarea edit yang sudah ada.
+- **Chip 🛡️ WireGuard di kartu Kontak** (desktop + HP, bukan daftar Pesan/pemilih grup): hanya tampil bila config terpasang; ketuk membuka pengaturan akun itu dengan bagian jaringan lanjutan langsung terbuka.
+- **Tidak berubah**: Impor/Simpan/Hapus WireGuard di edit akun, Matikan WireGuard dari detail kesehatan, baris IP/jalur, proxy pool, uji proxy, dan kunci PIN.
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.3-ID
 
 ## v0.7.3-ID — Kontrol Desktop versi dasar (Windows/macOS/Linux)
+
+- **Perbaikan build Android (run #31 merah, macOS/Windows/iOS hijau)**: diagnosis dari diff + reproduksi lokal — crate desktop baru (enigo/xcap/image) terbukti tidak masuk graf dependensi Android (`cargo tree --target aarch64-linux-android`), plugin global-shortcut tetap desktop-only, dan `cargo check` Android arm64 + armv7 dengan NDK r28c lolos; tidak ditemukan penyebab kode. Workflow Android diperkeras: APK debug hanya dibangun untuk target aarch64 (satu-satunya yang diunduh), jeda retry 60 detik, dan baris error persis dari log ditampilkan bila gagal. Perilaku fitur tidak berubah.
 
 - **Pengaturan 🖥️ Kontrol Desktop** (Saya, tombol rail desktop): sakelar utama bawaan MATI, kebijakan persetujuan "Selalu tanya saya" (bawaan) / "Otomatis semua (hanya daftar blokir)", putaran maks bawaan 20 (0 = tanpa batas), daftar blokir aplikasi satu per baris (bawaan Keychain Access + 1Password), pintasan berhenti darurat Ctrl+Shift+Esc (Cmd+Shift+Esc macOS), peringatan keamanan, catatan izin macOS, riwayat aksi sesi terakhir. Tersimpan di `dl.desktop_control.v1`. Di Android/iOS: keterangan jujur tidak tersedia, kontrol nonaktif.
 - **Sesi di grup**: tombol 🖥️ Kontrol Desktop di header grup (desktop, sakelar ON, tidak terkunci PIN, satu sesi pada satu waktu) mengirim prompt sistem + screenshot awal sebagai lampiran; AI membalas satu blok JSON aksi per putaran (`screenshot/klik/klik_kanan/klik_dobel/gerak/ketik/tombol/gulir/selesai`), divalidasi ketat (koordinat dalam batas screenshot, teks maks 2.000, gulir 1–20, tombol daftar putih). Banner sesi aktif + tombol ⏹ Hentikan kontrol selalu terlihat.

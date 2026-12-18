@@ -146,16 +146,28 @@ jobs:
           # --split-per-abi menghasilkan satu APK per arsitektur; yang
           # diunduh hanya arm64 (dipakai hampir semua HP Android modern),
           # sekitar seperempat ukuran sebelumnya.
+          # v0.7.3-ID perbaikan build: run #31 Android merah padahal
+          # macOS/Windows/iOS hijau dan cargo check Android (arm64+armv7,
+          # NDK r28c) lolos lokal; crate desktop (enigo/xcap/image)
+          # terbukti tidak masuk graf Android. Kegagalan gradlew tanpa
+          # baris error kode yang terlihat = pola gangguan runner/
+          # jaringan (preseden Maven HTTP 429 di v0.6.9). Kurangi beban:
+          # debug hanya target aarch64 (satu-satunya APK yang diunduh),
+          # jeda retry lebih panjang, dan tampilkan baris error persis
+          # dari log bila tetap gagal agar penyebabnya terlihat.
           ok=0
           for attempt in 1 2 3; do
-            if npm run tauri -- android build --debug --apk --split-per-abi --ci; then
+            if npm run tauri -- android build --debug --apk --split-per-abi --target aarch64 --ci 2>&1 | tee "$RUNNER_TEMP/android-build.log"; then
               ok=1
               break
             fi
             echo "Android debug APK build failed on attempt $attempt, retrying..." >&2
-            sleep 20
+            grep -E "error\[|FAILURE:|What went wrong|Could not|429|timed out|No space" -A 5 "$RUNNER_TEMP/android-build.log" | tail -n 60 >&2 || true
+            sleep 60
           done
           if [ "$ok" -ne 1 ]; then
+            echo "=== Baris error terakhir log Android ===" >&2
+            grep -E "error\[|FAILURE:|What went wrong|Could not|429|timed out|No space" -A 5 "$RUNNER_TEMP/android-build.log" | tail -n 80 >&2 || tail -n 80 "$RUNNER_TEMP/android-build.log" >&2
             exit 1
           fi
           # v0.6.4-ID-fix4: folder hasil --split-per-abi bernama `arm64`,

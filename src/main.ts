@@ -98,6 +98,7 @@ type AccountDraft = {
   lightweightChat?: boolean;
   wireguardDraft?: string;
   wireguardSaving?: boolean;
+  networkAdvancedOpen?: boolean;
   labelDraft?: string;
   labelColorDraft?: string;
 };
@@ -2932,6 +2933,12 @@ function renderLabelChipHtml(label: string, colorId: string | null | undefined):
 function renderAccountLabelChipHtml(acc: AccountRecord): string {
   return renderLabelChipHtml(acc.label ?? "", acc.labelColor);
 }
+// v0.7.4: chip status WireGuard di kartu Kontak saja (bukan Pesan/pemilih
+// grup). Hanya status; isi config tidak pernah ditampilkan di chip.
+function renderWireguardChipHtml(acc: AccountRecord): string {
+  if (!acc.wireguardConfig || !acc.wireguardConfig.trim()) return "";
+  return `<button class="account-wireguard-chip" data-provider-id="${escapeHtml(acc.providerId)}" data-wireguard-chip-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("WireGuard aktif — ketuk untuk pengaturan jaringan")}" type="button">🛡️ WireGuard</button>`;
+}
 // Filter label khusus tab Kontak (terpisah dari filter status di atas;
 // daftar Pesan tidak ikut disembunyikan).
 const ACCOUNT_LABEL_FILTER_KEY = "dl_akun_label_filter_v1";
@@ -3238,7 +3245,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.3";
+const DL_APP_VERSION = "0.7.4";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -4276,6 +4283,7 @@ function renderDesktopContactsTab(
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                                     ${renderAccountLabelChipHtml(acc)}
+                                    ${renderWireguardChipHtml(acc)}
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("Buka percakapan"))}</div>
                                   ${renderAccountHealthLineHtml(acc)}
@@ -8604,6 +8612,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           })),
         ]
       : [];
+    // v0.7.4: bagian lipat jaringan lanjutan. Tertutup bawaan; terbuka
+    // otomatis bila akun yang diedit sudah punya WireGuard/proxy/pool.
+    // Keadaan lipat disimpan di draft (event toggle) agar bertahan render
+    // ulang, mis. setelah uji proxy. Summary hanya status, tanpa isi config.
+    const wireguardInstalled = Boolean(currentAcc?.wireguardConfig?.trim());
+    const wireguardDraftFilled = Boolean((modal.wireguardDraft ?? "").trim());
+    const networkAdvancedOpen =
+      modal.networkAdvancedOpen ??
+      Boolean(wireguardInstalled || currentAcc?.proxyUrl || currentAcc?.proxyPoolId);
+    const networkSummaryStatus = wireguardInstalled
+      ? t(" · 🛡️ WireGuard terpasang")
+      : creating && wireguardDraftFilled
+        ? t(" · 🛡️ WireGuard diisi")
+        : "";
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
@@ -8623,6 +8645,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
             <div class="modal-hint">${tHtml("Chip label tampil di kartu Kontak, daftar Pesan, dan pemilih anggota grup, dan ikut tersimpan di backup .dlam. Kosongkan teksnya untuk menghapus label.")}</div>
           ` : ""}
+          <details id="modal-network-advanced" class="network-advanced" ${networkAdvancedOpen ? "open" : ""}>
+            <summary>${tHtml("🌐 Jaringan lanjutan (Proxy & WireGuard)")}${escapeHtml(networkSummaryStatus)}</summary>
           ${supportsProxy ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("Rute proxy (pilih pool atau proxy khusus)")}</label>
@@ -8694,6 +8718,17 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
             }</div>
           ` : ""}
+          <div class="cookie-import-section">
+            <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
+            ${creating ? `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; config diterapkan saat Buat dan buka, sebelum halaman login dibuka. Tunnel berjalan di dalam aplikasi khusus akun ini, tanpa VPN sistem, dan mengalahkan proxy biasa.")}</div>` : currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Koneksi akun ini melewati tunnel dan mengalahkan proxy biasa.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; tunnel berjalan di dalam aplikasi khusus akun ini, tanpa VPN sistem.")}</div>`}
+            <div class="modal-hint">${tHtml("⚠️ Config ini rahasia (ada PrivateKey di dalamnya) — jangan dibagikan ke siapa pun.")}</div>
+            <textarea id="modal-wireguard-input" class="modal-textarea compact-cookie-textarea" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.2.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820&#10;AllowedIPs = 0.0.0.0/0" spellcheck="false" ${saving || modal.wireguardSaving ? "disabled" : ""}>${escapeHtml(modal.wireguardDraft ?? "")}</textarea>
+            <div class="cookie-import-actions">
+              <span class="modal-hint">${tHtml("Hanya TCP yang diteruskan; DNS diselesaikan lewat tunnel.")}</span>
+              ${creating ? `<button id="modal-wireguard-clear-btn" class="btn danger-outline mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Hapus isian")}</button>` : `${currentAcc?.wireguardConfig ? `<button id="modal-wireguard-remove-btn" class="btn danger-outline mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("Hapus WireGuard")}</button>` : ""}<button id="modal-wireguard-save-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${modal.wireguardSaving ? t("Menyimpan...") : t("Impor / Simpan WireGuard")}</button>`}
+            </div>
+          </div>
+          </details>
           <label class="modal-desc" for="modal-timezone-input">${tHtml("Zona waktu kustom (kosongkan untuk default sistem)")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("Zona waktu IANA (mis. America/New_York atau Asia/Tokyo)")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
           <div class="preset-chips">
@@ -8714,17 +8749,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="cookie-import-section">
             <label class="modal-desc">${tHtml("🩺 Kesehatan akun")}</label>
             ${renderAccountHealthDetailHtml(currentAcc)}
-          </div>` : ""}
-          ${!creating ? `
-          <div class="cookie-import-section">
-            <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
-            ${currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Koneksi akun ini melewati tunnel dan mengalahkan proxy biasa.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; tunnel berjalan di dalam aplikasi khusus akun ini, tanpa VPN sistem.")}</div>`}
-            <textarea id="modal-wireguard-input" class="modal-textarea compact-cookie-textarea" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.2.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820&#10;AllowedIPs = 0.0.0.0/0" spellcheck="false" ${saving || modal.wireguardSaving ? "disabled" : ""}>${escapeHtml(modal.wireguardDraft ?? "")}</textarea>
-            <div class="cookie-import-actions">
-              <span class="modal-hint">${tHtml("Hanya TCP yang diteruskan; DNS diselesaikan lewat tunnel.")}</span>
-              ${currentAcc?.wireguardConfig ? `<button id="modal-wireguard-remove-btn" class="btn danger-outline mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("Hapus WireGuard")}</button>` : ""}
-              <button id="modal-wireguard-save-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${modal.wireguardSaving ? t("Menyimpan...") : t("Impor / Simpan WireGuard")}</button>
-            </div>
           </div>` : ""}
           <div class="cookie-import-section">
             <label class="modal-desc" for="modal-cookie-import-input">${creating ? t("Impor Cookie (opsional; tempel dari browser yang sudah masuk)") : t("Impor Cookie (tempel dari browser yang sudah masuk)")}</label>
@@ -10488,6 +10512,7 @@ function renderAccountRowHtml(
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             ${renderAccountLabelChipHtml(acc)}
+            ${renderWireguardChipHtml(acc)}
             ${proxyBadgeHtml}
             ${(acc.providerId === "hark" || acc.providerId === "muse" || acc.providerId === "dot") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("Obrolan ringan diaktifkan")}">${tHtml("Ringan")}</span>` : ""}
             ${shortcutHint}
@@ -17940,6 +17965,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
           if (acc) {
             modal.account = acc;
             modal.wireguardDraft = "";
+            modal.networkAdvancedOpen = true;
           }
         }
         rerenderPreservingScroll();
@@ -18994,6 +19020,25 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
   });
 
+  const openRenameAccountModal = async (acc: AccountRecord, networkAdvancedOpen?: boolean) => {
+    await setModal({
+      kind: "rename",
+      account: acc,
+      draft: acc.autoAlias ? "" : acc.alias,
+      proxyDraft: acc.proxyUrl ?? "",
+      proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
+      proxyPoolIdDraft: acc.proxyPoolId ?? "",
+      proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
+      timezoneDraft: acc.timezone ?? "",
+      cookieDraft: "",
+      labelDraft: acc.label ?? "",
+      labelColorDraft: normalizeLabelColorId(acc.labelColor),
+      wireguardDraft: acc.wireguardConfig ?? "",
+      networkAdvancedOpen,
+      lightweightChat: Boolean(acc.lightweightChat),
+    });
+  };
+
   document.querySelectorAll<HTMLElement>("[data-rename-uuid]").forEach((btn) => {
     btn.addEventListener("click", async (ev) => {
       ev.stopPropagation();
@@ -19001,21 +19046,21 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       const targetPid = resolveElementProviderId(btn, provider.id);
       const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
       if (acc) {
-        await setModal({
-          kind: "rename",
-          account: acc,
-          draft: acc.autoAlias ? "" : acc.alias,
-          proxyDraft: acc.proxyUrl ?? "",
-          proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
-          proxyPoolIdDraft: acc.proxyPoolId ?? "",
-          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
-          timezoneDraft: acc.timezone ?? "",
-          cookieDraft: "",
-          labelDraft: acc.label ?? "",
-          labelColorDraft: normalizeLabelColorId(acc.labelColor),
-          wireguardDraft: acc.wireguardConfig ?? "",
-          lightweightChat: Boolean(acc.lightweightChat),
-        });
+        await openRenameAccountModal(acc);
+      }
+    });
+  });
+
+  // v0.7.4: chip WireGuard di Kontak membuka pengaturan akun itu dengan
+  // bagian jaringan lanjutan langsung terbuka.
+  document.querySelectorAll<HTMLElement>("[data-wireguard-chip-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.wireguardChipUuid;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (acc) {
+        await openRenameAccountModal(acc, true);
       }
     });
   });
@@ -19870,14 +19915,34 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   });
 
   document.querySelector<HTMLTextAreaElement>("#modal-wireguard-input")?.addEventListener("input", (ev) => {
-    if (modal.kind === "rename") {
+    if (modal.kind === "add" || modal.kind === "rename") {
       modal.wireguardDraft = (ev.currentTarget as HTMLTextAreaElement).value;
     }
+  });
+
+  // v0.7.4: keadaan lipat jaringan lanjutan disimpan ke draft agar tidak
+  // menutup sendiri saat render ulang (mis. hasil uji proxy).
+  const networkAdvancedEl = document.querySelector<HTMLDetailsElement>("#modal-network-advanced");
+  networkAdvancedEl?.addEventListener("toggle", () => {
+    if (modal.kind === "add" || modal.kind === "rename") {
+      modal.networkAdvancedOpen = networkAdvancedEl.open;
+    }
+  });
+
+  // v0.7.4: di modal tambah akun belum ada yang tersimpan; tombol ini hanya
+  // mengosongkan isian draft (config diterapkan saat Buat dan buka).
+  document.querySelector("#modal-wireguard-clear-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "add") return;
+    modal.wireguardDraft = "";
+    const input = document.querySelector<HTMLTextAreaElement>("#modal-wireguard-input");
+    if (input) input.value = "";
+    render();
   });
 
   const saveWireguard = async (config: string | null) => {
     const currentModal = modal;
     if (currentModal.kind !== "rename" || currentModal.wireguardSaving) return;
+    currentModal.networkAdvancedOpen = true;
     currentModal.wireguardSaving = true;
     currentModal.error = undefined;
     render();
@@ -20574,6 +20639,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
             proxyPoolId: proxyPoolId || undefined,
             proxyPoolNodeId: proxyPoolNodeId || undefined,
             proxyViaRelay,
+            wireguardConfig: (currentModal.wireguardDraft ?? "").trim() || undefined,
           })
           : await callCommand("rename_account", {
             providerId: currentModal.account.providerId,

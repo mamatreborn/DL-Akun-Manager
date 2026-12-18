@@ -2,7 +2,14 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.7.3-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.7.4-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.7.4-ID
+
+- **🌐 Jaringan lanjutan (Proxy & WireGuard)** — pengaturan proxy/pool dan WireGuard di modal tambah/edit akun kini satu bagian yang bisa dilipat; tertutup bawaan dan terbuka otomatis bila akun sudah punya proxy/pool/WireGuard. Judul lipatan menampilkan status WireGuard saja, tanpa isi config.
+- **WireGuard sejak tambah akun** — config `.conf` bisa ditempel saat menambah akun dan diterapkan saat "Buat dan buka", sebelum halaman login dibuka, jadi login pertama sudah lewat tunnel. Config rusak ditolak dan akun tidak tercipta. Di edit akun, Impor/Simpan dan Hapus WireGuard tetap seperti sebelumnya. Config berisi PrivateKey: jangan dibagikan ke siapa pun.
+- **Chip 🛡️ WireGuard di Kontak** — kartu akun ber-WireGuard menampilkan chip hijau di tab Kontak (HP + desktop); ketuk chip membuka pengaturan akun itu dengan bagian jaringan langsung terbuka.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.7.3-ID
 
