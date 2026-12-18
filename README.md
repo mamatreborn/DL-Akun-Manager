@@ -2,7 +2,12 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.7.2-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.7.3-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.7.3-ID
+
+- **Kontrol Desktop (versi dasar, khusus Windows/macOS/Linux)** — anggota grup bisa melihat screenshot layar dan mengusulkan aksi (klik, ketik, tombol, gulir) lewat JSON; bawaan MATI dan **selalu tanya persetujuanmu** per aksi, atau otomatis kecuali daftar blokir aplikasi (bawaan Keychain Access + 1Password). Ada putaran maks, tombol Hentikan kontrol, pintasan berhenti darurat Ctrl+Shift+Esc (Cmd+Shift+Esc di macOS), banner sesi aktif, dan riwayat aksi. Atur di Saya → 🖥️ Kontrol Desktop; mulai sesi dari tombol 🖥️ di grup. Di Android/iOS fitur ini tidak tersedia. macOS butuh izin Screen Recording + Accessibility; Linux Wayland terbatas. Gunakan hanya grup/akun tepercaya — AI yang mengontrol bisa melihat layar dan bertindak.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.7.2-ID
 

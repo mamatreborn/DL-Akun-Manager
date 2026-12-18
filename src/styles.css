@@ -12230,3 +12230,109 @@ body.wx-col-resizing * {
   border-radius: 50%;
   flex-shrink: 0;
 }
+
+/* === Kontrol Desktop (🖥️) === */
+.dc-session-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--danger-soft);
+  border-bottom: 1px solid var(--danger);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+}
+.dc-session-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex-shrink: 0;
+  animation: dc-session-pulse 1.2s ease-in-out infinite;
+}
+@keyframes dc-session-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.dc-session-text {
+  flex: 1;
+  min-width: 0;
+}
+.dc-stop-btn {
+  flex-shrink: 0;
+}
+.dc-blocklist-input {
+  resize: vertical;
+  min-height: 76px;
+  font-family: inherit;
+}
+.dc-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+.dc-history-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg, var(--surface));
+}
+.dc-history-time {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.dc-history-desc {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dc-history-status {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+.dc-status-disetujui { color: var(--online); }
+.dc-status-ditolak { color: var(--danger); }
+.dc-status-diblokir { color: var(--danger); }
+.dc-status-gagal { color: var(--warn-text); }
+.dc-approval-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+.dc-approval-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13px;
+}
+.dc-approval-row span {
+  color: var(--text-sub);
+  flex-shrink: 0;
+}
+.dc-approval-row strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.dc-approval-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--stage-bg);
+  font-family: inherit;
+  font-size: 13px;
+}

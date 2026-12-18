@@ -1,3 +1,15 @@
+# Catatan Perubahan — DL Akun Manager v0.7.3-ID
+
+## v0.7.3-ID — Kontrol Desktop versi dasar (Windows/macOS/Linux)
+
+- **Pengaturan 🖥️ Kontrol Desktop** (Saya, tombol rail desktop): sakelar utama bawaan MATI, kebijakan persetujuan "Selalu tanya saya" (bawaan) / "Otomatis semua (hanya daftar blokir)", putaran maks bawaan 20 (0 = tanpa batas), daftar blokir aplikasi satu per baris (bawaan Keychain Access + 1Password), pintasan berhenti darurat Ctrl+Shift+Esc (Cmd+Shift+Esc macOS), peringatan keamanan, catatan izin macOS, riwayat aksi sesi terakhir. Tersimpan di `dl.desktop_control.v1`. Di Android/iOS: keterangan jujur tidak tersedia, kontrol nonaktif.
+- **Sesi di grup**: tombol 🖥️ Kontrol Desktop di header grup (desktop, sakelar ON, tidak terkunci PIN, satu sesi pada satu waktu) mengirim prompt sistem + screenshot awal sebagai lampiran; AI membalas satu blok JSON aksi per putaran (`screenshot/klik/klik_kanan/klik_dobel/gerak/ketik/tombol/gulir/selesai`), divalidasi ketat (koordinat dalam batas screenshot, teks maks 2.000, gulir 1–20, tombol daftar putih). Banner sesi aktif + tombol ⏹ Hentikan kontrol selalu terlihat.
+- **Persetujuan**: kebijakan selalu-tanya menampilkan modal aksi persis (termasuk teks yang akan diketik) — Izinkan menjalankan, Tolak menghentikan sesi. Setelah aksi, screenshot hasil dikirim kembali ke grup. Aksi screenshot berikutnya juga lewat persetujuan pada kebijakan selalu-tanya.
+- **Mesin Rust desktop saja** (enigo untuk input, xcap untuk screenshot layar utama lebar maks 1.600 JPEG di memori, tidak disimpan ke disk): koordinat dipetakan dari piksel screenshot ke layar asli; daftar blokir dicocokkan ke jendela aktif (judul/proses: Windows + macOS + Linux X11; Wayland murni bisa kosong) dan aksi yang cocok ditolak sebelum jalan. Berhenti darurat, mematikan sakelar, atau PIN mengunci menghentikan sesi.
+- **Batas**: layar utama saja; macOS butuh izin Screen Recording + Accessibility; Linux Wayland screenshot/input bisa ditolak portal; di Windows Ctrl+Shift+Esc juga membuka Task Manager; kontrol jarak jauh antar perangkat belum ada.
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.2-ID
 
 ## v0.7.2-ID — draft per grup, variabel templat, pencarian grup, backup otomatis, label akun

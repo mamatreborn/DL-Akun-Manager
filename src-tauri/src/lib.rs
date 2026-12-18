@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod browser_bridge;
+mod desktop_control;
 mod group_orchestrator;
 mod group_transport;
 #[cfg(desktop)]
@@ -22,6 +23,10 @@ mod storage;
 mod sync_bundle;
 mod updater;
 
+use desktop_control::{
+  desktop_control_action, desktop_control_register_emergency, desktop_control_screenshot,
+  desktop_control_status,
+};
 use platform::ProxyTestResult;
 use session_manager::{
   CachedMediaPayload, ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager,
@@ -2738,6 +2743,10 @@ pub fn run() {
       delete_im_channel,
       start_wechat_ilink_qr_login,
       poll_wechat_ilink_qr_login,
+      desktop_control_status,
+      desktop_control_screenshot,
+      desktop_control_action,
+      desktop_control_register_emergency,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

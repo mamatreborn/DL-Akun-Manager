@@ -134,6 +134,10 @@ const APP_COMMANDS: &[&str] = &[
   "delete_im_channel",
   "start_wechat_ilink_qr_login",
   "poll_wechat_ilink_qr_login",
+  "desktop_control_status",
+  "desktop_control_screenshot",
+  "desktop_control_action",
+  "desktop_control_register_emergency",
 ];
 
 fn main() {

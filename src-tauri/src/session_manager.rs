@@ -6217,16 +6217,24 @@ impl SessionManager {
 
       let gs = app_handle.global_shortcut();
       let _ = gs.unregister_all();
-      if trimmed.is_empty() {
-        return Ok(false);
-      }
-      gs.on_shortcut(trimmed.as_str(), move |app_cb, _hotkey, event| {
-        if event.state == ShortcutState::Pressed {
-          Self::toggle_main_window(app_cb);
-        }
-      })
-      .map_err(|e| format!("Format pintasan tidak valid atau sudah digunakan aplikasi lain: {e}"))?;
-      Ok(true)
+      let applied = if trimmed.is_empty() {
+        Ok(false)
+      } else {
+        gs.on_shortcut(trimmed.as_str(), move |app_cb, _hotkey, event| {
+          if event.state == ShortcutState::Pressed {
+            Self::toggle_main_window(app_cb);
+          }
+        })
+        .map(|()| true)
+        .map_err(|e| {
+          format!("Format pintasan tidak valid atau sudah digunakan aplikasi lain: {e}")
+        })
+      };
+      // unregister_all di atas ikut mencabut pintasan darurat Kontrol
+      // Desktop (Ctrl/Cmd+Shift+Esc); daftarkan kembali bila sedang aktif
+      // agar kedua pintasan bisa hidup berdampingan.
+      crate::desktop_control::reapply_emergency_if_enabled(&app_handle);
+      applied
     })
     .await
     .map_err(|e| format!("Pintasan global aplikasi terputus: {e}"))?

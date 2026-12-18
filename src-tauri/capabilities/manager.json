@@ -140,6 +140,10 @@
     "allow-save-im-channel",
     "allow-delete-im-channel",
     "allow-start-wechat-ilink-qr-login",
-    "allow-poll-wechat-ilink-qr-login"
+    "allow-poll-wechat-ilink-qr-login",
+    "allow-desktop-control-status",
+    "allow-desktop-control-screenshot",
+    "allow-desktop-control-action",
+    "allow-desktop-control-register-emergency"
   ]
 }

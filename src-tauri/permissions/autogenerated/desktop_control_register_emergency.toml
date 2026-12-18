@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-control-register-emergency"
+description = "Enables the desktop_control_register_emergency command without any pre-configured scope."
+commands.allow = ["desktop_control_register_emergency"]
+
+[[permission]]
+identifier = "deny-desktop-control-register-emergency"
+description = "Denies the desktop_control_register_emergency command without any pre-configured scope."
+commands.deny = ["desktop_control_register_emergency"]
