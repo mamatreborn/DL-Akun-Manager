@@ -202,11 +202,19 @@ function jsonCandidates(content: string): string[] {
 
 // Ekstrak satu aksi valid dari balasan anggota grup. found=false berarti
 // balasan itu teks biasa (bukan percobaan aksi) — abaikan saja.
+// Token widget pilihan interaktif Muse ([[hatch_widget:...]]) tidak
+// pernah berisi aksi — buang sebelum parsing supaya tidak mengganggu
+// pencarian blok JSON (tampilan bubble tidak berubah).
+export function stripDesktopWidgetTokens(content: string): string {
+  return (content || "").replace(/\[\[hatch_widget:[^\]]+\]\]/g, "").trim();
+}
+
 export function parseDesktopAction(
-  content: string,
+  rawContent: string,
   width: number,
   height: number
 ): DesktopActionParseResult {
+  const content = stripDesktopWidgetTokens(rawContent);
   if (!content || !content.includes('"aksi"')) {
     return { ok: false, found: false, reason: "Tidak ada blok aksi." };
   }
@@ -284,4 +292,102 @@ export function toRustDesktopAction(
         amount: action.jumlah,
       };
   }
+}
+
+
+// === Protokol sesi v0.7.5: dialog tugas, prompt keras, pengingat ===
+// Bukti lapangan 2026-12-18: AI membalas teks biasa + pilihan
+// interaktif lalu menolak ("hanya terhubung Chrome") karena tugas
+// tidak ikut di prompt dan prompt lama tidak menegaskan koneksi.
+// Fungsi murni di sini diuji tests/desktopControl.test.mjs.
+
+export const DESKTOP_MAX_REMINDERS_PER_ROUND = 2;
+export const DESKTOP_TASK_MAX_LENGTH = 2000;
+
+export function validateDesktopTask(
+  raw: string
+): { ok: true; task: string } | { ok: false; error: string } {
+  const task = (raw || "").trim();
+  if (!task) return { ok: false, error: "Isi dulu tugas untuk AI." };
+  if (task.length > DESKTOP_TASK_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Tugas terlalu panjang (maks ${DESKTOP_TASK_MAX_LENGTH} karakter).`,
+    };
+  }
+  return { ok: true, task };
+}
+
+export interface DesktopSessionPromptInput {
+  task: string;
+  width: number;
+  height: number;
+  activeWindow?: string;
+  blocklist: string[];
+  executorName?: string;
+}
+
+const DESKTOP_ACTION_FORMAT =
+  '{"aksi":"screenshot"} | {"aksi":"klik","x":500,"y":300} | {"aksi":"klik_kanan","x":500,"y":300} | {"aksi":"klik_dobel","x":500,"y":300} | {"aksi":"gerak","x":500,"y":300} | {"aksi":"ketik","teks":"halo"} | {"aksi":"tombol","tombol":"Enter"} | {"aksi":"tombol","tombol":"ctrl+c"} | {"aksi":"gulir","arah":"bawah","jumlah":3} | {"aksi":"selesai","ringkasan":"..."}';
+
+export function buildDesktopSessionPrompt(input: DesktopSessionPromptInput): string {
+  const blocked = input.blocklist.length > 0 ? input.blocklist.join(", ") : "(kosong)";
+  const lines = [
+    "🖥️ [Kontrol Desktop — SESI AKTIF]",
+    input.executorName
+      ? `Pesan ini khusus untuk ${input.executorName} sebagai pelaksana sesi. Anggota lain jangan membalas sesi ini.`
+      : "",
+    "Kamu TERHUBUNG ke komputer pengguna lewat aplikasi DL Akun Manager. Aplikasi ini yang mengambil screenshot layar dan menjalankan klik/ketik/tombol/gulir untukmu, lalu mengirim screenshot hasilnya kembali ke grup ini.",
+    'JANGAN bilang tidak bisa mengontrol desktop, tidak bisa membuka aplikasi Windows/macOS/Linux, atau hanya terhubung Chrome — itu SALAH dalam sesi ini. Kamu memang bisa bertindak di komputer pengguna lewat format aksi di bawah.',
+    "",
+    `TUGAS PENGGUNA: "${input.task}"`,
+    "",
+    `Screenshot layar saat ini terlampir. Ukuran screenshot: ${input.width}×${input.height} piksel.${input.activeWindow ? ` Jendela aktif: ${input.activeWindow}.` : ""}`,
+    "",
+    "ATURAN BALASAN (WAJIB):",
+    "- Balas HANYA satu JSON aksi. Tanpa teks lain, tanpa penjelasan, tanpa sapaan, tanpa pilihan interaktif/widget, tanpa daftar pilihan. Blok ```json boleh bila perlu, isinya tetap satu JSON aksi saja.",
+    "- Satu aksi per balasan. Setelah aksi dijalankan (dan disetujui pengguna bila diminta), kamu menerima screenshot hasil untuk aksi berikutnya.",
+    `- Format aksi yang diterima: ${DESKTOP_ACTION_FORMAT}`,
+    `- Koordinat piksel sesuai ukuran screenshot terlampir (0 ≤ x < ${input.width}, 0 ≤ y < ${input.height}). Perkirakan titik tengah elemen yang mau diklik dari screenshot.`,
+    '- Bila ragu atau layar belum jelas, balas {"aksi":"screenshot"}.',
+    '- Bila tugas sudah selesai, balas {"aksi":"selesai","ringkasan":"..."} dengan ringkasan singkat.',
+    `- Jangan menargetkan aplikasi daftar blokir: ${blocked}. Aksi ke sana ditolak sistem dan sesi berhenti.`,
+    "",
+    'Mulai sekarang: balas aksi pertamamu sebagai satu JSON saja, contoh {"aksi":"klik","x":500,"y":300}.',
+  ];
+  return lines.filter((l) => l !== "").join("\n");
+}
+
+export function buildDesktopReminderPrompt(task: string, attempt: number): string {
+  return [
+    `🖥️ [Kontrol Desktop] Balasan terakhirmu bukan JSON aksi, jadi tidak ada yang dijalankan. Ini pengingat ${attempt}/${DESKTOP_MAX_REMINDERS_PER_ROUND}.`,
+    "Kamu TERHUBUNG ke komputer pengguna lewat DL Akun Manager — aplikasi ini menjalankan klik/ketik untukmu. Jangan menolak dengan alasan hanya terhubung Chrome; itu salah dalam sesi ini.",
+    `TUGAS PENGGUNA tetap: "${task}"`,
+    "Balas HANYA satu JSON aksi, tanpa teks lain dan tanpa pilihan interaktif/widget. Contoh yang benar:",
+    '{"aksi":"klik","x":500,"y":300}',
+    `Format lain yang diterima: ${DESKTOP_ACTION_FORMAT}`,
+    'Bila ragu balas {"aksi":"screenshot"}; bila tugas selesai balas {"aksi":"selesai","ringkasan":"..."}.',
+  ].join("\n");
+}
+
+export function buildDesktopScreenshotNote(
+  desc: string | null,
+  width: number,
+  height: number
+): string {
+  const head = desc
+    ? `🖥️ [Kontrol Desktop] Sudah dilakukan: ${desc}. Screenshot hasil terlampir.`
+    : "🖥️ [Kontrol Desktop] Screenshot terbaru terlampir.";
+  return `${head}\nUkuran screenshot: ${width}×${height} piksel. Balas hanya satu JSON aksi berikutnya.`;
+}
+
+// Keputusan saat balasan AI tidak valid selama sesi menunggu aksi:
+// ingatkan maksimal 2 kali per putaran, lalu berhenti jujur.
+export function desktopInvalidReplyDecision(
+  invalidSoFar: number
+): { kind: "remind"; attempt: number } | { kind: "stop" } {
+  if (invalidSoFar < DESKTOP_MAX_REMINDERS_PER_ROUND) {
+    return { kind: "remind", attempt: invalidSoFar + 1 };
+  }
+  return { kind: "stop" };
 }

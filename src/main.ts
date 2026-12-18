@@ -3,9 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, isAppLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
 import {
+  buildDesktopReminderPrompt,
+  buildDesktopScreenshotNote,
+  buildDesktopSessionPrompt,
   describeDesktopAction,
+  desktopInvalidReplyDecision,
   parseDesktopAction,
   toRustDesktopAction,
+  validateDesktopTask,
   type DesktopAction,
 } from "./desktopControl";
 
@@ -698,6 +703,13 @@ type ModalMode =
   | { kind: "auto-backup"; error?: string }
   | { kind: "desktop-control" }
   | { kind: "desktop-control-approval" }
+  | {
+      kind: "desktop-control-task";
+      groupId: string;
+      taskDraft: string;
+      memberIndex: number;
+      error?: string;
+    }
   | {
       kind: "app-lock";
       currentDraft: string;
@@ -3245,7 +3257,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.4";
+const DL_APP_VERSION = "0.7.6";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -4287,7 +4299,6 @@ function renderDesktopContactsTab(
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("Buka percakapan"))}</div>
                                   ${renderAccountHealthLineHtml(acc)}
-          ${renderAccountExitIpLineHtml(acc)}
                                   ${renderAccountExitIpLineHtml(acc)}
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
                                 </div>
@@ -7297,6 +7308,9 @@ let dcStatusCache: DcStatus | null = null;
 interface DcSession {
   groupId: string;
   groupName: string;
+  task: string;
+  targetMembers: AccountKey[] | null;
+  invalidReplies: number; // balasan tidak valid pada putaran berjalan
   round: number;
   maxRounds: number;
   approval: DcApprovalPolicy;
@@ -7351,32 +7365,72 @@ function dcScreenshotAttachment(shot: DcScreenshot): DirectUploadAttachment | nu
 async function dcSendToGroup(
   groupId: string,
   content: string,
-  shot?: DcScreenshot
+  shot?: DcScreenshot,
+  targetMembers?: AccountKey[] | null
 ): Promise<boolean> {
   const att = shot ? dcScreenshotAttachment(shot) : null;
   if (shot && !att) return false;
   return callCommand("send_group_message", {
     groupId,
     content,
-    targetMembers: null,
+    targetMembers: targetMembers ?? null,
     autoChannels: null,
     attachments: att ? [att] : undefined,
   });
 }
 
-function dcPromptText(shot: DcScreenshot, blocklist: string[]): string {
+function dcPromptText(
+  shot: DcScreenshot,
+  blocklist: string[],
+  task: string,
+  executorName: string
+): string {
   const active = [shot.activeWindowTitle, shot.activeProcess].filter(Boolean).join(" · ");
-  const blocked = blocklist.length > 0 ? blocklist.join(", ") : "(kosong)";
-  return [
-    "🖥️ [Kontrol Desktop] Kamu sekarang mengendalikan desktop pengguna untuk menyelesaikan tugas dari pesan pengguna terakhir di grup ini. Screenshot layar saat ini terlampir.",
-    `Ukuran screenshot: ${shot.width}×${shot.height} piksel.${active ? ` Jendela aktif: ${active}.` : ""}`,
-    "Aturan:",
-    "- Balas HANYA satu blok JSON per balasan, tanpa teks lain. Satu aksi per putaran; setelah aksi dijalankan kamu menerima screenshot hasil untuk putaran berikutnya.",
-    '- Format: {"aksi":"screenshot"} | {"aksi":"klik","x":500,"y":300} | {"aksi":"klik_kanan","x":500,"y":300} | {"aksi":"klik_dobel","x":500,"y":300} | {"aksi":"gerak","x":500,"y":300} | {"aksi":"ketik","teks":"halo"} | {"aksi":"tombol","tombol":"Enter"} | {"aksi":"gulir","arah":"bawah","jumlah":3} | {"aksi":"selesai","ringkasan":"..."}',
-    `- Koordinat piksel sesuai ukuran screenshot terlampir (0 ≤ x < ${shot.width}, 0 ≤ y < ${shot.height}).`,
-    `- Jangan menargetkan aplikasi daftar blokir: ${blocked}. Aksi ke sana ditolak sistem dan sesi berhenti.`,
-    '- Bila tugas belum jelas atau sudah beres, balas {"aksi":"selesai","ringkasan":"..."} dengan ringkasan singkat.',
-  ].join("\n");
+  return buildDesktopSessionPrompt({
+    task,
+    width: shot.width,
+    height: shot.height,
+    activeWindow: active || undefined,
+    blocklist,
+    executorName: executorName || undefined,
+  });
+}
+
+// Dialog tugas sebelum sesi mulai (v0.7.5): tugas wajib diisi di sini
+// dan ikut terkirim di prompt sesi — bukan pesan biasa terpisah yang
+// bisa ditafsirkan bebas AI. Anggota pelaksana dipilih bila grup >1.
+function dcOpenTaskDialog(groupId: string): void {
+  if (dcStarting) return;
+  if (!dcIsDesktop()) {
+    showInlineNotice(t("Kontrol Desktop hanya tersedia di Windows, macOS, dan Linux."));
+    return;
+  }
+  if (appLockLocked) return;
+  if (dcSession) {
+    showInlineNotice(
+      dcSession.groupId === groupId
+        ? t("Sesi Kontrol Desktop sudah aktif di grup ini.")
+        : t(
+            "Sesi Kontrol Desktop sedang aktif di grup \"{0}\". Hentikan dulu sesi itu sebelum memulai di grup lain.",
+            dcSession.groupName
+          )
+    );
+    return;
+  }
+  if (!dcSettings.enabled) {
+    showInlineNotice(t("Aktifkan dulu sakelar utama Kontrol Desktop di pengaturan."));
+    void setModal({ kind: "desktop-control" });
+    void dcRefreshStatus();
+    return;
+  }
+  const group = snapshot?.groupChats.find((g) => g.id === groupId);
+  if (!group) return;
+  void setModal({
+    kind: "desktop-control-task",
+    groupId,
+    taskDraft: "",
+    memberIndex: 0,
+  });
 }
 
 // Hentikan sesi seketika. Keterangan ke grup dikirim sebagai pesan biasa
@@ -7397,12 +7451,17 @@ function dcStopSession(reason: string, notifyGroup: boolean): void {
     }
   }
   if (notifyGroup) {
-    void dcSendToGroup(sess.groupId, `🖥️ [Kontrol Desktop] Sesi dihentikan: ${reason}`);
+    void dcSendToGroup(sess.groupId, `🖥️ [Kontrol Desktop] Sesi dihentikan: ${reason}`, undefined, sess.targetMembers);
   }
   if (!appLockLocked) render();
 }
 
-async function dcStartSession(groupId: string): Promise<void> {
+async function dcStartSession(
+  groupId: string,
+  task: string,
+  targetMembers: AccountKey[] | null,
+  executorName: string
+): Promise<void> {
   if (dcStarting) return;
   if (!dcIsDesktop()) {
     showInlineNotice(t("Kontrol Desktop hanya tersedia di Windows, macOS, dan Linux."));
@@ -7448,6 +7507,9 @@ async function dcStartSession(groupId: string): Promise<void> {
     const sess: DcSession = {
       groupId,
       groupName: group.name,
+      task,
+      targetMembers,
+      invalidReplies: 0,
       round: 0,
       maxRounds: dcSettings.maxRounds,
       approval: dcSettings.approval,
@@ -7462,7 +7524,7 @@ async function dcStartSession(groupId: string): Promise<void> {
       stopped: false,
     };
     dcSession = sess;
-    const ok = await dcSendToGroup(groupId, dcPromptText(shot, sess.blocklist), shot);
+    const ok = await dcSendToGroup(groupId, dcPromptText(shot, sess.blocklist, task, executorName), shot, targetMembers);
     if (dcSession !== sess) return;
     if (!ok) {
       dcStopSession(t("gagal mengirim screenshot awal ke grup"), false);
@@ -7506,21 +7568,74 @@ function dcScanForDesktopActions(): void {
     sess.seenMessageIds.add(msg.id);
     if (msg.status !== "done") continue;
     if (sess.busy || !sess.awaitingReply) continue;
+    // Hanya anggota pelaksana terpilih yang balasannya diproses.
+    if (
+      sess.targetMembers &&
+      sess.targetMembers.length > 0 &&
+      msg.sender &&
+      !sess.targetMembers.some((k) => sameAccountKey(k, msg.sender!))
+    ) {
+      continue;
+    }
     const parsed = parseDesktopAction(msg.content || "", sess.shotWidth, sess.shotHeight);
     if (!parsed.ok) {
-      if (parsed.found) {
-        dcLogHistory(
-          t("Balasan aksi tidak valid dari {0}: {1}", msg.senderName || "AI", parsed.reason),
-          "gagal"
-        );
-      }
-      continue; // teks biasa / aksi tidak valid: abaikan, tetap menunggu
+      // v0.7.5: balasan tidak valid (teks biasa, pilihan interaktif,
+      // penolakan) tidak lagi ditunggu tanpa batas — kirim pengingat
+      // format maks 2 kali per putaran, lalu berhenti jujur.
+      dcLogHistory(
+        t(
+          "Balasan bukan JSON aksi dari {0}: {1}",
+          msg.senderName || "AI",
+          parsed.found ? parsed.reason : t("teks biasa / pilihan interaktif")
+        ),
+        "gagal"
+      );
+      sess.busy = true;
+      sess.awaitingReply = false;
+      void dcHandleInvalidReply(sess);
+      break;
     }
+    sess.invalidReplies = 0;
     sess.busy = true;
     sess.awaitingReply = false;
     void dcProcessAction(sess, parsed.action, msg.senderName || "AI");
     break;
   }
+}
+
+// Balasan AI tidak valid saat sesi menunggu aksi: pengingat format
+// otomatis (tidak dihitung putaran aksi), maks 2 kali per putaran.
+async function dcHandleInvalidReply(sess: DcSession): Promise<void> {
+  if (dcSession !== sess) return;
+  const decision = desktopInvalidReplyDecision(sess.invalidReplies);
+  if (decision.kind === "stop") {
+    showInlineNotice(
+      t("Sesi Kontrol Desktop berhenti: AI tetap tidak membalas JSON aksi setelah 2 pengingat.")
+    );
+    dcStopSession(
+      t(
+        "AI tetap tidak membalas JSON aksi setelah 2 pengingat format. Sesi dihentikan — mulai sesi baru dengan tugas yang jelas, atau coba anggota lain."
+      ),
+      true
+    );
+    return;
+  }
+  sess.invalidReplies += 1;
+  const ok = await dcSendToGroup(
+    sess.groupId,
+    buildDesktopReminderPrompt(sess.task, decision.attempt),
+    undefined,
+    sess.targetMembers
+  );
+  if (dcSession !== sess) return;
+  if (!ok) {
+    dcStopSession(t("gagal mengirim pengingat format ke grup"), false);
+    showInlineNotice(t("Sesi Kontrol Desktop berhenti: pengingat format tidak terkirim ke grup."));
+    return;
+  }
+  sess.busy = false;
+  sess.awaitingReply = true;
+  render();
 }
 
 async function dcProcessAction(
@@ -7602,18 +7717,19 @@ async function dcExecutePending(sess: DcSession): Promise<void> {
     if (dcSession !== sess) return;
     sess.shotWidth = shot.width;
     sess.shotHeight = shot.height;
-    const note =
-      action.aksi === "screenshot"
-        ? "🖥️ [Kontrol Desktop] Screenshot terbaru terlampir."
-        : `🖥️ [Kontrol Desktop] Sudah dilakukan: ${desc}. Screenshot hasil terlampir.`;
-    const content = `${note}\nUkuran screenshot: ${shot.width}×${shot.height} piksel. Balas HANYA satu blok JSON aksi berikutnya, atau {"aksi":"selesai","ringkasan":"..."} bila tugas beres.`;
-    const ok = await dcSendToGroup(sess.groupId, content, shot);
+    const content = buildDesktopScreenshotNote(
+      action.aksi === "screenshot" ? null : desc,
+      shot.width,
+      shot.height
+    );
+    const ok = await dcSendToGroup(sess.groupId, content, shot, sess.targetMembers);
     if (dcSession !== sess) return;
     if (!ok) {
       dcStopSession(t("gagal mengirim screenshot hasil ke grup"), false);
       showInlineNotice(t("Sesi Kontrol Desktop berhenti: screenshot hasil tidak terkirim ke grup."));
       return;
     }
+    sess.invalidReplies = 0;
     sess.busy = false;
     sess.awaitingReply = true;
     render();
@@ -7670,8 +7786,51 @@ function dcSessionBannerHtml(groupId: string): string {
   return `
     <div class="dc-session-banner" role="alert">
       <span class="dc-session-dot" aria-hidden="true"></span>
-      <span class="dc-session-text">${tHtml("🖥️ Kontrol Desktop AKTIF — AI bisa melihat layar dan bertindak")} · ${escapeHtml(roundText)} · ${escapeHtml(stateText)}</span>
+      <span class="dc-session-text">${tHtml("🖥️ Kontrol Desktop AKTIF — AI bisa melihat layar dan bertindak")} · ${escapeHtml(roundText)} · ${escapeHtml(stateText)}${sess.task ? ` · ${tHtml("Tugas:")} ${escapeHtml(sess.task)}` : ""}</span>
       <button class="btn danger dc-stop-btn" data-dc-stop="1" type="button">${tHtml("⏹ Hentikan kontrol")}</button>
+    </div>
+  `;
+}
+
+function renderDesktopControlTaskModal(state: ManagerSnapshot): string {
+  if (modal.kind !== "desktop-control-task") return "";
+  const taskModal = modal;
+  const group = state.groupChats.find((g) => g.id === taskModal.groupId);
+  const members = group?.members ?? [];
+  const memberOptions =
+    members.length > 1
+      ? `<label class="sched-field">
+          <span>${tHtml("Anggota pelaksana")}</span>
+          <select id="dc-task-member" class="modal-input">
+            ${members
+              .map((m, i) => {
+                const meta = resolveMemberMeta(state, m);
+                return `<option value="${i}" ${i === taskModal.memberIndex ? "selected" : ""}>${escapeHtml(meta.alias)}${meta.providerShort ? ` · ${escapeHtml(meta.providerShort)}` : ""}</option>`;
+              })
+              .join("")}
+          </select>
+        </label>`
+      : "";
+  return `
+    <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="ext-form-head">
+          <div class="modal-title">${tHtml("🖥️ Mulai Kontrol Desktop")}</div>
+        </div>
+        <div class="modal-hint">${tHtml("Tulis tugasnya di sini. Tugas ini dikirim bersama screenshot awal dan petunjuk format aksi, jadi AI tahu persis yang harus dikerjakan di desktop kamu. AI membalas satu perintah aksi per putaran; kamu menyetujui tiap aksi (sesuai kebijakan persetujuan).")}</div>
+        <div class="sched-form">
+          <label class="sched-field">
+            <span>${tHtml("Tugas untuk AI")}</span>
+            <textarea id="dc-task-input" class="modal-input" rows="3" placeholder="${tHtml("Mis. Buka Notepad dan ketik: halo dari AI")}" spellcheck="false">${escapeHtml(taskModal.taskDraft)}</textarea>
+          </label>
+          ${memberOptions}
+        </div>
+        ${taskModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(taskModal.error)}</div>` : ""}
+        <div class="modal-footer">
+          <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Batal")}</button>
+          <button id="dc-task-start-btn" class="btn primary" type="button">${tHtml("Mulai sesi")}</button>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -9780,6 +9939,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   if (modal.kind === "desktop-control-approval") {
     return renderDesktopControlApprovalModal();
   }
+  if (modal.kind === "desktop-control-task") {
+    return renderDesktopControlTaskModal(state);
+  }
   if (modal.kind === "auto-backup") {
     const ab = autoBackupSettings;
     const lastHtml =
@@ -10522,6 +10684,7 @@ function renderAccountRowHtml(
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("Email tidak tersedia")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Ganti nama")}</button></div>` : ""}
           ${compactSubHtml}
           ${renderAccountHealthLineHtml(acc)}
+          ${renderAccountExitIpLineHtml(acc)}
           ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         </div>
         <div class="row-ops">
@@ -21046,7 +21209,39 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   document.querySelectorAll<HTMLElement>("[data-dc-start]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const gid = btn.dataset.dcStart;
-      if (gid) void dcStartSession(gid);
+      if (gid) dcOpenTaskDialog(gid);
+    });
+  });
+  document.querySelector<HTMLTextAreaElement>("#dc-task-input")?.addEventListener("input", (ev) => {
+    if (modal.kind === "desktop-control-task") {
+      modal.taskDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+    }
+  });
+  document.querySelector<HTMLSelectElement>("#dc-task-member")?.addEventListener("change", (ev) => {
+    if (modal.kind === "desktop-control-task") {
+      modal.memberIndex = Number((ev.currentTarget as HTMLSelectElement).value) || 0;
+    }
+  });
+  document.querySelector("#dc-task-start-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "desktop-control-task") return;
+    const taskModal = modal;
+    const check = validateDesktopTask(taskModal.taskDraft);
+    if (!check.ok) {
+      taskModal.error = t(check.error);
+      render();
+      return;
+    }
+    const group = state.groupChats.find((g) => g.id === taskModal.groupId);
+    const members = group?.members ?? [];
+    const member =
+      members.length > 1
+        ? members[Math.min(taskModal.memberIndex, members.length - 1)]
+        : members[0];
+    const targetMembers = member ? [member] : null;
+    const executorName = member ? resolveMemberMeta(state, member).alias : "";
+    const gid = taskModal.groupId;
+    void setModal({ kind: "none" }).then(() => {
+      void dcStartSession(gid, check.task, targetMembers, executorName);
     });
   });
   document.querySelectorAll<HTMLElement>("[data-dc-stop]").forEach((btn) => {

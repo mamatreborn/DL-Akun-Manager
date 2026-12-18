@@ -2,7 +2,18 @@
 
 **DL Akun Manager** adalah aplikasi pengelola banyak akun AI dalam satu tempat — pindah akun cepat, tiap akun terisolasi, dan semua bisa dipakai bareng dalam satu grup chat. Dibangun dengan Tauri 2 untuk macOS, Windows, Android, dan iOS.
 
-Versi ini (**v0.7.4-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+Versi ini (**v0.7.6-ID**) adalah penyesuaian Multi-Agent Account Manager v0.6.0 untuk pengguna berbahasa Indonesia: **antarmuka berbahasa Indonesia**, nama baru **DL Akun Manager**, dan fitur Komunitas AI dihapus.
+
+## Yang baru di v0.7.6-ID
+
+- **Baris IP kartu Kontak tidak lagi ganda** — IP keluar + lokasi kini tampil sekali saja di baris 🌐 persisten (dengan tombol ⟳), di Kontak desktop maupun HP; baris kesehatan tetap status sesi/kuota/jalur. Data, probe, dan perilaku cek tidak berubah.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
+
+## Yang baru di v0.7.5-ID
+
+- **Kontrol Desktop diperbaiki dari bukti lapangan** — sesi kini dimulai lewat **dialog tugas**: tulis "Tugas untuk AI" (wajib) dan pilih anggota pelaksana bila grup lebih dari satu; tugas itu dikirim bersama screenshot awal di prompt sesi, bukan pesan biasa terpisah. Prompt sesi menegaskan AI terhubung ke komputer lewat aplikasi ini (bukan hanya Chrome) dan wajib membalas **satu JSON aksi saja**, tanpa teks lain/pilihan interaktif.
+- **Pengingat format otomatis** — bila AI membalas teks biasa/pilihan interaktif/penolakan selama sesi, aplikasi mengirim pengingat format + contoh JSON (maks 2 kali per putaran, tidak dihitung putaran), lalu berhenti dengan keterangan jujur bila tetap tidak patuh. Screenshot hasil menyertakan pengingat satu baris. Keamanan tidak berubah: persetujuan per aksi, daftar blokir, berhenti darurat, batas putaran, sakelar utama, PIN.
+- Detail lengkap: `CATATAN-PERUBAHAN-ID.md`.
 
 ## Yang baru di v0.7.4-ID
 

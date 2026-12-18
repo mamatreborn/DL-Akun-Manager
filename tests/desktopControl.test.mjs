@@ -7,6 +7,12 @@ import {
   validateDesktopAction,
   isAllowedDesktopKey,
   toRustDesktopAction,
+  validateDesktopTask,
+  buildDesktopSessionPrompt,
+  buildDesktopReminderPrompt,
+  buildDesktopScreenshotNote,
+  desktopInvalidReplyDecision,
+  stripDesktopWidgetTokens,
 } from "../src/desktopControl.ts";
 
 const W = 1280;
@@ -129,6 +135,77 @@ check("pemetaan ke perintah Rust", () => {
     { screenshotWidth: W, screenshotHeight: H, type: "scroll", direction: "up", amount: 2 }
   );
   assert.equal(toRustDesktopAction({ aksi: "screenshot" }, W, H), null);
+});
+
+check("penolakan teks biasa bukan aksi (kasus lapangan 2026-12-18)", () => {
+  const r = parseDesktopAction(
+    "Aku tidak bisa membuka Notepad Windows di desktop kamu — yang terhubung ke aku hanya Chrome.",
+    W, H
+  );
+  assert.equal(r.ok, false);
+  assert.equal(r.found, false);
+});
+
+check("pilihan interaktif / token widget diabaikan parsing", () => {
+  const only = parseDesktopAction("Mau yang mana? [[hatch_widget:abc123]]", W, H);
+  assert.equal(only.ok, false);
+  assert.equal(only.found, false);
+  const withAction = parseDesktopAction(
+    '[[hatch_widget:xyz]] {"aksi":"klik","x":1,"y":2}',
+    W, H
+  );
+  assert.equal(withAction.ok, true);
+  assert.equal(stripDesktopWidgetTokens("a [[hatch_widget:z]] b"), "a  b");
+});
+
+check("tugas kosong ditolak dialog, tugas valid dirapikan", () => {
+  assert.equal(validateDesktopTask("").ok, false);
+  assert.equal(validateDesktopTask("   \n ").ok, false);
+  assert.equal(validateDesktopTask("a".repeat(2001)).ok, false);
+  assert.deepEqual(validateDesktopTask("  Buka Notepad  "), {
+    ok: true,
+    task: "Buka Notepad",
+  });
+});
+
+check("prompt sesi menegaskan koneksi, tugas, dan wajib JSON", () => {
+  const p = buildDesktopSessionPrompt({
+    task: "Buka Notepad dan ketik halo dari AI",
+    width: 1600,
+    height: 900,
+    activeWindow: "DL Akun Manager",
+    blocklist: ["Keychain Access", "1Password"],
+    executorName: "Muse",
+  });
+  assert.match(p, /TERHUBUNG ke komputer pengguna/);
+  assert.match(p, /JANGAN bilang tidak bisa mengontrol desktop/);
+  assert.match(p, /hanya terhubung Chrome — itu SALAH/);
+  assert.match(p, /TUGAS PENGGUNA: "Buka Notepad dan ketik halo dari AI"/);
+  assert.match(p, /Balas HANYA satu JSON aksi/);
+  assert.match(p, /tanpa pilihan interaktif\/widget/);
+  assert.match(p, /1600×900 piksel/);
+  assert.match(p, /Keychain Access, 1Password/);
+  assert.match(p, /\{"aksi":"screenshot"\}/);
+  assert.match(p, /\{"aksi":"selesai","ringkasan":"\.\.\."\}/);
+});
+
+check("pengingat format mengulang tugas + contoh JSON, maks 2x lalu berhenti", () => {
+  const r1 = buildDesktopReminderPrompt("Buka Notepad", 1);
+  assert.match(r1, /pengingat 1\/2/);
+  assert.match(r1, /TUGAS PENGGUNA tetap: "Buka Notepad"/);
+  assert.match(r1, /\{"aksi":"klik","x":500,"y":300\}/);
+  assert.deepEqual(desktopInvalidReplyDecision(0), { kind: "remind", attempt: 1 });
+  assert.deepEqual(desktopInvalidReplyDecision(1), { kind: "remind", attempt: 2 });
+  assert.deepEqual(desktopInvalidReplyDecision(2), { kind: "stop" });
+  assert.deepEqual(desktopInvalidReplyDecision(5), { kind: "stop" });
+});
+
+check("catatan screenshot hasil berisi pengingat satu baris JSON", () => {
+  assert.match(
+    buildDesktopScreenshotNote("Klik di (5, 6)", 1600, 900),
+    /Balas hanya satu JSON aksi berikutnya\./
+  );
+  assert.match(buildDesktopScreenshotNote(null, 800, 600), /Screenshot terbaru/);
 });
 
 console.log(`\n${passed} test lolos.`);

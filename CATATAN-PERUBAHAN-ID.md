@@ -1,3 +1,26 @@
+# Catatan Perubahan — DL Akun Manager v0.7.6-ID
+
+## v0.7.6-ID — baris IP kartu Kontak tidak lagi ganda
+
+- **Akar masalah dari bukti lapangan 2026-12-18**: kartu akun Kontak desktop menampilkan baris IP yang sama dua kali berturut-turut. Di kode, baris IP persisten (`renderAccountExitIpLineHtml`) dipanggil dua kali berurutan di templat baris Kontak desktop; ringkasan kesehatan sendiri tidak memuat IP/lokasi. Di kartu Kontak HP baris IP persisten justru belum tampil.
+- **Perbaikan**: panggilan ganda di desktop dihapus; baris 🌐 IP persisten (IP · lokasi · jalur · jam · ⟳) kini tampil sekali di Kontak desktop dan HP, di bawah baris kesehatan (sesi/kuota/jalur).
+- **Tidak berubah**: data tersimpan, probe IP, cek kesehatan, dan perilaku tombol ⟳.
+
+---
+
+# Catatan Perubahan — DL Akun Manager v0.7.5-ID
+
+## v0.7.5-ID — perbaikan protokol Kontrol Desktop (dialog tugas, prompt keras, pengingat format)
+
+- **Akar masalah dari bukti lapangan 2026-12-18 (Windows)**: sesi aktif putaran 0/20, tetapi AI membalas teks biasa + pilihan interaktif, lalu menolak tugas "buka notepad" dengan alasan hanya terhubung Chrome. Di kode lama prompt sesi hanya menyebut "tugas dari pesan pengguna terakhir" tanpa tugas yang sebenarnya, tombol mulai tidak menanyakan tugas, dan balasan tidak valid diabaikan sambil menunggu tanpa batas.
+- **Dialog tugas**: ketuk 🖥️ Kontrol Desktop membuka dialog "Tugas untuk AI" (wajib isi, maks 2.000 karakter; kosong ditolak) + pilihan anggota pelaksana bila grup >1 anggota. Tugas dikutip jelas di prompt sesi dan banner sesi; pesan sesi hanya ditujukan ke anggota pelaksana terpilih, dan hanya balasan anggota itu yang diproses.
+- **Prompt sesi diperkeras**: menegaskan AI TERHUBUNG ke komputer pengguna lewat DL Akun Manager (aplikasi yang screenshot + klik/ketik), melarang penolakan "tidak bisa/hanya Chrome", mewajibkan balasan satu JSON aksi saja tanpa teks/penjelasan/pilihan interaktif/widget, daftar aksi + contoh persis, ukuran screenshot + koordinat piksel, ragu = `{"aksi":"screenshot"}`, selesai = `{"aksi":"selesai","ringkasan":"..."}`.
+- **Pengingat format otomatis**: balasan tidak valid selama sesi menunggu aksi memicu pengingat singkat (contoh JSON benar + tugas diulang) maks 2 kali per putaran, tidak dihitung putaran aksi; tetap tidak valid = sesi berhenti dengan keterangan di banner/riwayat/grup. Token widget `[[hatch_widget:...]]` dibuang sebelum parsing.
+- **Screenshot hasil** menyertakan pengingat satu baris "Balas hanya satu JSON aksi berikutnya."
+- **Tidak berubah**: persetujuan per aksi, daftar blokir, berhenti darurat, batas putaran, sakelar utama bawaan mati, kunci PIN, mesin Rust desktop. Tes parsing/protokol diperluas 12 → 18 (penolakan teks, pilihan interaktif, tugas kosong, prompt, pengingat maks 2x).
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.4-ID
 
 ## v0.7.4-ID — jaringan lanjutan terlipat, WireGuard sejak tambah akun, chip Kontak
