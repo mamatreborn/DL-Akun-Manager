@@ -348,6 +348,7 @@ pub async fn fetch_account_status(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Permintaan verifikasi identitas Xiaodou gagal: {e}")),
   };
+  crate::protocol_client::capture_set_cookies(resp.headers(), "www.doubao.com", cookie_header);
   let status = resp.status().as_u16();
   if status == 401 || status == 403 {
     return ProtocolOutcome::NeedsAuth(format!("Sesi login Xiaodou kedaluwarsa (HTTP {status})"));
@@ -407,6 +408,7 @@ pub async fn fetch_account_status(
   let mut quota_percent = None;
   let mut quota_detail = None;
   if let Ok(q_resp) = quota_res {
+    crate::protocol_client::capture_set_cookies(q_resp.headers(), "api-normal.doubao.com", cookie_header);
     if q_resp.status().is_success() {
       if let Ok(q_val) = q_resp.json::<Value>().await {
         let code = q_val.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);

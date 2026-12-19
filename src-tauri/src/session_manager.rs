@@ -4843,7 +4843,9 @@ pub struct AccountProxyHealthResult {
 
 // Cek Kesehatan Akun: hasil uji satu akun tanpa mengirim pesan chat.
 // route_kind: "direct" | "proxy" | "pool" | "wireguard".
-// session_state: "alive" | "expired" | "unknown" (unknown = tidak bisa
+// session_state: "alive" | "expired" | "web_alive_protocol_expired"
+// (sesi web hidup, jalur protokol perlu login ulang) | "unknown"
+// (unknown = tidak bisa
 // dibuktikan, mis. situs kustom tanpa protokol atau jalur mati).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -5083,6 +5085,11 @@ struct InnerState {
   #[cfg_attr(not(desktop), allow(dead_code))]
   account_cooldown_until_ms: HashMap<AccountKey, u64>,
   account_page_errors: HashMap<AccountKey, String>,
+  // v0.7.12: bukti probe halaman WebView terakhir per akun
+  // (hidup?, waktu probe ms) + akun yang sesi webnya hidup tetapi
+  // jalur protokolnya perlu login ulang. Lihat session_status.rs.
+  web_session_evidence: HashMap<AccountKey, (bool, u64)>,
+  protocol_needs_relogin: HashSet<AccountKey>,
   cookie_identity_hints: HashMap<AccountKey, String>,
   recent_synced_cookie_keys: HashMap<AccountKey, u64>,
   pending_external_auth: Option<PendingExternalAuth>,
@@ -5644,6 +5651,8 @@ impl SessionManager {
         account_last_assigned_ms: HashMap::new(),
         account_cooldown_until_ms: HashMap::new(),
         account_page_errors: HashMap::new(),
+        web_session_evidence: HashMap::new(),
+        protocol_needs_relogin: HashSet::new(),
         cookie_identity_hints: HashMap::new(),
         recent_synced_cookie_keys: HashMap::new(),
         pending_external_auth: None,
@@ -6123,8 +6132,21 @@ impl SessionManager {
     }
 
     let now = now_ms();
+    // v0.7.12: cookie tercatat kedaluwarsa tetapi halaman web baru
+    // saja terbukti login = ringkasan cookie basi, bukan kedaluwarsa
+    // sungguhan; jangan kirim notifikasi palsu. Peringatan "akan
+    // kedaluwarsa dalam 24 jam" tetap berlaku.
+    let web_alive_fresh = {
+      let locked = self.inner.lock().await;
+      crate::session_status::fresh_web_evidence(
+        locked.web_session_evidence.get(key).copied(),
+        now,
+      ) == crate::session_status::SessionEvidence::Alive
+    };
     if let Some(exp) = acc.cookie_expires_at_ms {
-      if exp <= now || exp.saturating_sub(now) <= 24 * 3600 * 1000 {
+      if exp <= now && web_alive_fresh {
+        self.clear_account_health_alert(key, "cookie_expiring");
+      } else if exp <= now || exp.saturating_sub(now) <= 24 * 3600 * 1000 {
         let msg = if exp <= now {
           "Cookie kedaluwarsa, segera segarkan atau login ulang"
         } else {
@@ -9041,20 +9063,39 @@ impl SessionManager {
         .await
     };
 
-    let fresh = {
+    let (fresh, protocol_needs_relogin) = {
       let locked = self.inner.lock().await;
-      locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id == provider_id && a.uuid == uuid)
-        .cloned()
+      (
+        locked
+          .store
+          .accounts
+          .iter()
+          .find(|a| a.provider_id == provider_id && a.uuid == uuid)
+          .cloned(),
+        locked.protocol_needs_relogin.contains(&key),
+      )
     };
     let (session_state, session_message) = match refresh_result {
       Err(err) => (
         "unknown".to_string(),
         format!("Cek sesi gagal: {err}"),
       ),
+      // v0.7.12: halaman web terbukti login tetapi jalur protokol
+      // menjawab kedaluwarsa — dilaporkan apa adanya, bukan
+      // "Sesi kedaluwarsa" (video Vivi), dan akun tetap di daftar.
+      Ok(_)
+        if protocol_needs_relogin
+          && fresh
+            .as_ref()
+            .is_some_and(|a| a.auth_state == AuthState::Authenticated) =>
+      {
+        (
+          crate::session_status::SessionDecision::WebAliveProtocolExpired
+            .health_state()
+            .to_string(),
+          "Sesi web hidup — jalur protokol perlu login ulang. Halaman chat tetap bisa dipakai; login ulang hanya untuk memulihkan jalur protokol (grup/obrolan ringan).".to_string(),
+        )
+      }
       Ok(_) => match fresh.as_ref().map(|a| &a.auth_state) {
         Some(AuthState::Authenticated) => (
           "alive".to_string(),
@@ -9627,6 +9668,11 @@ impl SessionManager {
     let win_cold_summary = self
       .write_imported_cookies_to_store(app, &key, &url, &proxy_raw, &profile_dir, &specs)
       .await?;
+    // v0.7.12: cookie yang diimpor manual adalah yang terbaru;
+    // cookie rotasi lama tidak boleh menimpanya lagi.
+    if let Some(app_data_dir) = profile_dir.parent().and_then(|d| d.parent()) {
+      Self::delete_rotated_cookies(app_data_dir, &key.uuid);
+    }
 
     #[cfg(desktop)]
     {
@@ -9797,6 +9843,9 @@ impl SessionManager {
       }
       locked.account_page_errors.remove(&key);
       locked.cookie_identity_hints.remove(&key);
+      locked.web_session_evidence.remove(&key);
+      locked.protocol_needs_relogin.remove(&key);
+      Self::delete_rotated_cookies(&locked.app_data_dir.clone(), &uuid);
       if locked.cue_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
         locked.cue_browser_waiting_uuid = None;
       }
@@ -11231,17 +11280,20 @@ impl SessionManager {
         .and_then(|c| c.thread_url.clone());
       (proxy, thread)
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
+    let cookie_header = self.read_protocol_cookie_header_for_key(app, &key).await.unwrap_or_default();
     if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
       return;
     }
-    match crate::protocol_cue::fetch_session_messages(
+    let outcome = crate::protocol_cue::fetch_session_messages(
       proxy_url.as_ref(),
       &cookie_header,
       bound_thread_url.as_deref(),
     )
-    .await
-    {
+    .await;
+    self
+      .persist_captured_rotated_cookies(app, &key, &cookie_header)
+      .await;
+    match outcome {
       crate::protocol_client::ProtocolOutcome::Ok((_, thread_url, msgs, latest_id)) => {
         self
           .merge_cue_remote_messages(
@@ -11324,7 +11376,7 @@ impl SessionManager {
           )
         };
 
-        let cookie_header = mgr.read_cue_cookie_header_for_key(&app_h, &key).await.unwrap_or_default();
+        let cookie_header = mgr.read_protocol_cookie_header_for_key(&app_h, &key).await.unwrap_or_default();
         if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
           break;
         }
@@ -11427,7 +11479,7 @@ impl SessionManager {
         .ok_or_else(|| "Tidak menemukan akun Cue yang sesuai".to_string())?;
       Self::resolve_account_effective_proxy(&locked.store, acc)?
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
+    let cookie_header = self.read_protocol_cookie_header_for_key(app, &key).await.unwrap_or_default();
     if cookie_header.trim().is_empty()
       || crate::protocol_cue::extract_cue_token(&cookie_header).is_none()
     {
@@ -11435,7 +11487,12 @@ impl SessionManager {
       return Ok(self.get_snapshot().await);
     }
 
-    match crate::protocol_cue::check_session(proxy_url.as_ref(), &cookie_header).await {
+    let outcome =
+      crate::protocol_cue::check_session(proxy_url.as_ref(), &cookie_header).await;
+    self
+      .persist_captured_rotated_cookies(app, &key, &cookie_header)
+      .await;
+    match outcome {
       crate::protocol_client::ProtocolOutcome::Ok(identity) => {
         let resolved_id = identity.email.or(identity.name);
         let _ = self
@@ -11605,8 +11662,13 @@ impl SessionManager {
         .ok_or_else(|| "Tidak menemukan akun Cue yang sesuai".to_string())?;
       Self::resolve_account_effective_proxy(&locked.store, acc)?
     };
-    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
-    match crate::protocol_cue::list_cue_agents(proxy_url.as_ref(), &cookie_header).await {
+    let cookie_header = self.read_protocol_cookie_header_for_key(app, &key).await.unwrap_or_default();
+    let outcome =
+      crate::protocol_cue::list_cue_agents(proxy_url.as_ref(), &cookie_header).await;
+    self
+      .persist_captured_rotated_cookies(app, &key, &cookie_header)
+      .await;
+    match outcome {
       crate::protocol_client::ProtocolOutcome::Ok(remote) => {
         self.apply_remote_cue_agents(app, &uuid, remote).await;
         let snap = {
@@ -12223,10 +12285,10 @@ impl SessionManager {
               None
             }
           } else {
-            mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await.ok()
+            mgr.read_protocol_cookie_header_for_key(&app_bg, &key_bg).await.ok()
           };
           #[cfg(not(windows))]
-          let cookie_hdr_opt = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await.ok();
+          let cookie_hdr_opt = mgr.read_protocol_cookie_header_for_key(&app_bg, &key_bg).await.ok();
 
           if let Some(hdr) = cookie_hdr_opt {
             if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
@@ -12317,7 +12379,7 @@ impl SessionManager {
           if !still_active {
             break;
           }
-          if let Ok(hdr) = mgr.read_xiaodou_cookie_header_for_key(&app_bg, &key_bg).await {
+          if let Ok(hdr) = mgr.read_protocol_cookie_header_for_key(&app_bg, &key_bg).await {
             if crate::protocol_xiaodou::extract_xiaodou_session(&hdr).is_some() {
               let _ = crate::platform::mobile::close_active_session(&app_bg, expected_seq).await;
               tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -12834,7 +12896,276 @@ impl SessionManager {
             && acc.lightweight_chat)))
   }
 
+  // --- v0.7.12: cookie rotasi jalur protokol ---
+  // Set-Cookie dari respons protokol dulu dibuang, sehingga cookie
+  // sesi yang dirotasi server tidak pernah sampai ke profil WebView
+  // dan jalur protokol berikutnya memakai cookie basi. Sekarang
+  // cookie rotasi: (1) disimpan di berkas tersendiri per akun di
+  // folder data aplikasi (bukan di store akun/snapshot/backup/sync,
+  // supaya nilainya tidak bocor ke UI), (2) dipasang ke profil
+  // WebView lewat mekanisme tulis cookie yang sudah ada, hanya bila
+  // lebih baru dari login manual dan nilai WebView belum berubah
+  // sejak permintaan protokol dikirim, (3) ditimpakan ke header
+  // protokol berikutnya. Nilai cookie tidak dicatat ke log/UI/
+  // notifikasi.
+
+  fn rotated_cookie_file(app_data_dir: &Path, uuid: &str) -> PathBuf {
+    app_data_dir
+      .join("protocol-cookies")
+      .join(format!("{uuid}.json"))
+  }
+
+  fn load_rotated_cookies(
+    app_data_dir: &Path,
+    uuid: &str,
+  ) -> Vec<crate::session_status::RotatedCookie> {
+    let Ok(raw) = std::fs::read_to_string(Self::rotated_cookie_file(app_data_dir, uuid))
+    else {
+      return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+  }
+
+  fn save_rotated_cookies(
+    app_data_dir: &Path,
+    uuid: &str,
+    cookies: &[crate::session_status::RotatedCookie],
+  ) {
+    let path = Self::rotated_cookie_file(app_data_dir, uuid);
+    if cookies.is_empty() {
+      let _ = std::fs::remove_file(&path);
+      return;
+    }
+    let Some(dir) = path.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+      return;
+    }
+    let Ok(raw) = serde_json::to_string(cookies) else {
+      return;
+    };
+    let tmp = dir.join(format!("{uuid}.json.tmp"));
+    if std::fs::write(&tmp, raw).is_err() {
+      return;
+    }
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    let _ = std::fs::rename(&tmp, &path);
+  }
+
+  fn delete_rotated_cookies(app_data_dir: &Path, uuid: &str) {
+    let _ = std::fs::remove_file(Self::rotated_cookie_file(app_data_dir, uuid));
+  }
+
+  /// Ambil Set-Cookie yang tertangkap untuk header yang dikirim,
+  /// simpan, lalu pasang yang lolos keputusan tulis ke profil
+  /// WebView. Kegagalan pasang tidak menggagalkan operasi utama:
+  /// cookie tetap tersimpan dan dipakai jalur protokol berikutnya.
+  async fn persist_captured_rotated_cookies(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    sent_cookie_header: &str,
+  ) {
+    let captured =
+      crate::protocol_client::drain_rotated_cookies(sent_cookie_header);
+    if captured.is_empty() {
+      return;
+    }
+    let (app_data_dir, manual_login_at_ms, proxy_raw) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid);
+      (
+        locked.app_data_dir.clone(),
+        acc.map(|a| a.auth_updated_at_ms).unwrap_or(0),
+        acc.map(|a| Self::effective_proxy_raw(&locked.store, a))
+          .unwrap_or_default(),
+      )
+    };
+    let now = now_ms();
+    let existing = Self::load_rotated_cookies(&app_data_dir, &key.uuid);
+    let mut merged = crate::session_status::merge_rotated_cookies(
+      existing,
+      captured.clone(),
+      now,
+    );
+    // Cookie rotasi yang lebih lama dari login manual terakhir tidak
+    // disimpan lagi, supaya tidak pernah menimpa cookie manual.
+    merged.retain(|c| {
+      !matches!(
+        crate::session_status::cookie_write_decision(c, None, manual_login_at_ms, now),
+        crate::session_status::CookieWriteDecision::SkipManualNewer
+          | crate::session_status::CookieWriteDecision::SkipExpired
+      )
+    });
+    Self::save_rotated_cookies(&app_data_dir, &key.uuid, &merged);
+
+    // Nilai cookie saat ini di profil/WebView untuk banding-tukar.
+    let Some(spec) = resolve_provider(&key.provider_id) else {
+      return;
+    };
+    let current_specs: Vec<platform::ImportedCookieSpec> = {
+      #[cfg(target_os = "macos")]
+      {
+        match Uuid::parse_str(&key.uuid) {
+          Ok(parsed) => platform::read_macos_cookie_specs_for_hosts(
+            app,
+            parsed,
+            spec.allowed_hosts.clone(),
+          )
+          .await
+          .unwrap_or_default(),
+          Err(_) => Vec::new(),
+        }
+      }
+      #[cfg(windows)]
+      {
+        let urls = Self::collect_provider_cookie_urls(&spec);
+        self
+          .read_windows_cookie_specs_for_hosts(app, key, spec.allowed_hosts.clone(), urls)
+          .await
+          .unwrap_or_default()
+      }
+      #[cfg(mobile)]
+      {
+        let urls = Self::collect_provider_cookie_urls(&spec)
+          .into_iter()
+          .map(|u| u.to_string())
+          .collect::<Vec<_>>();
+        platform::mobile::export_profile_cookies(
+          app,
+          &key.uuid,
+          spec.allowed_hosts.clone(),
+          urls,
+        )
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| platform::ImportedCookieSpec {
+          name: c.name,
+          value: c.value,
+          domain: c.domain,
+          path: c.path,
+          secure: c.secure,
+          http_only: c.http_only,
+          same_site: c.same_site,
+          max_age_secs: c.max_age_secs,
+        })
+        .collect()
+      }
+      #[cfg(not(any(target_os = "macos", windows, mobile)))]
+      {
+        // Desktop non-Windows/macOS: tidak ada API baca cookie
+        // profil yang sudah ada; keputusan tulis hanya memakai
+        // penjaga waktu login manual. Cookie tetap tersimpan dan
+        // ditimpakan ke header protokol berikutnya.
+        Vec::new()
+      }
+    };
+    let to_apply: Vec<platform::ImportedCookieSpec> = captured
+      .iter()
+      .filter(|rotated| {
+        let current = current_specs.iter().find(|c| {
+          c.name == rotated.spec.name
+            && c.domain
+              .trim_start_matches('.')
+              .eq_ignore_ascii_case(rotated.spec.domain.trim_start_matches('.'))
+            && c.path == rotated.spec.path
+        });
+        crate::session_status::cookie_write_decision(
+          rotated,
+          current.map(|c| c.value.as_str()),
+          manual_login_at_ms,
+          now,
+        ) == crate::session_status::CookieWriteDecision::Apply
+      })
+      .map(|rotated| rotated.spec.clone())
+      .collect();
+    if to_apply.is_empty() {
+      return;
+    }
+    let Ok(entry_url) = Url::parse(&spec.info.entry_url) else {
+      return;
+    };
+    let profile_dir = app_data_dir.join("profiles").join(&key.uuid);
+    let _ = self
+      .write_imported_cookies_to_store(
+        app,
+        key,
+        &entry_url,
+        &proxy_raw,
+        &profile_dir,
+        &to_apply,
+      )
+      .await;
+  }
+
+  /// v0.7.12: header cookie protokol = cookie profil WebView ditimpa
+  /// cookie rotasi tersimpan yang lebih baru (hasil Set-Cookie jalur
+  /// protokol sebelumnya), dengan penjaga login manual lebih baru.
+  /// Nilai cookie tidak pernah dicatat ke log/UI.
   async fn read_protocol_cookie_header_for_key(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+  ) -> Result<String, String> {
+    let header = self
+      .read_protocol_cookie_header_raw_for_key(app, key)
+      .await?;
+    // Cookie rotasi yang tertangkap operasi protokol sebelumnya
+    // (mis. giliran grup/obrolan langsung yang tidak melewati
+    // penyegaran status) disimpan+dipasang sekarang, sebelum header
+    // berikutnya disusun. Kosong = langsung kembali, tanpa biaya.
+    self
+      .persist_captured_rotated_cookies(app, key, &header)
+      .await;
+    let (app_data_dir, manual_login_at_ms) = {
+      let locked = self.inner.lock().await;
+      (
+        locked.app_data_dir.clone(),
+        locked
+          .store
+          .accounts
+          .iter()
+          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+          .map(|a| a.auth_updated_at_ms)
+          .unwrap_or(0),
+      )
+    };
+    let rotated = Self::load_rotated_cookies(&app_data_dir, &key.uuid);
+    if rotated.is_empty() {
+      return Ok(header);
+    }
+    let overlaid = crate::session_status::overlay_rotated_cookies(
+      &header,
+      &rotated,
+      manual_login_at_ms,
+      now_ms(),
+    );
+    if overlaid != header {
+      // Operasi sebelumnya mungkin mengirim header hasil overlay;
+      // tangkapannya dikunci hash header itu.
+      self
+        .persist_captured_rotated_cookies(app, key, &overlaid)
+        .await;
+      let rotated = Self::load_rotated_cookies(&app_data_dir, &key.uuid);
+      return Ok(crate::session_status::overlay_rotated_cookies(
+        &header,
+        &rotated,
+        manual_login_at_ms,
+        now_ms(),
+      ));
+    }
+    Ok(overlaid)
+  }
+
+  async fn read_protocol_cookie_header_raw_for_key(
     &self,
     app: &AppHandle,
     key: &AccountKey,
@@ -12988,7 +13319,12 @@ impl SessionManager {
       .unwrap_or_default();
 
     if key.provider_id.is_hark() {
-      match crate::protocol_hark::fetch_account_status(proxy_url.as_ref(), &cookie_header).await {
+      let outcome =
+        crate::protocol_hark::fetch_account_status(proxy_url.as_ref(), &cookie_header).await;
+      self
+        .persist_captured_rotated_cookies(app, &key, &cookie_header)
+        .await;
+      match outcome {
         crate::protocol_client::ProtocolOutcome::Ok(st) => {
           let resolved_id = st.email.or(st.name);
           let _ = self
@@ -13016,10 +13352,18 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          let decision = self.apply_logged_out_state(app, key, 0).await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
-            locked.notice = Some(msg);
+            locked.notice = Some(
+              if decision
+                == crate::session_status::SessionDecision::WebAliveProtocolExpired
+              {
+                "Sesi web hidup — jalur protokol perlu login ulang".to_string()
+              } else {
+                msg
+              },
+            );
           }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
@@ -13039,7 +13383,12 @@ impl SessionManager {
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
     } else if key.provider_id.is_muse() {
-      match crate::protocol_muse::fetch_account_status(proxy_url.as_ref(), &cookie_header).await {
+      let outcome =
+        crate::protocol_muse::fetch_account_status(proxy_url.as_ref(), &cookie_header).await;
+      self
+        .persist_captured_rotated_cookies(app, &key, &cookie_header)
+        .await;
+      match outcome {
         crate::protocol_client::ProtocolOutcome::Ok(st) => {
           let _ = self
             .apply_detected_metadata(
@@ -13066,10 +13415,18 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          let decision = self.apply_logged_out_state(app, key, 0).await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
-            locked.notice = Some(msg);
+            locked.notice = Some(
+              if decision
+                == crate::session_status::SessionDecision::WebAliveProtocolExpired
+              {
+                "Sesi web hidup — jalur protokol perlu login ulang".to_string()
+              } else {
+                msg
+              },
+            );
           }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
@@ -13089,7 +13446,12 @@ impl SessionManager {
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
     } else if key.provider_id.is_xiaodou() {
-      match crate::protocol_xiaodou::fetch_account_status(proxy_url.as_ref(), &cookie_header).await {
+      let outcome =
+        crate::protocol_xiaodou::fetch_account_status(proxy_url.as_ref(), &cookie_header).await;
+      self
+        .persist_captured_rotated_cookies(app, &key, &cookie_header)
+        .await;
+      match outcome {
         crate::protocol_client::ProtocolOutcome::Ok(st) => {
           let resolved_id = st.name.or(st.mobile);
           let _ = self
@@ -13117,10 +13479,18 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          let decision = self.apply_logged_out_state(app, key, 0).await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
-            locked.notice = Some(msg);
+            locked.notice = Some(
+              if decision
+                == crate::session_status::SessionDecision::WebAliveProtocolExpired
+              {
+                "Sesi web hidup — jalur protokol perlu login ulang".to_string()
+              } else {
+                msg
+              },
+            );
           }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
@@ -13140,13 +13510,16 @@ impl SessionManager {
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
     } else if key.provider_id.is_dot() {
-      match crate::protocol_dot::resolve_session_info(
+      let outcome = crate::protocol_dot::resolve_session_info(
         &profile_dir,
         proxy_url.as_ref(),
         &cookie_header,
       )
-      .await
-      {
+      .await;
+      self
+        .persist_captured_rotated_cookies(app, &key, &cookie_header)
+        .await;
+      match outcome {
         crate::protocol_client::ProtocolOutcome::Ok(st) => {
           let (dot_avatar, dot_quota) = tokio::join!(
             crate::protocol_dot::fetch_dot_avatar_data_url(
@@ -13182,10 +13555,18 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
+          let decision = self.apply_logged_out_state(app, key, 0).await;
           let mut locked = self.inner.lock().await;
           if emit_notice {
-            locked.notice = Some(msg);
+            locked.notice = Some(
+              if decision
+                == crate::session_status::SessionDecision::WebAliveProtocolExpired
+              {
+                "Sesi web hidup — jalur protokol perlu login ulang".to_string()
+              } else {
+                msg
+              },
+            );
           }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
@@ -16938,11 +17319,37 @@ impl SessionManager {
     }
   }
 
+  /// Segarkan halaman akun (perilaku bawaan, pemanggil internal).
   pub async fn reload_account(
     self: &Arc<Self>,
     app: &AppHandle,
     raw_provider: &str,
     raw_uuid: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    self
+      .reload_account_mode(app, raw_provider, raw_uuid, false)
+      .await
+  }
+
+  /// v0.7.12: dua arti yang dulu dicampur jadi satu.
+  /// - force=false ("Segarkan halaman"): reload sungguhan pada
+  ///   WebView yang sama (location.reload), tanpa menutup/membuat
+  ///   ulang, halaman chat dan sesi dipertahankan. Dulu tombol ini
+  ///   menutup WebView lalu membuka sesi baru dari awal, sehingga
+  ///   muncul "Memuat <akun>" lama dan bisa jatuh ke halaman login
+  ///   (video Vivi).
+  /// - force=true ("Muat ulang paksa (bila halaman macet)"): jalan
+  ///   pemulihan lama — tutup WebView, buat ulang bila akun aktif.
+  /// Mode Obrolan ringan / Cue terautentikasi tetap hanya menyegarkan
+  /// status protokol di kedua mode. Di HP halaman akun native sudah
+  /// punya tombol Muat ulang sendiri (webView.reload() di aktivitas
+  /// native), jadi jalur non-desktop tidak diubah.
+  pub async fn reload_account_mode(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    force: bool,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
@@ -16953,6 +17360,81 @@ impl SessionManager {
 
     #[cfg(desktop)]
     {
+      // Segarkan biasa pada WebView yang masih hidup: reload di
+      // tempat, jangan sentuh slot aktif/urutan navigasi.
+      if !force {
+        enum SoftReload {
+          Done,
+          RefreshCue,
+          RefreshLightweight,
+          FallThrough,
+        }
+        let action = {
+          let mut locked = self.inner.lock().await;
+          let Some(acc) = locked
+            .store
+            .accounts
+            .iter()
+            .find(|a| a.provider_id == provider_id && a.uuid == uuid)
+            .cloned()
+          else {
+            return Err("Tidak menemukan catatan akun yang sesuai".to_string());
+          };
+          let spec = resolve_provider(&provider_id)
+            .ok_or_else(|| "Tidak menemukan konfigurasi layanan yang sesuai".to_string())?;
+          if !spec.info.enabled {
+            return Err("Layanan ini belum membuka penyematan dalam aplikasi".to_string());
+          }
+          if acc.provider_id.is_cue() && acc.auth_state == AuthState::Authenticated {
+            SoftReload::RefreshCue
+          } else if Self::uses_native_direct_stage(&acc) {
+            SoftReload::RefreshLightweight
+          } else if let Some(entry) = locked.warm_pool.get_mut(&key) {
+            locked.account_page_errors.remove(&key);
+            locked.prewarm_failed.remove(&key);
+            entry.last_used_ms = now_ms();
+            let label = entry.webview_label.clone();
+            let probe_notify = entry.probe_notify.clone();
+            match app.get_webview(&label) {
+              Some(wv) => {
+                // Reload sungguhan halaman saat ini di WebView yang
+                // sama; cookie/sesi profil yang sama tetap dipakai.
+                let _ = wv.eval("window.location.reload()");
+                probe_notify.notify_one();
+                SoftReload::Done
+              }
+              // Entri tercatat tetapi WebView sudah hilang: jatuh ke
+              // jalur buat-ulang di bawah supaya halaman benar-benar
+              // dimuat lagi, bukan diam-diam tidak terjadi apa-apa.
+              None => SoftReload::FallThrough,
+            }
+          } else if locked
+            .active_slot
+            .as_ref()
+            .is_some_and(|slot| slot.account_key == key)
+          {
+            // Akun aktif tetapi tidak ada WebView hidup: buat ulang.
+            SoftReload::FallThrough
+          } else {
+            // Akun tidak terbuka: tidak ada halaman untuk disegarkan;
+            // pembukaan berikutnya memuat halaman segar dari profil.
+            SoftReload::Done
+          }
+        };
+        match action {
+          SoftReload::Done => return Ok(self.get_snapshot().await),
+          SoftReload::RefreshCue => {
+            return self.refresh_cue_account_status(app, &uuid).await;
+          }
+          SoftReload::RefreshLightweight => {
+            return self
+              .refresh_lightweight_account_status(app, key, true)
+              .await;
+          }
+          SoftReload::FallThrough => {}
+        }
+      }
+
       let next_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
       let action = {
         let mut locked = self.inner.lock().await;
@@ -17014,6 +17496,7 @@ impl SessionManager {
 
     #[cfg(not(desktop))]
     {
+      let _ = force;
       let locked = self.inner.lock().await;
       let Some(acc) = locked
         .store
@@ -17085,6 +17568,9 @@ impl SessionManager {
       locked.store.accounts[idx].cookie_session_only = false;
       locked.account_page_errors.remove(&key);
       locked.cookie_identity_hints.remove(&key);
+      locked.web_session_evidence.remove(&key);
+      locked.protocol_needs_relogin.remove(&key);
+      Self::delete_rotated_cookies(&locked.app_data_dir.clone(), &uuid);
       if locked.cue_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
         locked.cue_browser_waiting_uuid = None;
       }
@@ -18442,6 +18928,8 @@ impl SessionManager {
         .recent_synced_cookie_keys
         .retain(|_, ts| sync_mark_ts.saturating_sub(*ts) <= 60_000);
       for key in &refreshed_keys {
+        // Cookie hasil sinkronisasi adalah yang terbaru.
+        Self::delete_rotated_cookies(&locked.app_data_dir.clone(), &key.uuid);
         locked.account_page_errors.remove(key);
         locked
           .recent_synced_cookie_keys
@@ -20184,7 +20672,7 @@ impl SessionManager {
     }
     if needs_cue_probe {
       let cookie_header = self
-        .read_cue_cookie_header_for_key(app, &key)
+        .read_protocol_cookie_header_for_key(app, &key)
         .await
         .unwrap_or_default();
       if crate::protocol_cue::extract_cue_token(&cookie_header).is_some() {
@@ -23716,17 +24204,99 @@ impl SessionManager {
     Some(Self::snapshot_from_locked(locked))
   }
 
+  /// v0.7.12: satu pintu penetapan kedaluwarsa dengan penyelarasan
+  /// dua sumber bukti (session_status::decide_session_status).
+  /// view_instance_id > 0 berarti probe halaman WebView sendiri yang
+  /// membuktikan kedaluwarsa. view_instance_id == 0 berarti jalur
+  /// protokol yang menjawab NeedsAuth: bila halaman web terbukti
+  /// masih login (probe segar, atau probe langsung ke WebView yang
+  /// masih hidup di desktop), akun TIDAK ditetapkan logged_out dan
+  /// tidak ada notifikasi kedaluwarsa — keadaannya dicatat sebagai
+  /// "sesi web hidup, jalur protokol perlu login ulang".
   async fn apply_logged_out_state(
     &self,
     app: &AppHandle,
     key: AccountKey,
     view_instance_id: u64,
-  ) {
+  ) -> crate::session_status::SessionDecision {
+    use crate::session_status::{
+      decide_session_status, fresh_web_evidence, SessionDecision, SessionEvidence,
+    };
+    if view_instance_id == 0 {
+      // Probe langsung halaman yang masih hidup (desktop) supaya
+      // keputusan memakai bukti terbaru, bukan bukti watcher lama.
+      #[cfg(desktop)]
+      {
+        let label = {
+          let locked = self.inner.lock().await;
+          locked
+            .warm_pool
+            .get(&key)
+            .map(|entry| entry.webview_label.clone())
+        };
+        if let Some(label) = label {
+          if let Some(wv) = app.get_webview(&label) {
+            if let Some(probe) = Self::eval_identity_probe(&wv).await {
+              if probe.is_auth || probe.logged_out {
+                let mut locked = self.inner.lock().await;
+                locked
+                  .web_session_evidence
+                  .insert(key.clone(), (probe.is_auth, now_ms()));
+              }
+            }
+          }
+        }
+      }
+      let decision = {
+        let locked = self.inner.lock().await;
+        let web = fresh_web_evidence(
+          locked.web_session_evidence.get(&key).copied(),
+          now_ms(),
+        );
+        decide_session_status(web, SessionEvidence::Expired)
+      };
+      if decision == SessionDecision::WebAliveProtocolExpired {
+        let snap_opt = {
+          let mut locked = self.inner.lock().await;
+          locked.protocol_needs_relogin.insert(key.clone());
+          // Halaman terbukti login: status akun tetap/dikembalikan
+          // authenticated, kuota dan data akun tidak disentuh.
+          let mut changed = false;
+          if let Some(target) = locked
+            .store
+            .accounts
+            .iter_mut()
+            .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+          {
+            if target.auth_state != AuthState::Authenticated {
+              target.auth_state = AuthState::Authenticated;
+              changed = true;
+            }
+          }
+          if changed {
+            let _ = save_store_atomic(&locked.store_path, &locked.store);
+          }
+          Some(Self::snapshot_from_locked(&locked))
+        };
+        self.clear_account_health_alert(&key, "logged_out");
+        if let Some(snap) = snap_opt {
+          self.emit_snapshot(app, &snap);
+        }
+        return decision;
+      }
+    } else {
+      let mut locked = self.inner.lock().await;
+      locked
+        .web_session_evidence
+        .insert(key.clone(), (false, now_ms()));
+      locked.protocol_needs_relogin.remove(&key);
+    }
     if key.provider_id.is_cue() {
       self.stop_cue_realtime_listener(&key.uuid);
     }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
+      locked.protocol_needs_relogin.remove(&key);
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
     };
 
@@ -23734,6 +24304,7 @@ impl SessionManager {
       self.emit_snapshot(app, &snap);
       self.check_and_alert_account_health(app, &key).await;
     }
+    SessionDecision::Expired
   }
 
   #[cfg(desktop)]
@@ -23877,6 +24448,17 @@ impl SessionManager {
   ) -> (Option<ManagerSnapshot>, bool, bool, Option<String>, bool) {
     if !Self::is_view_instance_valid(locked, key, view_instance_id) {
       return (None, false, false, None, false);
+    }
+
+    // v0.7.12: catat sumber bukti status sesi. view_instance_id > 0 =
+    // probe halaman WebView membuktikan login; 0 = jalur protokol
+    // berhasil, jadi tanda "protokol perlu login ulang" dibersihkan.
+    if view_instance_id > 0 {
+      locked
+        .web_session_evidence
+        .insert(key.clone(), (true, now_ms()));
+    } else {
+      locked.protocol_needs_relogin.remove(key);
     }
 
     let cleared_err = locked.account_page_errors.remove(key).is_some();
@@ -28783,7 +29365,7 @@ impl SessionManager {
           uuid: uuid.clone(),
         };
         let cookie_all = self
-          .read_xiaodou_cookie_header_for_key(app, &key_xd)
+          .read_protocol_cookie_header_for_key(app, &key_xd)
           .await
           .unwrap_or(cookie_header);
         let st = crate::protocol_xiaodou::fetch_account_status(proxy.as_ref(), &cookie_all).await;

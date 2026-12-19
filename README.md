@@ -9,7 +9,7 @@
 Pindah akun sekali ketuk, jalankan banyak AI dalam satu grup,
 dan atur jalur koneksi tiap akun sampai ke VPN-nya sendiri.
 
-![Versi](https://img.shields.io/badge/versi-v0.7.10--ID-12b76a?style=for-the-badge)
+![Versi](https://img.shields.io/badge/versi-v0.7.12--ID-12b76a?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Android%20%C2%B7%20iOS%20%C2%B7%20Windows%20%C2%B7%20macOS-2563eb?style=for-the-badge)
 ![Bahasa](https://img.shields.io/badge/antarmuka-Bahasa%20Indonesia-f59e0b?style=for-the-badge)
 ![Lisensi](https://img.shields.io/badge/lisensi-Apache--2.0-6b7280?style=for-the-badge)
@@ -23,12 +23,13 @@ dan atur jalur koneksi tiap akun sampai ke VPN-nya sendiri.
 | Fitur | Kegunaan |
 | --- | --- |
 | 👥 **Multi akun terisolasi** | Tiap akun AI punya sesi sendiri, tidak saling tercampur |
+| 🔄 **Segarkan halaman sungguhan** | Reload di WebView yang sama, chat & sesi dipertahankan; **Muat ulang paksa** terpisah hanya bila halaman macet |
 | 💬 **Grup Multi AI** | Mode **Paralel · Relai · Tinjauan · Komandan**, sebut anggota dengan `@nama` |
 | 🌐 **Mode koneksi per akun** | 🌐 Langsung · 🧦 Proxy · 🔀 Proxy Pool · 🛡️ WireGuard (VPN) |
 | 🚫 **Kill switch Wajib VPN/Proxy** | Aplikasi menolak berfungsi tanpa VPN/WireGuard/proxy |
 | 🖥️ **Kontrol Desktop** | AI di grup melihat layar dan bertindak, dengan persetujuanmu per aksi |
 | 🔐 **Kunci aplikasi (PIN)** | Layar kunci sebelum isi terlihat, kunci otomatis, 5× salah jeda 30 detik |
-| 🩺 **Cek kesehatan + IP kartu** | Sesi, kuota, jalur, dan IP keluar tampil di kartu akun, tanpa membakar kuota |
+| 🩺 **Cek kesehatan + IP kartu** | Sesi, kuota, jalur, dan IP keluar tampil di kartu akun, tanpa membakar kuota; akun kedaluwarsa tetap tampil dengan tombol Login ulang, tidak hilang dari daftar |
 | 🖼️ **Galeri media grup** | Semua gambar & video grup dalam satu grid, unduh dan bagikan sekali tap |
 | 📝 **Draft per grup** | Ketikan tersimpan otomatis, bertahan setelah aplikasi ditutup |
 | ⚡ **Templat prompt sekali-tap** | Simpan spec favorit, variabelnya ditanyakan saat disisipkan |
@@ -183,7 +184,7 @@ Detail perubahan tiap versi ada di `CATATAN-PERUBAHAN-ID.md`.
 
 <div align="center">
 
-**DL Akun Manager v0.7.10-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
+**DL Akun Manager v0.7.12-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
 
 📄 Lisensi [Apache-2.0](LICENSE)
 

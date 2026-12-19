@@ -11676,13 +11676,10 @@ body.wx-col-resizing * {
 .dl-chat-switch-wrap {
   position: relative;
 }
-/* v0.6.3-ID: lapisan penutup layar saat popover terbuka — ketuk di luar menutup popover. */
-.dl-chat-switch-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 59;
-  background: transparent;
-}
+/* v0.7.11-ID: backdrop sepenuh layar dihapus — lapisan transparan itu
+   menelan klik pertama ke tombol lain (Aksi cepat panel Detail terasa
+   mati selama popover Ganti Akun terbuka). Klik di luar kini ditangani
+   listener capture di main.ts yang hanya menutup popover. */
 .dl-chat-switch-popover {
   position: absolute;
   top: calc(100% + 6px);

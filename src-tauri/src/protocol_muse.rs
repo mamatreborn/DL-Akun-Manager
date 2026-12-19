@@ -154,6 +154,7 @@ pub async fn auth_check(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Permintaan autentikasi Muse gagal: {e}")),
   };
+  crate::protocol_client::capture_set_cookies(resp.headers(), "muse.ai", cookie_header);
   let status = resp.status().as_u16();
   let body_text = resp.text().await.unwrap_or_default();
   if status == 401 || status == 403 {
@@ -475,6 +476,7 @@ async fn post_muse_sub_action(
     .send()
     .await
     .ok()?;
+  crate::protocol_client::capture_set_cookies(resp.headers(), "muse.ai", cookie_header);
   if !resp.status().is_success() {
     return None;
   }
@@ -544,7 +546,10 @@ async fn post_muse_json_with_retry(
     .send()
     .await
   {
-    Ok(resp) => Ok(resp),
+    Ok(resp) => {
+      crate::protocol_client::capture_set_cookies(resp.headers(), "muse.ai", cookie_header);
+      Ok(resp)
+    }
     Err(first_err) => {
       evict_protocol_http_client(proxy_url);
       tokio::time::sleep(Duration::from_millis(250)).await;
@@ -552,14 +557,16 @@ async fn post_muse_json_with_retry(
         Ok(c) => c,
         Err(_) => return Err(format_reqwest_error(&first_err)),
       };
-      retry_client
+      let resp = retry_client
         .post(url)
         .headers(muse_headers(cookie_header))
         .timeout(Duration::from_secs(timeout_secs))
         .json(body)
         .send()
         .await
-        .map_err(|retry_err| format_reqwest_error(&retry_err))
+        .map_err(|retry_err| format_reqwest_error(&retry_err))?;
+      crate::protocol_client::capture_set_cookies(resp.headers(), "muse.ai", cookie_header);
+      Ok(resp)
     }
   }
 }

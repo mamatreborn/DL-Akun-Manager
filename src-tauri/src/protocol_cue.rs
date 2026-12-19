@@ -285,6 +285,15 @@ async fn cue_rpc_post(
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Permintaan RPC Cue gagal: {e}")),
   };
 
+  crate::protocol_client::capture_set_cookies(
+    resp.headers(),
+    url::Url::parse(&url)
+      .ok()
+      .and_then(|u| u.host_str().map(str::to_string))
+      .as_deref()
+      .unwrap_or(""),
+    cookie_header,
+  );
   let status = resp.status();
   let text = resp.text().await.unwrap_or_default();
   if status.as_u16() == 401 || status.as_u16() == 403 {

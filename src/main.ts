@@ -31,6 +31,15 @@ import {
   checkWireguardImportFileSize,
   decodeWireguardImportBytes,
 } from "./wireguardImport";
+import {
+  accountNeedsRelogin,
+  accountVisibleWithLabelFilter,
+  dlAccountVisibleInList,
+  healthSessionTone,
+  normalizeHealthSessionState,
+  type AccountHealthSessionState,
+  type DlAccountFilter,
+} from "./sessionStatus";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -236,7 +245,9 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 // probe jalur efektif + refresh status protokol ringan, tanpa mengirim
 // pesan chat. Akun diuji maks 3 bersamaan agar tidak membanjiri server.
 type AccountHealthRouteKind = "direct" | "proxy" | "pool" | "wireguard";
-type AccountHealthSessionState = "alive" | "expired" | "unknown";
+// v0.7.12: tipe + aturan murni di src/sessionStatus.ts (termasuk
+// "web_alive_protocol_expired": sesi web hidup, jalur protokol perlu
+// login ulang — bukan kedaluwarsa penuh).
 interface AccountHealthRecord {
   providerId: ProviderId;
   uuid: string;
@@ -293,10 +304,7 @@ function loadAccountHealthRecords(): Record<string, AccountHealthRecord> {
         routeOk: rec.routeOk === true,
         latencyMs: typeof rec.latencyMs === "number" ? rec.latencyMs : null,
         routeMessage: typeof rec.routeMessage === "string" ? rec.routeMessage : "",
-        sessionState:
-          rec.sessionState === "alive" || rec.sessionState === "expired"
-            ? rec.sessionState
-            : "unknown",
+        sessionState: normalizeHealthSessionState(rec.sessionState),
         sessionMessage: typeof rec.sessionMessage === "string" ? rec.sessionMessage : "",
         quotaPercent: typeof rec.quotaPercent === "number" ? rec.quotaPercent : null,
         quotaText: typeof rec.quotaText === "string" ? rec.quotaText : null,
@@ -341,11 +349,11 @@ function accountHealthRecordFor(acc: AccountRecord): AccountHealthRecord | null 
 type AccountHealthTone = "ok" | "warn" | "bad" | "unknown";
 
 function accountHealthTone(acc: AccountRecord, rec: AccountHealthRecord): AccountHealthTone {
-  if (rec.sessionState === "expired" || !rec.routeOk) return "bad";
+  if (healthSessionTone(rec.sessionState) === "bad" || !rec.routeOk) return "bad";
   const quotaStatus = resolveQuotaState(acc).status;
   if (quotaStatus === "low" || quotaStatus === "critical") return "warn";
   if (typeof rec.latencyMs === "number" && rec.latencyMs > ACCOUNT_HEALTH_SLOW_MS) return "warn";
-  if (rec.sessionState === "unknown") return "warn";
+  if (healthSessionTone(rec.sessionState) === "warn") return "warn";
   return "ok";
 }
 
@@ -382,6 +390,8 @@ function accountHealthRouteText(rec: AccountHealthRecord): string {
 
 function accountHealthSummaryText(_acc: AccountRecord, rec: AccountHealthRecord): string {
   if (rec.sessionState === "expired") return t("Sesi kedaluwarsa — login ulang");
+  if (rec.sessionState === "web_alive_protocol_expired")
+    return t("Sesi web hidup — jalur protokol perlu login ulang");
   if (!rec.routeOk) return t("Jalur mati — {0}", accountHealthRouteText(rec));
   const parts = [accountHealthQuotaText(rec), accountHealthRouteText(rec)];
   if (rec.sessionState === "unknown") parts.push(t("sesi tidak diketahui"));
@@ -594,7 +604,9 @@ function renderAccountHealthDetailHtml(acc: AccountRecord): string {
         ? t("Sesi masih hidup")
         : rec.sessionState === "expired"
           ? t("Sesi kedaluwarsa — login ulang")
-          : t("Sesi tidak diketahui");
+          : rec.sessionState === "web_alive_protocol_expired"
+            ? t("Sesi web hidup — jalur protokol perlu login ulang")
+            : t("Sesi tidak diketahui");
     const routeText = `${rec.routeLabel || accountHealthRouteText(rec)}${rec.routeOk ? "" : ` — ${t("tidak menjangkau server")}`}${typeof rec.latencyMs === "number" ? ` · ${rec.latencyMs}ms` : ""}`;
     bodyHtml = `
       <div class="account-health-detail-line"><span class="account-health-dot tone-${tone}"></span><strong>${escapeHtml(accountHealthSummaryText(acc, rec))}</strong></div>
@@ -1478,6 +1490,31 @@ function renderGroupGalleryModal(
 let directTopicsOpen = false;
 // DL Akun Manager v0.6.2-ID: popover Ganti Akun di header chat.
 let dlChatSwitchOpen = false;
+// v0.7.11-ID: tutup popover Ganti Akun saat klik di luar TANPA lapisan
+// backdrop sepenuh layar. Backdrop lama (fixed, inset 0, z-index 59,
+// transparan) menelan klik pertama ke mana pun — termasuk tombol
+// Aksi cepat / Cek ulang / Login ulang di panel Detail — sehingga tombol
+// terasa tidak bisa diklik selama popover terbuka (bukti foto Windows
+// 2026-12-19, mode Obrolan ringan). Listener fase capture ini hanya
+// menutup popover; klik yang sama tetap diteruskan ke tombol tujuannya.
+// Fase capture wajib: handler tombol tujuan banyak yang stopPropagation,
+// jadi listener bubble di document tidak akan pernah tercapai. Popover
+// dicabut langsung dari DOM (bukan render ulang) supaya handler tombol
+// tujuan yang tidak me-render (mis. umpan balik "Cookie disalin") tetap
+// utuh; render berikutnya tidak memunculkannya lagi karena flag mati.
+document.addEventListener(
+  "click",
+  (ev) => {
+    if (!dlChatSwitchOpen) return;
+    const target = ev.target instanceof Element ? ev.target : null;
+    if (target?.closest(".dl-chat-switch-wrap")) return;
+    dlChatSwitchOpen = false;
+    document
+      .querySelectorAll(".dl-chat-switch-popover")
+      .forEach((el) => el.remove());
+  },
+  true
+);
 let pendingScrollMessageId: string | null = null;
 let dashboardProviderFilter = "all";
 let dashboardStatusFilter: "all" | "alerts" | "available" = "all";
@@ -2909,7 +2946,7 @@ let desktopTab: DesktopTab = "chats";
 let desktopSearchQuery = "";
 
 // ---- DL Akun Manager: Bilah Pindah Cepat + filter akun + tampilan ringkas ----
-type DlAccountFilter = "all" | "ready" | "low" | "login";
+// Tipe DlAccountFilter + aturan keterlihatan: src/sessionStatus.ts.
 const DL_ACCOUNT_FILTER_KEY = "dl_akun_filter_v1";
 const DL_COMPACT_VIEW_KEY = "dl_akun_compact_v1";
 function loadDlAccountFilter(): DlAccountFilter {
@@ -2938,12 +2975,23 @@ function saveDlCompactView(): void {
   } catch {
   }
 }
+// v0.7.12: akun perlu login ulang SELALU tampil di Kontak/Pesan,
+// filter cepat apa pun yang tersimpan aktif — dulu filter "Bisa
+// Dipakai" menyembunyikannya begitu sesi kedaluwarsa (video Vivi:
+// akun hilang dari Kontak setelah cek kesehatan, hitungan jadi 0).
+function accountNeedsReloginNow(acc: AccountRecord): boolean {
+  return accountNeedsRelogin(
+    acc.authState,
+    accountHealthRecordFor(acc)?.sessionState
+  );
+}
 function dlAccountMatchesFilter(state: ManagerSnapshot, acc: AccountRecord): boolean {
-  if (dlAccountFilter === "all") return true;
   const presence = resolveAccountPresence(state, acc);
-  if (dlAccountFilter === "login") return presence.state === "offline";
-  if (dlAccountFilter === "low") return presence.state === "limited" || presence.state === "low";
-  return presence.state === "online";
+  return dlAccountVisibleInList(
+    dlAccountFilter,
+    presence.state,
+    accountNeedsReloginNow(acc)
+  );
 }
 
 // ---- v0.7.2 Fitur E: label akun 🏷️ (teks bebas + warna, dari edit akun) ----
@@ -3050,8 +3098,12 @@ function effectiveAccountLabelFilter(state: ManagerSnapshot): string {
     : "";
 }
 function accountMatchesLabelFilter(state: ManagerSnapshot, acc: AccountRecord): boolean {
-  const active = effectiveAccountLabelFilter(state);
-  return !active || (acc.label ?? "").trim().toLowerCase() === active;
+  // v0.7.12: filter label juga tidak menyembunyikan akun kedaluwarsa.
+  return accountVisibleWithLabelFilter(
+    effectiveAccountLabelFilter(state),
+    acc.label,
+    accountNeedsReloginNow(acc)
+  );
 }
 function renderAccountLabelFilterBarHtml(state: ManagerSnapshot): string {
   const labels = collectAccountLabels(state);
@@ -3320,7 +3372,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.10";
+const DL_APP_VERSION = "0.7.12";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -4141,6 +4193,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
               <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
               <span class="wx-chat-sub-ops">
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("Lepas sematan") : t("Sematkan percakapan")}" type="button">${pinned ? t("Tersemat") : t("Sematkan")}</button>
+                ${presence.state === "offline" ? `<button class="wx-pin-btn always-show" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button>` : ""}
                 <button class="wx-chat-del-btn ${presence.state === "offline" ? "always-show" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("Hapus akun ini")}" type="button">${ICON_TRASH}</button>
               </span>
             </div>
@@ -4371,6 +4424,7 @@ function renderDesktopContactsTab(
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
                                 </div>
                                 <div class="wx-row-ops row-ops">
+                                  ${presence.state === "offline" ? `<button class="wx-pin-btn always-show" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button>` : ""}
                                   <button class="wx-row-op-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("Ubah")}" type="button">${ICON_EDIT}</button>
                                   <button class="wx-row-op-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("Hapus")}" type="button">${ICON_TRASH}</button>
                                 </div>
@@ -4906,6 +4960,7 @@ function renderDesktopDetailDrawer(
               : ""
           }
           <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-reload-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Segarkan halaman akun")}</button>
+          <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-force-reload-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Muat ulang paksa (bila halaman macet)")}</button>
           <button class="wx-drawer-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-relogin-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Bersihkan sesi dan masuk ulang")}</button>
           ${
             acc.providerId === "cue"
@@ -11126,7 +11181,7 @@ function renderAccountRowHtml(
       : acc.autoAlias
         ? t("Belum masuk. Klik untuk masuk.")
         : t("Sesi berakhir. Klik untuk masuk ulang.");
-    compactSubHtml = `<div class="account-sub auth-logged-out"><span class="auth-dot-inline"></span><span class="quota-label-text">${loginHint}</span></div>`;
+    compactSubHtml = `<div class="account-sub auth-logged-out"><span class="auth-dot-inline"></span><span class="quota-label-text">${t("Masuk ulang")} · ${loginHint}</span><button class="inline-relogin-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button></div>`;
   } else if (hasPageError) {
     compactSubHtml = `<div class="account-sub auth-page-error"><span class="auth-dot-inline error"></span><span class="quota-label-text">${escapeHtml(tBackend(pageError!))}</span><button class="inline-relogin-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-relogin-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Bersihkan sesi dan masuk ulang (2)")}</button></div>`;
   } else if (!hasDetail) {
@@ -11426,7 +11481,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
               ${
                 presence.state === "offline"
-                  ? `<button class="wx-mob-del-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("Hapus akun ini")}" type="button">${ICON_TRASH}</button>`
+                  ? `<button class="wx-pin-btn always-show" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button><button class="wx-mob-del-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("Hapus akun ini")}" type="button">${ICON_TRASH}</button>`
                   : ""
               }
             </div>
@@ -12279,7 +12334,7 @@ function renderDlChatSwitchPopover(state: ManagerSnapshot): string {
             </button>`;
           })
           .join("");
-  return `<div class="dl-chat-switch-backdrop" data-dl-chat-switch-close aria-hidden="true"></div><div class="dl-chat-switch-popover" role="menu">
+  return `<div class="dl-chat-switch-popover" role="menu">
     <div class="dl-chat-switch-title">${tHtml("Pilih akun untuk beralih")}</div>
     ${items}
   </div>`;
@@ -19811,11 +19866,52 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       const uuid = btn.dataset.reloadUuid;
       if (!uuid) return;
       const targetPid = resolveElementProviderId(btn, provider.id);
+      // v0.7.12: Segarkan = reload sungguhan di WebView yang sama,
+      // halaman chat dipertahankan. Tanpa target optimistis supaya
+      // tidak muncul layar "Memuat <akun>" dan akun aktif tidak
+      // dikosongkan sesaat (perilaku lama yang terlihat di video).
+      await callCommand("reload_account", {
+        providerId: targetPid,
+        uuid,
+        force: false,
+      });
+    });
+  });
+
+  // v0.7.12: jalan pemulihan terpisah bila WebView benar-benar macet.
+  // Dua langkah sebagai konfirmasi: klik pertama mengubah label jadi
+  // peringatan, klik kedua (dalam 6 detik) menjalankan muat ulang
+  // paksa (tutup + buat ulang WebView; bisa kembali ke halaman login).
+  document.querySelectorAll<HTMLElement>("[data-force-reload-uuid]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const uuid = btn.dataset.forceReloadUuid;
+      if (!uuid) return;
+      const targetPid = resolveElementProviderId(btn, provider.id);
+      if (btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.dataset.origLabel = btn.textContent?.trim() ?? "";
+        btn.textContent = t(
+          "Klik lagi untuk muat ulang paksa — halaman dibuat ulang, bisa kembali ke login"
+        );
+        window.setTimeout(() => {
+          if (btn.dataset.armed === "1") {
+            btn.dataset.armed = "";
+            btn.textContent = btn.dataset.origLabel || t("Muat ulang paksa (bila halaman macet)");
+          }
+        }, 6000);
+        return;
+      }
+      btn.dataset.armed = "";
       const isActive =
         snapshot?.activeAccount?.providerId === targetPid &&
         snapshot?.activeAccount?.uuid === uuid;
       const optimistic = isActive ? { providerId: targetPid, uuid } : null;
-      await callCommand("reload_account", { providerId: targetPid, uuid }, optimistic);
+      await callCommand(
+        "reload_account",
+        { providerId: targetPid, uuid, force: true },
+        optimistic
+      );
     });
   });
 
@@ -20121,7 +20217,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   // v0.6.3-ID: pilihan akun di popover Ganti Akun — handler khusus, supaya
   // ketukan benar-benar memanggil openAccountSession (sebelumnya item popover
   // hanya mengandalkan binding baris umum dan gagal saat chat terbuka sebagai
-  // modal cue-auth). Tutup popover dengan klik di luar (backdrop).
+  // modal cue-auth). Tutup popover dengan klik di luar: listener capture
+  // global di dekat deklarasi dlChatSwitchOpen (v0.7.11-ID, tanpa backdrop
+  // yang menelan klik tombol lain).
   document.querySelectorAll<HTMLButtonElement>("[data-dl-chat-switch-pick]").forEach((btn) => {
     btn.addEventListener("click", async (ev) => {
       ev.stopPropagation();
@@ -20129,13 +20227,6 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       if (!uuid) return;
       const targetPid = resolveElementProviderId(btn, provider.id);
       await openAccountSession(targetPid, uuid);
-    });
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-dl-chat-switch-close]").forEach((el) => {
-    el.addEventListener("click", () => {
-      dlChatSwitchOpen = false;
-      render();
     });
   });
 

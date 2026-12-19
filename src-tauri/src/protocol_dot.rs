@@ -1935,6 +1935,7 @@ pub async fn fetch_session_info(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal meminta sesi ChatGPT: {e}")),
   };
+  crate::protocol_client::capture_set_cookies(resp.headers(), "chatgpt.com", cookie_header);
 
   let status = resp.status();
   let ctype = resp

@@ -17,6 +17,7 @@ mod providers;
 mod proxy_bridge;
 mod wireguard_bridge;
 mod session_manager;
+mod session_status;
 mod singbox_sidecar;
 mod site_adapters;
 mod storage;
@@ -1053,11 +1054,17 @@ async fn reload_account(
   webview: tauri::Webview,
   provider_id: String,
   uuid: String,
+  // v0.7.12: false/kosong = Segarkan halaman (reload di WebView yang
+  // sama); true = Muat ulang paksa (tutup + buat ulang, pemulihan
+  // bila halaman macet). Perintah yang sama, bukan perintah kedua.
+  force: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat menyegarkan akun".to_string());
   }
-  mgr.reload_account(&app, &provider_id, &uuid).await
+  mgr
+    .reload_account_mode(&app, &provider_id, &uuid, force.unwrap_or(false))
+    .await
 }
 
 #[tauri::command]

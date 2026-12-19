@@ -342,6 +342,7 @@ pub async fn fetch_account_status(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Gagal meminta sesi Hark: {e}")),
   };
+  crate::protocol_client::capture_set_cookies(sess_resp.headers(), "app.hark.com", cookie_header);
   if sess_resp.status().as_u16() == 401 || sess_resp.status().as_u16() == 403 {
     return ProtocolOutcome::NeedsAuth("Login Hark kedaluwarsa".to_string());
   }
@@ -377,6 +378,7 @@ pub async fn fetch_account_status(
     .send()
     .await
   {
+    crate::protocol_client::capture_set_cookies(bill_resp.headers(), "app.hark.com", cookie_header);
     let code = bill_resp.status().as_u16();
     if code == 401 || code == 403 {
       return ProtocolOutcome::NeedsAuth("Login Hark kedaluwarsa".to_string());
@@ -399,6 +401,7 @@ pub async fn fetch_account_status(
       .send()
       .await
     {
+      crate::protocol_client::capture_set_cookies(prof_resp.headers(), "app.hark.com", cookie_header);
       if prof_resp.status().is_success() {
         if let Ok(prof_val) = prof_resp.json::<Value>().await {
           email = prof_val

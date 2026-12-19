@@ -8,6 +8,72 @@ pub const CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) App
 
 static PROTOCOL_CLIENT_CACHE: OnceLock<Mutex<HashMap<(String, u64), reqwest::Client>>> = OnceLock::new();
 
+// v0.7.12: tangkapan Set-Cookie rotasi dari respons jalur protokol,
+// dikunci hash header Cookie yang dikirim. session_manager mengambil
+// (drain) tangkapan untuk header yang ia kirim setelah operasi
+// protokol, lalu menyimpan + memasangnya ke profil WebView dengan
+// aturan session_status::cookie_write_decision. Nilai cookie tidak
+// pernah dicatat ke log. Entri basi dibuang saat tangkapan baru masuk.
+static ROTATED_COOKIE_SINK: OnceLock<
+  Mutex<HashMap<String, Vec<crate::session_status::RotatedCookie>>>,
+> = OnceLock::new();
+const ROTATED_COOKIE_SINK_TTL_MS: u64 = 15 * 60 * 1000;
+
+/// Tangkap Set-Cookie dari satu respons protokol. `request_host`
+/// adalah host URL permintaan; domain cookie asing ditolak di parser.
+pub fn capture_set_cookies(
+  headers: &reqwest::header::HeaderMap,
+  request_host: &str,
+  sent_cookie_header: &str,
+) {
+  let now_ms = crate::storage::now_ms();
+  let mut captured = Vec::new();
+  for value in headers.get_all(reqwest::header::SET_COOKIE) {
+    let Ok(raw) = value.to_str() else { continue };
+    if let Some(cookie) = crate::session_status::parse_set_cookie(
+      raw,
+      request_host,
+      sent_cookie_header,
+      now_ms,
+    ) {
+      captured.push(cookie);
+    }
+  }
+  if captured.is_empty() {
+    return;
+  }
+  let key = crate::session_status::cookie_value_hash(sent_cookie_header);
+  if let Ok(mut guard) = ROTATED_COOKIE_SINK
+    .get_or_init(|| Mutex::new(HashMap::new()))
+    .lock()
+  {
+    guard.retain(|_, cookies| {
+      cookies
+        .iter()
+        .any(|c| now_ms.saturating_sub(c.received_at_ms) <= ROTATED_COOKIE_SINK_TTL_MS)
+    });
+    let entry = guard.entry(key).or_default();
+    let merged = crate::session_status::merge_rotated_cookies(
+      std::mem::take(entry),
+      captured,
+      now_ms,
+    );
+    *entry = merged;
+  }
+}
+
+/// Ambil tangkapan rotasi untuk header Cookie yang dikirim tadi.
+pub fn drain_rotated_cookies(
+  sent_cookie_header: &str,
+) -> Vec<crate::session_status::RotatedCookie> {
+  let key = crate::session_status::cookie_value_hash(sent_cookie_header);
+  ROTATED_COOKIE_SINK
+    .get_or_init(|| Mutex::new(HashMap::new()))
+    .lock()
+    .map(|mut guard| guard.remove(&key).unwrap_or_default())
+    .unwrap_or_default()
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectUploadAttachment {
