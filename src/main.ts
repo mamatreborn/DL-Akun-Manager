@@ -2,6 +2,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, isAppLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import { changelogSectionsForVersion } from "./changelog";
+// v0.7.10-ID: satu sumber catatan perubahan — file repo yang sama
+// yang diperbarui tiap rilis, diimpor apa adanya ke aplikasi.
+import changelogMarkdown from "../CATATAN-PERUBAHAN-ID.md?raw";
 import {
   buildDesktopReminderPrompt,
   buildDesktopScreenshotNote,
@@ -23,6 +27,10 @@ import {
   validateConnectionModeDraft,
   type ConnectionMode,
 } from "./connectionMode";
+import {
+  checkWireguardImportFileSize,
+  decodeWireguardImportBytes,
+} from "./wireguardImport";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -114,6 +122,7 @@ type AccountDraft = {
   connectionModeDraft?: ConnectionMode;
   wireguardDraft?: string;
   wireguardSaving?: boolean;
+  wireguardImportFileName?: string;
   networkAdvancedOpen?: boolean;
   labelDraft?: string;
   labelColorDraft?: string;
@@ -560,7 +569,7 @@ function renderAccountHealthBarHtml(state: ManagerSnapshot): string {
   if (counts.unchecked > 0) summaryParts.push(t("⚪ {0} belum dicek", counts.unchecked));
   return `
     <div class="account-health-bar">
-      <button id="check-all-health-btn" class="account-health-bar-btn" type="button" ${running ? "disabled" : ""}>${running ? escapeHtml(t("🩺 Memeriksa… {0}/{1}", accountHealthRunDone, accountHealthRunTotal)) : tHtml("🩺 Cek semua akun")}</button>
+      <button id="check-all-health-btn" class="account-health-bar-btn" type="button" ${running ? "disabled" : ""}><span class="dl-inline-icon">${ICON_HEALTH}</span>${running ? escapeHtml(t("Memeriksa… {0}/{1}", accountHealthRunDone, accountHealthRunTotal)) : tHtml("Cek semua akun")}</button>
       <span class="account-health-bar-summary">${escapeHtml(summaryParts.join(" · "))}</span>
     </div>
   `;
@@ -602,7 +611,7 @@ function renderAccountHealthDetailHtml(acc: AccountRecord): string {
     <div class="account-health-detail">
       ${bodyHtml}
       <div class="account-health-actions">
-        <button class="btn mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-recheck-uuid="${escapeHtml(acc.uuid)}" type="button" ${checking ? "disabled" : ""}>${checking ? tHtml("Memeriksa…") : tHtml("🩺 Cek ulang")}</button>
+        <button class="btn mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-recheck-uuid="${escapeHtml(acc.uuid)}" type="button" ${checking ? "disabled" : ""}>${checking ? tHtml("Memeriksa…") : tHtml("Cek ulang")}</button>
         <button class="btn mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button>
         ${hasWireguard ? `<button class="btn danger-outline mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-wireguard-off-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Matikan WireGuard")}</button>` : ""}
       </div>
@@ -2087,6 +2096,15 @@ const ICON_TEMPLATE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="non
 const ICON_GALLERY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`;
 const ICON_HISTORY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
 const ICON_NOTEBOOK = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="16" y2="11"/></svg>`;
+// v0.7.10-ID: ikon garis satu warna pengganti emoji berwarna di menu
+// Saya (kesehatan/jam alarm/floppy/monitor/perisai) — keluarga yang
+// sama dengan ikon lain: stroke currentColor, warna mengikuti tema
+// (aksen hijau di HP terang+gelap, --primary di modal/rail desktop).
+const ICON_HEALTH = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/><polyline points="6.5 12 9.5 12 11 9.5 13 14.5 14.5 12 17.5 12"/></svg>`;
+const ICON_ALARM_CLOCK = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5 2.8 6.2"/><path d="m18.5 3.5 2.7 2.7"/><circle cx="12" cy="14" r="7"/><polyline points="12 10.5 12 14 14.5 15.5"/></svg>`;
+const ICON_SAVE = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>`;
+const ICON_MONITOR = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
+const ICON_SHIELD = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 11.5 11 13.5 15 9.5"/></svg>`;
 const ICON_NOTEBOOK_SM = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="15" y2="7"/></svg>`;
 
 const CUSTOM_SITE_PRESETS: Array<{ name: string; shortName: string; entryUrl: string; allowedHosts: string }> = [
@@ -3125,13 +3143,15 @@ function renderDlQuickSwitchHtml(state: ManagerSnapshot): string {
       <button class="dl-quick-nav" data-dl-quick-dir="next" title="${tHtml("Akun berikutnya")}" aria-label="${tHtml("Akun berikutnya")}" type="button">›</button>
     </div>
     <div class="dl-account-tools">
-      ${filterPills
-        .map(
-          (pill) =>
-            `<button class="dl-filter-pill ${dlAccountFilter === pill.id ? "active" : ""}" data-dl-filter="${pill.id}" type="button">${tHtml(pill.label)}</button>`
-        )
-        .join("")}
-      <button class="dl-filter-pill dl-compact-toggle" data-dl-compact-toggle type="button">${tHtml(dlCompactView ? "Tampilan standar" : "Tampilan ringkas")}</button>
+      <div class="dl-filter-pills">
+        ${filterPills
+          .map(
+            (pill) =>
+              `<button class="dl-filter-pill ${dlAccountFilter === pill.id ? "active" : ""}" data-dl-filter="${pill.id}" type="button">${tHtml(pill.label)}</button>`
+          )
+          .join("")}
+      </div>
+      <button class="dl-filter-pill dl-compact-toggle" data-dl-compact-toggle type="button" aria-pressed="${dlCompactView ? "true" : "false"}">${tHtml(dlCompactView ? "Tampilan standar" : "Tampilan ringkas")}</button>
     </div>
   `;
 }
@@ -3300,7 +3320,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.8";
+const DL_APP_VERSION = "0.7.10";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -3787,16 +3807,16 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           <span>${tHtml("Sinkron")}</span>
         </button>
         <button id="open-auto-backup-btn" class="wx-rail-util-btn" title="${tHtml("Backup otomatis terjadwal ke folder Download")}" type="button">
-          <span aria-hidden="true">💾</span>
+          ${ICON_SAVE}
           <span>${tHtml("Backup")}</span>
         </button>
-        <button id="open-desktop-control-btn" class="wx-rail-util-btn" title="${tHtml("🖥️ Kontrol Desktop — AI di grup bisa melihat layar dan bertindak")}" type="button">
-          <span aria-hidden="true">🖥️</span>
+        <button id="open-desktop-control-btn" class="wx-rail-util-btn" title="${tHtml("Kontrol Desktop — AI di grup bisa melihat layar dan bertindak")}" type="button">
+          ${ICON_MONITOR}
           <span>${tHtml("Kontrol")}</span>
           ${dcSession ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
         </button>
-        <button id="open-kill-switch-btn" class="wx-rail-util-btn" title="${tHtml("🛡️ Wajib VPN/Proxy (kill switch) — akun Langsung tidak bisa login/chat/grup")}" type="button">
-          <span aria-hidden="true">🛡️</span>
+        <button id="open-kill-switch-btn" class="wx-rail-util-btn" title="${tHtml("Wajib VPN/Proxy (kill switch) — akun Langsung tidak bisa login/chat/grup")}" type="button">
+          ${ICON_SHIELD}
           <span>${tHtml("VPN wajib")}</span>
           ${killSwitchEnabled ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
         </button>
@@ -4470,7 +4490,7 @@ function renderDesktopContactsTab(
       <button id="smart-switch-btn" class="wx-tool-chip" title="${tHtml("Beralih ke akun {0} dengan sisa kuota terbanyak", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_BOLT}<span>${tHtml("Beralih cerdas")}</span></button>
       <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("Urutkan {0} berdasarkan sisa kuota", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("Urut kuota")}</span></button>
       <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("Segarkan kuota semua platform")}" type="button">${ICON_REFRESH}<span>${tHtml("Segarkan kuota")}</span></button>
-      <button id="check-all-health-btn" class="wx-tool-chip" title="${tHtml("Uji sesi, kuota, dan jalur jaringan semua akun tanpa mengirim pesan")}" type="button" ${accountHealthRunning() || state.accounts.length === 0 ? "disabled" : ""}><span>${accountHealthRunning() ? escapeHtml(t("🩺 Memeriksa… {0}/{1}", accountHealthRunDone, accountHealthRunTotal)) : tHtml("🩺 Cek semua akun")}</span></button>
+      <button id="check-all-health-btn" class="wx-tool-chip" title="${tHtml("Uji sesi, kuota, dan jalur jaringan semua akun tanpa mengirim pesan")}" type="button" ${accountHealthRunning() || state.accounts.length === 0 ? "disabled" : ""}><span class="dl-inline-icon">${ICON_HEALTH}</span><span>${accountHealthRunning() ? escapeHtml(t("Memeriksa… {0}/{1}", accountHealthRunDone, accountHealthRunTotal)) : tHtml("Cek semua akun")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("Dasbor kuota dan status masuk")}" type="button"><span>${tHtml("Ringkasan")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("Tambah situs web kustom terisolasi")}" type="button">${ICON_PLUS}<span>${tHtml("Situs kustom")}</span></button>
     </div>
@@ -4765,7 +4785,7 @@ function renderDesktopDetailDrawer(
           }
           <div class="wx-drawer-section-title">${tHtml("Aksi grup")}</div>
           <div class="wx-drawer-actions">
-            ${dcIsDesktop() ? (dcSession?.groupId === group.id ? `<button class="wx-drawer-btn danger" data-dc-stop="1" type="button">${tHtml("⏹ Hentikan kontrol")}</button>` : `<button class="wx-drawer-btn" data-dc-start="${escapeHtml(group.id)}" type="button" ${dcSession || dcStarting ? "disabled" : ""}>${tHtml("🖥️ Kontrol Desktop")}</button>`) : ""}
+            ${dcIsDesktop() ? (dcSession?.groupId === group.id ? `<button class="wx-drawer-btn danger" data-dc-stop="1" type="button">${tHtml("⏹ Hentikan kontrol")}</button>` : `<button class="wx-drawer-btn" data-dc-start="${escapeHtml(group.id)}" type="button" ${dcSession || dcStarting ? "disabled" : ""}><span class="dl-inline-icon">${ICON_MONITOR}</span>${tHtml("Kontrol Desktop")}</button>`) : ""}
             <button id="drawer-group-edit-btn" class="wx-drawer-btn" type="button">${tHtml("Ubah nama grup dan anggota")}</button>
             <button id="drawer-group-knowledge-btn" class="wx-drawer-btn" type="button">${tHtml("Atur konteks dan skill bersama")}</button>
             <button class="wx-drawer-btn" data-desktop-pin-id="${escapeHtml(`group:${group.id}`)}" type="button">${desktopPinnedIds.has(`group:${group.id}`) ? t("Lepas sematan obrolan grup") : t("Sematkan obrolan grup")}</button>
@@ -4867,7 +4887,7 @@ function renderDesktopDetailDrawer(
           <div class="wx-drawer-kv"><span>${tHtml("Penyamaran zona waktu")}</span><strong title="${escapeHtml(acc.timezone || t("Ikuti sistem"))}">${escapeHtml(acc.timezone || t("Ikuti sistem"))}</strong></div>
         </div>
 
-        <div class="wx-drawer-section-title">${tHtml("🩺 Kesehatan akun")}</div>
+        <div class="wx-drawer-section-title"><span class="dl-inline-icon">${ICON_HEALTH}</span>${tHtml("Kesehatan akun")}</div>
         <div class="wx-drawer-card">${renderAccountHealthDetailHtml(acc)}</div>
 
         <div class="wx-drawer-section-title">${tHtml("Aksi cepat (2)")}</div>
@@ -7071,8 +7091,40 @@ function appLockIdleLimitMs(): number | null {
   return null;
 }
 
+// v0.7.9: pengecualian kembali dari pemilih file yang dibuka sendiri
+// dari UI utama (impor .conf WireGuard), meniru pengecualian alur
+// eksternal gerbang PIN native Android (AppLockGate.shouldCloseOnReturn
+// — gerbang native itu tidak diubah). Membuka pemilih file membuat
+// halaman tersembunyi; tanpa pengecualian ini mode kunci "ke latar
+// belakang" langsung mengunci + menutup modal sebelum file dipilih.
+// Pengecualian dibatasi: lewat batas idle yang dipilih (1/5/15 menit)
+// atau 5 menit untuk mode lain, kembali tetap dikunci.
+let externalFilePickerOpenedAt: number | null = null;
+const EXTERNAL_FILE_PICKER_MAX_MS = 5 * 60_000;
+
+function beginExternalFilePicker(): void {
+  externalFilePickerOpenedAt = Date.now();
+}
+
+function endExternalFilePicker(): void {
+  externalFilePickerOpenedAt = null;
+}
+
+function externalFilePickerReturnExpired(): boolean {
+  if (externalFilePickerOpenedAt === null) return false;
+  const limit = appLockIdleLimitMs() ?? EXTERNAL_FILE_PICKER_MAX_MS;
+  return Date.now() - externalFilePickerOpenedAt > limit;
+}
+
 function appLockCheckIdle(): void {
   if (!appLockEnabled() || appLockLocked) return;
+  if (externalFilePickerOpenedAt !== null) {
+    if (externalFilePickerReturnExpired()) {
+      endExternalFilePicker();
+      lockAppNow();
+    }
+    return;
+  }
   const limit = appLockIdleLimitMs();
   if (limit === null) return;
   // Sedang mengetik aktif = ada aktivitas keyboard, jadi batas idle belum
@@ -7121,12 +7173,39 @@ function initAppLock(): void {
     if (!appLockEnabled() || appLockLocked) return;
     if (document.visibilityState === "hidden") {
       if (appLockRecord?.autoLock === "background") {
-        lockAppNow();
+        // Pemilih file yang dibuka sendiri bukan "ke latar belakang":
+        // jangan kunci selama pengecualiannya belum lewat batas.
+        if (
+          externalFilePickerOpenedAt === null ||
+          externalFilePickerReturnExpired()
+        ) {
+          endExternalFilePicker();
+          lockAppNow();
+        }
       }
     } else {
+      if (externalFilePickerOpenedAt !== null) {
+        if (externalFilePickerReturnExpired()) {
+          endExternalFilePicker();
+          lockAppNow();
+          return;
+        }
+        // Kembali dari pemilih file dalam batas: aktivitas pengguna
+        // di pemilih dihitung, modal tetap terbuka apa adanya.
+        appLockLastActivityAt = Date.now();
+      }
       // Timer bisa ditahan saat di latar: cek idle begitu kembali terlihat.
       appLockCheckIdle();
     }
+  });
+  // Pemilih file dibatalkan di platform yang tidak mengirim event
+  // cancel pada input: fokus kembali membersihkan pengecualian supaya
+  // ke latar belakang berikutnya tetap mengunci seperti biasa.
+  window.addEventListener("focus", () => {
+    if (externalFilePickerOpenedAt === null) return;
+    window.setTimeout(() => {
+      if (!document.hidden) endExternalFilePicker();
+    }, 600);
   });
   window.setInterval(appLockCheckIdle, 5000);
   syncAppLockStateToNative();
@@ -8135,7 +8214,7 @@ function dcGroupHeaderButtonHtml(groupId: string): string {
   const title = dcSession
     ? tHtml("Sesi Kontrol Desktop sedang aktif di grup lain")
     : tHtml("Mulai sesi Kontrol Desktop di grup ini");
-  return `<button class="wx-hdr-btn" data-dc-start="${escapeHtml(groupId)}" type="button" ${disabled} title="${title}">🖥️ ${tHtml("Kontrol Desktop")}</button>`;
+  return `<button class="wx-hdr-btn" data-dc-start="${escapeHtml(groupId)}" type="button" ${disabled} title="${title}"><span class="dl-inline-icon">${ICON_MONITOR}</span>${tHtml("Kontrol Desktop")}</button>`;
 }
 
 // Indikator sesi aktif yang selalu terlihat di grup sesi.
@@ -8183,7 +8262,7 @@ function renderDesktopControlTaskModal(state: ManagerSnapshot): string {
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="ext-form-head">
-          <div class="modal-title">${tHtml("🖥️ Mulai Kontrol Desktop")}</div>
+          <div class="modal-title"><span class="dl-inline-icon">${ICON_MONITOR}</span>${tHtml("Mulai Kontrol Desktop")}</div>
         </div>
         <div class="modal-hint">${tHtml("Tulis tugasnya di sini. Tugas ini dikirim bersama screenshot awal dan petunjuk format aksi, jadi AI tahu persis yang harus dikerjakan di desktop kamu. AI membalas satu perintah aksi per putaran; kamu menyetujui tiap aksi (sesuai kebijakan persetujuan).")}</div>
         <div class="sched-form">
@@ -8231,7 +8310,7 @@ function renderDesktopControlSettingsModal(state: ManagerSnapshot): string {
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card group-knowledge-modal-card">
         <div class="ext-form-head">
-          <div class="modal-title">${tHtml("🖥️ Kontrol Desktop")}</div>
+          <div class="modal-title"><span class="dl-inline-icon">${ICON_MONITOR}</span>${tHtml("Kontrol Desktop")}</div>
         </div>
         <div class="app-lock-warn" role="note">${tHtml("⚠ Peringatan keamanan: saat sesi aktif, AI di grup bisa MELIHAT layar kamu (screenshot dikirim ke grup) dan BERTINDAK di desktop (klik, ketik, tombol). Hanya mulai sesi di grup/akun yang benar-benar kamu percaya, dan jangan tampilkan kata sandi atau data rahasia di layar selama sesi.")}</div>
         ${statusHtml}
@@ -8279,7 +8358,7 @@ function renderDesktopControlApprovalModal(): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
-          <div class="modal-title">${tHtml("🖥️ Kontrol Desktop")}</div>
+          <div class="modal-title"><span class="dl-inline-icon">${ICON_MONITOR}</span>${tHtml("Kontrol Desktop")}</div>
           <div class="modal-hint">${tHtml("Tidak ada aksi yang menunggu persetujuan.")}</div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
@@ -8309,7 +8388,7 @@ function renderDesktopControlApprovalModal(): string {
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card">
         <div class="ext-form-head">
-          <div class="modal-title">${tHtml("🖥️ Izinkan aksi Kontrol Desktop?")}</div>
+          <div class="modal-title"><span class="dl-inline-icon">${ICON_MONITOR}</span>${tHtml("Izinkan aksi Kontrol Desktop?")}</div>
         </div>
         <div class="dc-approval-detail">
           ${rows
@@ -9013,9 +9092,28 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     // v0.6.3-ID: tab Tentang — info pengembang + catatan perubahan (Bahasa Indonesia).
-    // v0.6.4-ID-fix9: judul catatan perubahan mengikuti versi aplikasi
-    // (displayVersion) agar tidak tertinggal lagi di rilis berikut.
+    // v0.7.10-ID: judul + isi catatan perubahan dari satu sumber yang
+    // sama dengan repo (CATATAN-PERUBAHAN-ID.md diimpor ?raw, diurai
+    // src/changelog.ts) dan judul mengikuti DL_APP_VERSION — daftar
+    // tulisan tangan lama tertinggal di era 0.6.8 sampai v0.7.8.
     const displayVersion = updateState.result?.currentVersion || DL_APP_VERSION;
+    const changelogSections = changelogSectionsForVersion(
+      changelogMarkdown,
+      DL_APP_VERSION,
+      4
+    );
+    const changelogHtml =
+      changelogSections.length > 0
+        ? changelogSections
+            .map(
+              (section) => `
+          <div class="about-changelog-ver">v${escapeHtml(section.version)}-ID — ${escapeHtml(section.title)}</div>
+          <ul class="about-changelog">
+            ${section.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}
+          </ul>`
+            )
+            .join("")
+        : `<div class="modal-hint">${tHtml("Catatan perubahan belum tersedia untuk versi ini.")}</div>`;
     const aboutTabHtml = `
       <div class="about-wrap">
         <div class="about-head">
@@ -9037,18 +9135,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         <div class="setting-field">
           <div class="setting-field-head">
-            <span class="setting-label">${tHtml("Catatan perubahan v{0}", escapeHtml(displayVersion))}</span>
+            <span class="setting-label">${tHtml("Catatan perubahan v{0}", escapeHtml(DL_APP_VERSION))}</span>
           </div>
-          <ul class="about-changelog">
-            <li>Grup Multi AI lebih ringan: render digabung per frame saat streaming, markdown pesan di-cache, dan pesan dirender 60 terakhir dulu dengan tombol "Tampilkan pesan lama".</li>
-            <li>Semua perintah dan panggilan plugin kini berbatas waktu — tombol tidak lagi mati selamanya saat backend macet; perintah duplikat memberi pemberitahuan, bukan diam.</li>
-            <li>Jam ala WhatsApp di grup: HH:MM kecil di pojok bubble + pemisah tanggal Hari ini/Kemarin/tanggal.</li>
-            <li>Hemat baterai: polling berhenti saat aplikasi di latar; refresh proxy ditunda setelah boot.</li>
-            <li>Keamanan: file data berizin 0600 di desktop, Safe Browsing WebView Android aktif, skema berbahaya tidak diteruskan dari browser dalam aplikasi.</li>
-            <li>Ukuran/kecepatan: profil Cargo dioptimalkan (LTO tipis di release, opt-level 1 di debug yang dipasang di HP).</li>
-            <li>Browser tetap di dalam aplikasi (WebView sendiri) dengan tombol kembali/maju/muat ulang dan bilah alamat.</li>
-            <li>Impor cadangan .dlam bisa dipilih di HP dan deskripsinya tampil sebelum dekripsi.</li>
-          </ul>
+          ${changelogHtml}
         </div>
         <div class="sync-ops-row">
           <button id="about-check-update-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Periksa pembaruan")}</button>
@@ -9163,7 +9252,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const networkSummaryStatus = ` · ${t(connectionModeLabel(connectionMode))}`;
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card">
+        <div class="modal-card account-modal-card">
           <div class="modal-title">${title}</div>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("Nama tampilan")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
           ${!creating ? `
@@ -9235,12 +9324,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ` : `<div class="modal-hint">${tHtml("Proxy per akun tidak didukung di platform ini.")}</div>`) : ""}
             ${connectionMode === "wireguard" ? `
             <div class="cookie-import-section">
-              <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
-              ${creating ? `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; config diterapkan saat Buat dan buka, sebelum halaman login dibuka, jadi login pertama sudah lewat tunnel akun ini.")}</div>` : currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Mode ini yang dipakai akun ini; proxy/pool tersimpan tidak dipakai selama mode WireGuard aktif.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia, lalu Simpan atau Impor / Simpan WireGuard.")}</div>`}
-              <div class="modal-hint">${tHtml("⚠️ Config ini rahasia (ada PrivateKey di dalamnya) — jangan dibagikan ke siapa pun.")}</div>
+              <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel atau impor isi file .conf)")}</label>
+              ${creating ? `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia atau impor file .conf-nya; config diterapkan saat Buat dan buka, sebelum halaman login dibuka, jadi login pertama sudah lewat tunnel akun ini.")}</div>` : currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Mode ini yang dipakai akun ini; proxy/pool tersimpan tidak dipakai selama mode WireGuard aktif.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia atau impor file .conf-nya, lalu Simpan atau Impor / Simpan WireGuard.")}</div>`}
+              <div class="modal-hint">${tHtml("⚠️ Config ini rahasia (ada PrivateKey di dalamnya) — jangan dibagikan ke siapa pun. File yang diimpor hanya dibaca di perangkat ini dan tidak dikirim ke mana pun.")}</div>
               <textarea id="modal-wireguard-input" class="modal-textarea compact-cookie-textarea" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.2.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820&#10;AllowedIPs = 0.0.0.0/0" spellcheck="false" ${saving || modal.wireguardSaving ? "disabled" : ""}>${escapeHtml(modal.wireguardDraft ?? "")}</textarea>
+              ${modal.wireguardImportFileName ? `<div class="modal-hint">${tHtml("File dimuat: {0} — periksa isinya di atas, lalu {1}. Belum tersimpan.", escapeHtml(modal.wireguardImportFileName), creating ? t("Buat dan buka") : t("Simpan"))}</div>` : ""}
               <div class="cookie-import-actions">
                 <span class="modal-hint">${tHtml("Hanya TCP yang diteruskan; DNS diselesaikan lewat tunnel.")}</span>
+                <input id="modal-wireguard-file-input" type="file" hidden />
+                <button id="modal-wireguard-import-file-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("📁 Impor file .conf")}</button>
                 ${creating ? `<button id="modal-wireguard-clear-btn" class="btn danger-outline mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Hapus isian")}</button>` : `${currentAcc?.wireguardConfig ? `<button id="modal-wireguard-remove-btn" class="btn danger-outline mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("Hapus WireGuard")}</button>` : ""}<button id="modal-wireguard-save-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${modal.wireguardSaving ? t("Menyimpan...") : t("Impor / Simpan WireGuard")}</button>`}
               </div>
             </div>
@@ -9265,7 +9357,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
           ${!creating && currentAcc ? `
           <div class="cookie-import-section">
-            <label class="modal-desc">${tHtml("🩺 Kesehatan akun")}</label>
+            <label class="modal-desc"><span class="dl-inline-icon">${ICON_HEALTH}</span>${tHtml("Kesehatan akun")}</label>
             ${renderAccountHealthDetailHtml(currentAcc)}
           </div>` : ""}
           <div class="cookie-import-section">
@@ -10250,7 +10342,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="ext-form-head">
-            <div class="modal-title">${tHtml("⏰ Prompt Terjadwal ({0})", scheduledPrompts.filter((item) => item.enabled).length)}</div>
+            <div class="modal-title"><span class="dl-inline-icon">${ICON_ALARM_CLOCK}</span>${tHtml("Prompt Terjadwal ({0})", scheduledPrompts.filter((item) => item.enabled).length)}</div>
           </div>
           <div class="modal-hint">${tHtml("Jadwal berjalan saat aplikasi terbuka; bila aplikasi tertutup, prompt dikirim sekali saat aplikasi dibuka lagi.")}</div>
           <div class="tpl-list">${listHtml}</div>
@@ -10316,7 +10408,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="ext-form-head">
-            <div class="modal-title">${tHtml("💾 Backup otomatis terjadwal")}</div>
+            <div class="modal-title"><span class="dl-inline-icon">${ICON_SAVE}</span>${tHtml("Backup otomatis terjadwal")}</div>
           </div>
           <div class="modal-hint">${tHtml("Backup .dlam terenkripsi (isi sama dengan ekspor cadangan manual, tanpa proxy) disimpan otomatis ke folder Download dengan nama bertanggal (dl-akun-backup-otomatis-…), jadi tidak menimpa backup manualmu.")}</div>
           <div class="sched-form">
@@ -10362,13 +10454,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="ext-form-head">
-            <div class="modal-title">${tHtml("🛡️ Wajib VPN/Proxy (kill switch)")}</div>
+            <div class="modal-title"><span class="dl-inline-icon">${ICON_SHIELD}</span>${tHtml("Wajib VPN/Proxy (kill switch)")}</div>
           </div>
           <div class="modal-hint">${tHtml("Bila aktif, akun mode Langsung tidak bisa login/chat/grup sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan akun itu. Akun Proxy/Pool/WireGuard yang pengaturannya kosong/hilang ikut terblokir — tidak diam-diam jatuh ke Langsung. Tambah akun baru juga wajib Proxy/Pool/WireGuard sejak login pertama.")}</div>
           <div class="sched-form">
             <label class="ai-note-toggle-row ${killSwitchEnabled ? "is-on" : ""}">
               <span class="ai-note-toggle-text">
-                <strong>${tHtml("🛡️ Wajib VPN/Proxy (kill switch)")}</strong>
+                <strong><span class="dl-inline-icon">${ICON_SHIELD}</span>${tHtml("Wajib VPN/Proxy (kill switch)")}</strong>
                 <small>${killSwitchEnabled ? tHtml("Aktif — akun Langsung/tanpa config terblokir") : tHtml("Nonaktif (bawaan)")}</small>
               </span>
               <input id="kill-switch-enabled" class="setting-checkbox" type="checkbox" ${killSwitchEnabled ? "checked" : ""} />
@@ -10397,7 +10489,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="ext-form-head">
-            <div class="modal-title">${tHtml("🛡️ Terblokir Wajib VPN/Proxy")}</div>
+            <div class="modal-title"><span class="dl-inline-icon">${ICON_SHIELD}</span>${tHtml("Terblokir Wajib VPN/Proxy")}</div>
           </div>
           <div class="modal-hint">${tHtml("Akun \"{0}\" tidak dibuka: {1}.", escapeHtml(acc ? localizeAccountAlias(acc.alias) : kb.uuid), escapeHtml(t(kb.reason)))}</div>
           <div class="modal-hint">${tHtml("Ganti mode koneksi akun ini ke Proxy, Proxy Pool, atau WireGuard (VPN) di Jaringan lanjutan, atau matikan sakelar Wajib VPN/Proxy di Saya.")}</div>
@@ -11775,7 +11867,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-account-health-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">🩺</span>
+            <span class="me-cell-icon">${ICON_HEALTH}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Kesehatan akun")}</span>
               <span class="me-cell-sub">${escapeHtml((() => { const c = accountHealthCounts(state); const parts: string[] = []; if (c.ok > 0) parts.push(t("{0} sehat", c.ok)); if (c.warn > 0) parts.push(t("{0} perhatian", c.warn)); if (c.bad > 0) parts.push(t("{0} bermasalah", c.bad)); if (c.unchecked > 0) parts.push(t("{0} belum dicek", c.unchecked)); return parts.length > 0 ? parts.join(" · ") : t("Uji sesi, kuota, dan jalur semua akun"); })())}</span>
@@ -11802,7 +11894,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-scheduled-prompts-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">⏰</span>
+            <span class="me-cell-icon">${ICON_ALARM_CLOCK}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Prompt Terjadwal")}</span>
               <span class="me-cell-sub">${tHtml("Kirim prompt otomatis ke grup atau akun pada jam tertentu")}</span>
@@ -11828,7 +11920,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-auto-backup-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">💾</span>
+            <span class="me-cell-icon">${ICON_SAVE}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Backup otomatis terjadwal")}</span>
               <span class="me-cell-sub">${autoBackupSettings.enabled ? escapeHtml(t("Aktif · {0} ke folder Download", autoBackupSettings.frequency === "weekly" ? t("seminggu sekali") : t("sehari sekali"))) : tHtml("Backup .dlam harian/mingguan ke folder Download")}</span>
@@ -11837,7 +11929,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-desktop-control-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">🖥️</span>
+            <span class="me-cell-icon">${ICON_MONITOR}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Kontrol Desktop")}</span>
               <span class="me-cell-sub">${tHtml("Hanya Windows/macOS/Linux — AI di grup bisa melihat layar dan bertindak")}</span>
@@ -11846,9 +11938,9 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-kill-switch-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">🛡️</span>
+            <span class="me-cell-icon">${ICON_SHIELD}</span>
             <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("🛡️ Wajib VPN/Proxy (kill switch)")}</span>
+              <span class="me-cell-label">${tHtml("Wajib VPN/Proxy (kill switch)")}</span>
               <span class="me-cell-sub">${killSwitchEnabled ? tHtml("Aktif — akun Langsung/tanpa config tidak bisa login/chat/grup") : tHtml("Akun Langsung tidak bisa dipakai sampai mode diganti Proxy/Pool/WireGuard")}</span>
             </span>
             <span class="me-cell-val">${killSwitchEnabled ? tHtml("Aktif") : tHtml("Nonaktif")}</span>
@@ -14306,7 +14398,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 `
                 : `
                   <button id="group-new-topic-btn" class="btn" type="button">${tHtml("Topik baru")}</button>
-                  <button id="group-scheduled-btn" class="btn" type="button">${tHtml("⏰ Jadwal")}</button>
+                  <button id="group-scheduled-btn" class="btn" type="button"><span class="dl-inline-icon">${ICON_ALARM_CLOCK}</span>${tHtml("Jadwal")}</button>
                   <button id="group-gallery-btn" class="btn" type="button">${tHtml("🖼️ Galeri media")}</button>
                   ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("Simpan kesimpulan")}</span></button>` : ""}
                   <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("Pengetahuan{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
@@ -14371,7 +14463,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("Batal")}</button>
                     </div>`
                   : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Hapus riwayat dan mulai percakapan baru untuk akun web")}">${tHtml("Topik baru")}</button>
-                     <button id="group-scheduled-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Prompt terjadwal untuk grup ini")}">${tHtml("⏰ Jadwal")}</button>
+                     <button id="group-scheduled-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Prompt terjadwal untuk grup ini")}"><span class="dl-inline-icon">${ICON_ALARM_CLOCK}</span>${tHtml("Jadwal")}</button>
                      ${canPinRound ? `<button id="group-pin-round-btn" class="wx-toolbar-chip" type="button" title="${tHtml("Simpan kesimpulan terbaru ke konteks bersama")}">${ICON_PIN}<span>${tHtml("Simpan kesimpulan")}</span></button>` : ""}`
               }
             </div>
@@ -20683,6 +20775,67 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   document.querySelector<HTMLTextAreaElement>("#modal-wireguard-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "add" || modal.kind === "rename") {
       modal.wireguardDraft = (ev.currentTarget as HTMLTextAreaElement).value;
+      // Diedit manual setelah impor: nama file termuat tidak lagi
+      // menggambarkan isinya.
+      modal.wireguardImportFileName = undefined;
+    }
+  });
+
+  // v0.7.9: 📁 Impor file .conf — mekanisme pemilih file yang sama
+  // seperti lampiran/suara/cadangan yang sudah ada (input type=file
+  // tersembunyi + baca isi file di frontend, tanpa plugin dialog dan
+  // tanpa perintah Rust baru). Isi file hanya mengisi textarea yang
+  // sama untuk ditinjau; penyimpanan tetap lewat Buat dan buka /
+  // Simpan / Impor-Simpan WireGuard dengan validasi backend yang sama
+  // seperti tempel manual. Tanpa atribut accept: ekstensi .conf tidak
+  // punya tipe MIME baku, filter accept bisa menyembunyikan file-nya
+  // di pemilih file Android — file bukan teks/terlalu besar ditolak
+  // oleh pemeriksaan isi di wireguardImport.ts.
+  document.querySelector("#modal-wireguard-import-file-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    if (modal.saving || modal.wireguardSaving) return;
+    beginExternalFilePicker();
+    document.querySelector<HTMLInputElement>("#modal-wireguard-file-input")?.click();
+  });
+
+  const wireguardFileInput = document.querySelector<HTMLInputElement>(
+    "#modal-wireguard-file-input"
+  );
+  wireguardFileInput?.addEventListener("cancel", () => {
+    endExternalFilePicker();
+  });
+  wireguardFileInput?.addEventListener("change", async (ev) => {
+    endExternalFilePicker();
+    const inputEl = ev.currentTarget as HTMLInputElement;
+    const file = inputEl.files?.[0];
+    inputEl.value = "";
+    const currentModal = modal;
+    if (!file) return;
+    if (currentModal.kind !== "add" && currentModal.kind !== "rename") return;
+    const sizeError = checkWireguardImportFileSize(file.size);
+    if (sizeError) {
+      currentModal.error = sizeError;
+      render();
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (modal !== currentModal) return;
+      const decoded = decodeWireguardImportBytes(bytes);
+      if (!decoded.ok) {
+        currentModal.error = decoded.error;
+        render();
+        return;
+      }
+      currentModal.wireguardDraft = decoded.text;
+      currentModal.wireguardImportFileName = file.name;
+      currentModal.networkAdvancedOpen = true;
+      currentModal.error = undefined;
+      render();
+    } catch (err) {
+      if (modal !== currentModal) return;
+      currentModal.error = t("Tidak dapat membaca file .conf: {0}", String(err));
+      render();
     }
   });
 
@@ -20700,6 +20853,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   document.querySelector("#modal-wireguard-clear-btn")?.addEventListener("click", () => {
     if (modal.kind !== "add") return;
     modal.wireguardDraft = "";
+    modal.wireguardImportFileName = undefined;
     const input = document.querySelector<HTMLTextAreaElement>("#modal-wireguard-input");
     if (input) input.value = "";
     render();

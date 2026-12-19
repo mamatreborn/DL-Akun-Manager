@@ -1466,10 +1466,11 @@ body,
   background: rgba(255, 255, 255, 0.84);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  padding: 16px 12px;
+  padding: 16px 12px 24px;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 30;
 }
 
@@ -1541,6 +1542,7 @@ body,
 
 .modal-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 2px;
@@ -2430,12 +2432,13 @@ body,
 
 .proxy-input-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
 .proxy-input-row .modal-input {
-  flex: 1;
+  flex: 1 1 160px;
   min-width: 0;
 }
 
@@ -6767,6 +6770,37 @@ body,
   flex-shrink: 0;
 }
 
+/* v0.7.10-ID: semua ikon menu Saya satu ukuran + satu warna aksen
+   (var(--primary) di sini, --wx-mob-accent hijau di HP terang+gelap);
+   emoji berwarna sudah diganti ikon garis SVG currentColor. */
+.me-cell-icon svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+/* Ikon garis sebaris di judul modal/tombol fitur yang sama. */
+.dl-inline-icon {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -3px;
+  margin-right: 6px;
+  color: var(--primary);
+}
+
+.dl-inline-icon svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+/* Rail desktop: ikon util satu ukuran (emoji lama diganti garis). */
+.wx-rail-util-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
 .me-cell-main {
   flex: 1;
   min-width: 0;
@@ -9903,6 +9937,14 @@ body,
   border-color: var(--wx-accent, #1556e8);
   color: var(--wx-accent, #1556e8);
 }
+/* v0.7.10-ID: subjudul versi pada catatan perubahan satu sumber. */
+.about-changelog-ver {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-main);
+}
+
 .about-changelog {
   margin: 6px 0 0;
   padding-left: 18px;
@@ -11547,13 +11589,31 @@ body.wx-col-resizing * {
   font-size: 12px;
   color: var(--text-sub);
 }
+/* v0.7.9: baris filter akun satu baris di Pesan + Kontak (komponen
+   yang sama, renderDlQuickSwitchHtml). Sebelumnya flex-wrap membuat
+   tombol Tampilan ringkas (margin-left:auto) jatuh menggantung
+   sendiri di kanan baris kedua di lebar HP. Sekarang chip filter
+   berada di strip yang bisa digulir horizontal dan tombol ringkas
+   tetap sejajar di ujung kanan baris yang sama di semua skala UI. */
 .dl-account-tools {
   display: flex;
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+}
+.dl-filter-pills {
+  display: flex;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.dl-filter-pills::-webkit-scrollbar {
+  display: none;
 }
 .dl-filter-pill {
   padding: 4px 10px;
@@ -11563,6 +11623,8 @@ body.wx-col-resizing * {
   font-size: 12px;
   cursor: pointer;
   color: var(--text);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .dl-filter-pill.active {
   background: #1556e8;
@@ -11570,7 +11632,9 @@ body.wx-col-resizing * {
   border-color: #1556e8;
 }
 .dl-compact-toggle {
-  margin-left: auto;
+  flex-shrink: 0;
+  background: var(--stage-bg);
+  font-weight: 600;
 }
 .dl-compact .account-row {
   padding-top: 6px;
@@ -12210,7 +12274,13 @@ body.wx-col-resizing * {
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
-  white-space: nowrap;
+  /* v0.7.9: label boleh membungkus di lebar sempit / skala UI besar,
+     tidak meluber keluar kolom grid-nya. */
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+  min-width: 0;
+  min-height: 38px;
 }
 .connection-mode-btn.selected {
   border-color: var(--primary);
@@ -12259,10 +12329,48 @@ body.wx-col-resizing * {
   border-radius: 10px;
   padding: 8px 10px;
 }
+/* v0.7.9: perbaiki teks petunjuk Mode koneksi yang tumpang tindih
+   dengan tombol baris kedua di HP (foto Vivi 2026-12-19). Penyebab:
+   (1) .modal-hint punya margin-top negatif (-4px) yang menarik teks
+   naik ke belakang grid tombol, dan (2) display:flex pada <details>
+   tidak andal di WebView Android — anak selain <summary> hidup di
+   kotak internal details, jadi gap flex tidak berlaku antar anak dan
+   tinggi grid bisa terhitung lebih pendek dari dua baris tombolnya.
+   Perbaikan: details kembali ke aliran blok biasa dengan margin
+   eksplisit antar anak, margin negatif hint dinetralkan di modal
+   akun, dan tidak ada anak modal yang boleh menyusut di bawah
+   tinggi alaminya (modal menggulir, bukan menekan isi). */
+.account-modal-card {
+  flex: 0 0 auto;
+}
+.account-modal-card > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.account-modal-card .modal-hint,
+.account-modal-card .modal-desc {
+  margin-top: 0;
+  overflow-wrap: break-word;
+}
+.account-modal-card .modal-footer .btn,
+.account-modal-card .cookie-import-actions .btn,
+.account-modal-card .proxy-input-row .btn {
+  height: auto;
+  min-height: 33px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+}
 .network-advanced[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: block;
+}
+.network-advanced[open] > * + * {
+  margin-top: 6px;
+}
+.network-advanced[open] > label {
+  display: block;
 }
 .network-advanced > summary {
   cursor: pointer;
@@ -12270,6 +12378,11 @@ body.wx-col-resizing * {
   font-weight: 620;
   color: var(--text-sub);
   padding: 2px 0;
+  overflow-wrap: break-word;
+}
+.cookie-import-section > * {
+  flex-shrink: 0;
+  min-width: 0;
 }
 .account-label-filter-bar {
   display: flex;

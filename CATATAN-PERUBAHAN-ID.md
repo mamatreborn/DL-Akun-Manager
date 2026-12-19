@@ -1,3 +1,25 @@
+# Catatan Perubahan — DL Akun Manager v0.7.10-ID
+
+## v0.7.10-ID — ikon menu Saya satu warna + catatan perubahan sinkron satu sumber
+
+- **Ikon menu Saya seragam satu warna** (bukti foto HP 2026-12-19): Kesehatan akun, Prompt Terjadwal, Backup otomatis terjadwal, Kontrol Desktop, dan Wajib VPN/Proxy (kill switch) sebelumnya emoji berwarna campur ikon garis hijau. Sekarang kelimanya ikon garis satu warna yang sama dengan ikon menu lain (hati+denyut, jam alarm, floppy, monitor, perisai) dan semua ikon Saya disamakan ukurannya — aksen hijau yang sama di mode terang dan gelap. Ikon yang sama di rail desktop (Backup/Kontrol/VPN wajib), judul modal fitur itu, tombol Jadwal, dan tombol Cek kesehatan juga diseragamkan. Teks, urutan, fungsi, dan id tidak berubah; emoji di dalam teks pemberitahuan dan label mode koneksi (chip) tetap seperti sebelumnya.
+- **Catatan perubahan di aplikasi sinkron**: Pengaturan aplikasi → Tentang sebelumnya menampilkan catatan lama era 0.6.8 di bawah judul versi berjalan. Sekarang judul mengikuti versi aplikasi dan isinya dibaca dari satu sumber yang sama dengan file catatan perubahan repo ini (versi berjalan + tiga versi sebelumnya: mode koneksi per akun 0.7.7, kill switch Wajib VPN/Proxy 0.7.8, perbaikan layout modal Tambah akun + impor file .conf WireGuard + tombol Tampilan ringkas rapi 0.7.9, ikon Saya seragam 0.7.10), jadi tidak basi lagi selama file ini diperbarui tiap rilis. Dijaga tes `tests/changelog.test.mjs` yang memastikan bagian teratas file ini sama dengan versi aplikasi.
+- **Tidak berubah**: kunci PIN, mode koneksi/kill switch, Kontrol Desktop (termasuk dialog tugasnya), data tersimpan, dan backend Rust (frontend saja).
+- **README diperbarui** — header tengah berlogo aplikasi + tagline + badge versi/platform/bahasa/lisensi, tabel fitur utama, berbagai blok kode (mode koneksi, alur kill switch, JSON aksi Kontrol Desktop, templat variabel, nama file backup), blockquote peringatan PrivateKey dan berhenti darurat, tabel impor config & backup, serta tanya-jawab singkat yang bisa dilipat. Dokumentasi saja, versi aplikasi tetap v0.7.10-ID, tidak perlu build ulang.
+
+---
+
+# Catatan Perubahan — DL Akun Manager v0.7.9-ID
+
+## v0.7.9-ID — perbaiki tumpang tindih modal akun + impor file .conf WireGuard + tombol ringkas sejajar filter
+
+- **Teks Mode koneksi tidak lagi tumpang tindih tombol** (bukti foto HP 2026-12-19): di modal tambah/edit akun, teks petunjuk di bawah tombol Mode koneksi (Langsung/Proxy/Proxy Pool/WireGuard) sebelumnya mulai di belakang tombol baris kedua dan terbaca kacau di semua mode. Penyebabnya margin negatif teks petunjuk dan `display:flex` pada bagian lipat `<details>` Jaringan lanjutan yang tidak andal di WebView Android. Sekarang bagian itu memakai aliran blok dengan jarak eksplisit, tidak ada isi modal yang menyusut di bawah tinggi alaminya, label tombol mode/footer/baris proxy membungkus rapi, dan modal bisa digulir sampai tombol Batal/Buat dan buka (atau Simpan di edit akun) di semua skala tampilan 70–150% dan lebar layar.
+- **📁 Impor file .conf WireGuard**: tombol baru di bagian WireGuard pada tambah akun **dan** edit akun. Membuka pemilih file (mekanisme yang sama seperti lampiran/suara/cadangan), membaca isi file teks `.conf`, dan mengisikannya ke textarea WireGuard yang sama untuk ditinjau — nama file ditampilkan dan **belum tersimpan** sampai Buat dan buka / Simpan / Impor-Simpan WireGuard ditekan, dengan validasi yang sama seperti tempel manual (config rusak tetap ditolak saat simpan). Isi config hanya dibaca di perangkat ini, tidak dikirim ke mana pun; peringatan rahasia PrivateKey tetap tampil. File kosong, bukan teks (biner), atau lebih besar dari 64 KB ditolak dengan pesan jelas Bahasa Indonesia. Kembali dari pemilih file tidak langsung mengunci PIN (pengecualian alur eksternal, dibatasi batas idle/5 menit).
+- **Tombol Tampilan ringkas sejajar baris filter** (bukti foto HP 2026-12-19): di tab Pesan dan Kontak tombol itu sebelumnya menggantung sendiri di kanan baris kedua bawah chip filter (Semua Akun/Bisa Dipakai/Kuota Menipis/Perlu Login). Sekarang chip filter berada di satu baris yang bisa digulir horizontal dan tombol **Tampilan ringkas/standar** tetap sejajar di ujung kanan baris yang sama, konsisten Pesan + Kontak (dan desktop) di semua skala tampilan. Fungsinya tidak berubah.
+- **Tidak berubah**: mode koneksi dan kill switch, kunci PIN (selain pengecualian pemilih file di atas), Kontrol Desktop, data tersimpan, dan backend Rust (frontend saja).
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.8-ID
 
 ## v0.7.8-ID — 🛡️ Wajib VPN/Proxy (kill switch)

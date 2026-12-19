@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "dl-akun-manager"
-version = "0.7.8"
+version = "0.7.10"
 dependencies = [
  "aes-gcm",
  "arboard",
