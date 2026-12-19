@@ -9,7 +9,7 @@
 Pindah akun sekali ketuk, jalankan banyak AI dalam satu grup,
 dan atur jalur koneksi tiap akun sampai ke VPN-nya sendiri.
 
-![Versi](https://img.shields.io/badge/versi-v0.7.12--ID-12b76a?style=for-the-badge)
+![Versi](https://img.shields.io/badge/versi-v0.7.13--ID-12b76a?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Android%20%C2%B7%20iOS%20%C2%B7%20Windows%20%C2%B7%20macOS-2563eb?style=for-the-badge)
 ![Bahasa](https://img.shields.io/badge/antarmuka-Bahasa%20Indonesia-f59e0b?style=for-the-badge)
 ![Lisensi](https://img.shields.io/badge/lisensi-Apache--2.0-6b7280?style=for-the-badge)
@@ -184,7 +184,7 @@ Detail perubahan tiap versi ada di `CATATAN-PERUBAHAN-ID.md`.
 
 <div align="center">
 
-**DL Akun Manager v0.7.12-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
+**DL Akun Manager v0.7.13-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
 
 📄 Lisensi [Apache-2.0](LICENSE)
 

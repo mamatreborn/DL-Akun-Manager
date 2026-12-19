@@ -17389,9 +17389,17 @@ impl SessionManager {
             SoftReload::RefreshCue
           } else if Self::uses_native_direct_stage(&acc) {
             SoftReload::RefreshLightweight
-          } else if let Some(entry) = locked.warm_pool.get_mut(&key) {
+          } else if locked.warm_pool.contains_key(&key) {
+            // Hapus catatan galat sebelum meminjam entri secara
+            // mutabel: memanggil locked.*.remove() selagi entry
+            // (pinjaman mutabel locked.warm_pool) masih hidup adalah
+            // error E0499 di build desktop.
             locked.account_page_errors.remove(&key);
             locked.prewarm_failed.remove(&key);
+            let entry = locked
+              .warm_pool
+              .get_mut(&key)
+              .expect("entri warm_pool baru saja dipastikan ada");
             entry.last_used_ms = now_ms();
             let label = entry.webview_label.clone();
             let probe_notify = entry.probe_notify.clone();

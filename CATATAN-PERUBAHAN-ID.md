@@ -1,3 +1,12 @@
+# Catatan Perubahan — DL Akun Manager v0.7.13-ID
+
+## v0.7.13-ID — perbaikan build desktop (Windows/macOS) dari Build installers #36
+
+- **Build Windows dan macOS merah di Build installers #36** (Android dan iOS hijau, APK/IPA dari run itu tetap bisa dipakai): dua error compile Rust `E0499 cannot borrow locked as mutable more than once` di jalur Segarkan halaman desktop baru v0.7.12 — catatan galat halaman dibersihkan selagi entri WebView masih dipinjam secara mutabel. Sekarang urutan aksesnya dibalik (catatan galat dibersihkan dulu, baru entri dipinjam), perilaku Segarkan tidak berubah sama sekali: reload sungguhan di WebView yang sama, akun kedaluwarsa tetap tampil, status sesi web/protokol dan cookie rotasi sama seperti v0.7.12.
+- **Tidak berubah**: semua fitur dan perilaku v0.7.12, id elemen, kunci PIN, mode koneksi/kill switch, Kontrol Desktop, data tersimpan, dan perilaku HP.
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.12-ID
 
 ## v0.7.12-ID — akun kedaluwarsa tidak hilang dari daftar, Segarkan = reload sungguhan, status sesi tidak salah baca, cookie rotasi ditulis balik
