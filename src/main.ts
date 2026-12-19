@@ -13,6 +13,16 @@ import {
   validateDesktopTask,
   type DesktopAction,
 } from "./desktopControl";
+import {
+  CONNECTION_MODES,
+  connectionModeLabel,
+  connectionModeRouteShort,
+  effectiveConnectionMode,
+  killSwitchBlockReason,
+  killSwitchDraftBlockReason,
+  validateConnectionModeDraft,
+  type ConnectionMode,
+} from "./connectionMode";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -101,6 +111,7 @@ type AccountDraft = {
   proxyTestResult?: ProxyTestResult | null;
   confirmClear?: boolean;
   lightweightChat?: boolean;
+  connectionModeDraft?: ConnectionMode;
   wireguardDraft?: string;
   wireguardSaving?: boolean;
   networkAdvancedOpen?: boolean;
@@ -164,7 +175,7 @@ function resolveAccountPoolSummary(
   snapshot: ManagerSnapshot,
   acc: AccountRecord
 ): { poolName: string; pinnedNodeName: string | null } | null {
-  if (!acc.proxyPoolId) return null;
+  if (effectiveConnectionMode(acc) !== "pool" || !acc.proxyPoolId) return null;
   const pool = (snapshot.proxyPools ?? []).find((pl) => pl.id === acc.proxyPoolId);
   if (!pool) return null;
   return {
@@ -386,13 +397,7 @@ function renderAccountHealthLineHtml(acc: AccountRecord): string {
 }
 
 function accountExitIpRouteShort(rec: AccountHealthRecord): string {
-  return rec.routeKind === "wireguard"
-    ? "WireGuard"
-    : rec.routeKind === "pool"
-      ? "Pool"
-      : rec.routeKind === "proxy"
-        ? "Proxy"
-        : t("Langsung");
+  return t(connectionModeRouteShort(rec.routeKind));
 }
 
 // Baris IP keluar menetap di kartu akun (Kontak HP + desktop). IP hanya
@@ -487,13 +492,7 @@ async function checkOneAccountHealth(acc: AccountRecord): Promise<void> {
         providerId: acc.providerId,
         uuid: acc.uuid,
         checkedAtMs: Date.now(),
-        routeKind: acc.wireguardConfig
-          ? "wireguard"
-          : acc.proxyPoolId
-            ? "pool"
-            : acc.proxyUrl
-              ? "proxy"
-              : "direct",
+        routeKind: effectiveConnectionMode(acc),
         routeLabel: "",
         routeOk: false,
         latencyMs: null,
@@ -573,7 +572,7 @@ function renderAccountHealthDetailHtml(acc: AccountRecord): string {
   const key = accountHealthKey(acc.providerId, acc.uuid);
   const checking = accountHealthCheckingKeys.has(key);
   const rec = accountHealthRecordFor(acc);
-  const hasWireguard = Boolean(acc.wireguardConfig && acc.wireguardConfig.trim());
+  const hasWireguard = effectiveConnectionMode(acc) === "wireguard";
   let bodyHtml: string;
   if (checking) {
     bodyHtml = `<div class="account-health-detail-line"><span class="account-health-spinner" aria-hidden="true"></span><span>${tHtml("Memeriksa kesehatan…")}</span></div>`;
@@ -607,7 +606,7 @@ function renderAccountHealthDetailHtml(acc: AccountRecord): string {
         <button class="btn mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-login-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Login ulang")}</button>
         ${hasWireguard ? `<button class="btn danger-outline mini-test-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-health-wireguard-off-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("Matikan WireGuard")}</button>` : ""}
       </div>
-      ${hasWireguard ? `<div class="account-health-detail-note">${tHtml("Matikan WireGuard menghapus config tersimpan akun ini; untuk mengaktifkan lagi, impor ulang file .conf.")}</div>` : ""}
+      ${hasWireguard ? `<div class="account-health-detail-note">${tHtml("Matikan WireGuard menghapus config tersimpan akun ini dan mode koneksi jatuh ke pengaturan tersimpan berikutnya; untuk mengaktifkan lagi, impor ulang file .conf.")}</div>` : ""}
     </div>
   `;
 }
@@ -701,6 +700,13 @@ type ModalMode =
       error?: string;
     }
   | { kind: "auto-backup"; error?: string }
+  | { kind: "kill-switch" }
+  | {
+      kind: "kill-switch-blocked";
+      providerId: ProviderId;
+      uuid: string;
+      reason: string;
+    }
   | { kind: "desktop-control" }
   | { kind: "desktop-control-approval" }
   | {
@@ -2945,11 +2951,48 @@ function renderLabelChipHtml(label: string, colorId: string | null | undefined):
 function renderAccountLabelChipHtml(acc: AccountRecord): string {
   return renderLabelChipHtml(acc.label ?? "", acc.labelColor);
 }
-// v0.7.4: chip status WireGuard di kartu Kontak saja (bukan Pesan/pemilih
-// grup). Hanya status; isi config tidak pernah ditampilkan di chip.
-function renderWireguardChipHtml(acc: AccountRecord): string {
-  if (!acc.wireguardConfig || !acc.wireguardConfig.trim()) return "";
-  return `<button class="account-wireguard-chip" data-provider-id="${escapeHtml(acc.providerId)}" data-wireguard-chip-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("WireGuard aktif — ketuk untuk pengaturan jaringan")}" type="button">🛡️ WireGuard</button>`;
+// v0.7.7: chip Mode koneksi di kartu Kontak saja (bukan Pesan/pemilih
+// grup), menyatu menggantikan chip WireGuard 0.7.4 — satu chip, tidak
+// dobel. Mode Langsung tanpa chip agar kartu bersih. Ketuk chip membuka
+// edit akun dengan Jaringan lanjutan terbuka (handler data-wireguard-
+// chip-uuid yang sama seperti 0.7.4). Hanya status mode; isi config
+// tidak pernah ditampilkan di chip.
+// v0.7.8: saat 🛡️ Wajib VPN/Proxy aktif, akun yang terblokir (Langsung,
+// atau Proxy/Pool/WireGuard tanpa config) memakai chip peringatan yang
+// sama tempatnya — tetap satu chip per kartu, ketuk membuka Jaringan
+// lanjutan untuk memperbaikinya.
+function renderConnectionModeChipHtml(state: ManagerSnapshot, acc: AccountRecord): string {
+  const mode = effectiveConnectionMode(acc);
+  const blockedReason = killSwitchReasonForAccount(state, acc);
+  if (blockedReason) {
+    const label =
+      mode === "direct"
+        ? t("⚠️ Langsung — terblokir")
+        : t("⚠️ {0} — terblokir", t(connectionModeRouteShort(mode)));
+    return `<button class="account-wireguard-chip account-connection-mode-chip mode-${mode} is-blocked" data-provider-id="${escapeHtml(acc.providerId)}" data-wireguard-chip-uuid="${escapeHtml(acc.uuid)}" title="${escapeHtml(t("Terblokir Wajib VPN/Proxy: {0} — ketuk untuk pengaturan jaringan", t(blockedReason)))}" type="button">${escapeHtml(label)}</button>`;
+  }
+  if (mode === "direct") return "";
+  const label = connectionModeLabel(mode);
+  return `<button class="account-wireguard-chip account-connection-mode-chip mode-${mode}" data-provider-id="${escapeHtml(acc.providerId)}" data-wireguard-chip-uuid="${escapeHtml(acc.uuid)}" title="${escapeHtml(t("Mode koneksi: {0} — ketuk untuk pengaturan jaringan", t(label)))}" type="button">${escapeHtml(t(label))}</button>`;
+}
+// v0.7.8: strip indikator kill switch di atas daftar Kontak dan Pesan
+// (HP + desktop, tepat sekali tiap permukaan). Hanya tampil saat
+// sakelar aktif; menyebut berapa akun yang sedang terblokir.
+function renderKillSwitchBannerHtml(state: ManagerSnapshot): string {
+  if (!killSwitchEnabled) return "";
+  const blockedCount = state.accounts.filter(
+    (acc) => killSwitchReasonForAccount(state, acc)
+  ).length;
+  const text =
+    blockedCount > 0
+      ? t(
+          "🛡️ Wajib VPN/Proxy aktif — {0} akun terblokir (mode Langsung / tanpa config) tidak bisa login/chat/grup sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan.",
+          blockedCount
+        )
+      : t(
+          "🛡️ Wajib VPN/Proxy aktif — semua akun sudah lewat Proxy/Pool/WireGuard."
+        );
+  return `<div class="kill-switch-banner" role="status">${escapeHtml(text)}</div>`;
 }
 // Filter label khusus tab Kontak (terpisah dari filter status di atas;
 // daftar Pesan tidak ikut disembunyikan).
@@ -3257,7 +3300,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.6";
+const DL_APP_VERSION = "0.7.8";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -3751,6 +3794,11 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           <span aria-hidden="true">🖥️</span>
           <span>${tHtml("Kontrol")}</span>
           ${dcSession ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
+        </button>
+        <button id="open-kill-switch-btn" class="wx-rail-util-btn" title="${tHtml("🛡️ Wajib VPN/Proxy (kill switch) — akun Langsung tidak bisa login/chat/grup")}" type="button">
+          <span aria-hidden="true">🛡️</span>
+          <span>${tHtml("VPN wajib")}</span>
+          ${killSwitchEnabled ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
         </button>
         <button id="theme-toggle-btn" class="wx-rail-util-btn" title="${tHtml("Tema: {0} (klik untuk mengubah)", themeLabel(themeMode))}" type="button">
           ${themeIcon(themeMode)}
@@ -4266,7 +4314,7 @@ function renderDesktopContactsTab(
                               ? poolSummary.pinnedNodeName
                                 ? t("Pool: {0} · {1}", poolSummary.poolName, poolSummary.pinnedNodeName)
                                 : t("Pool: {0}", poolSummary.poolName)
-                              : acc.proxyUrl
+                              : effectiveConnectionMode(acc) === "proxy" && acc.proxyUrl
                                 ? t("Proxy khusus")
                                 : "";
                             const statusSub =
@@ -4295,7 +4343,7 @@ function renderDesktopContactsTab(
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                                     ${renderAccountLabelChipHtml(acc)}
-                                    ${renderWireguardChipHtml(acc)}
+                                    ${renderConnectionModeChipHtml(state, acc)}
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("Buka percakapan"))}</div>
                                   ${renderAccountHealthLineHtml(acc)}
@@ -4450,7 +4498,7 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
     : pools;
   const boundCountByPool = new Map<string, AccountRecord[]>();
   for (const acc of state.accounts) {
-    if (acc.proxyPoolId) {
+    if (effectiveConnectionMode(acc) === "pool" && acc.proxyPoolId) {
       const arr = boundCountByPool.get(acc.proxyPoolId) ?? [];
       arr.push(acc);
       boundCountByPool.set(acc.proxyPoolId, arr);
@@ -4458,7 +4506,7 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
   }
   const directCustomProxies = state.accounts.filter(
     (a) =>
-      !a.proxyPoolId &&
+      effectiveConnectionMode(a) === "proxy" &&
       a.proxyUrl &&
       (!q ||
         a.alias.toLowerCase().includes(q) ||
@@ -4627,6 +4675,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
       ${renderDesktopQuickMenu(state)}
       ${(desktopTab === "chats" || desktopTab === "contacts") ? renderDlQuickSwitchHtml(state) : ""}
       ${desktopTab === "chats" ? renderChatPlatformFilterBar(state, "desktop") : ""}
+      ${(desktopTab === "chats" || desktopTab === "contacts") ? renderKillSwitchBannerHtml(state) : ""}
       ${renderConflictsHtml(state)}
       <div class="wx-list-scroll account-list">
         ${bodyHtml}
@@ -4769,13 +4818,18 @@ function renderDesktopDetailDrawer(
   const cookieExp = formatCookieExpiry(acc);
   const poolSummary = resolveAccountPoolSummary(state, acc);
   const drawerHealth = proxyHealthMap.get(proxyHealthKey(acc.providerId, acc.uuid));
+  const drawerMode = effectiveConnectionMode(acc);
   const drawerProxyText = poolSummary
     ? drawerHealth?.routeLabel
       ? drawerHealth.routeLabel
       : poolSummary.pinnedNodeName
         ? t("Pool · {0} · {1} (tetap)", poolSummary.poolName, poolSummary.pinnedNodeName)
         : t("Pool · {0} (otomatis)", poolSummary.poolName)
-    : acc.proxyUrl || t("Koneksi langsung");
+    : drawerMode === "wireguard"
+      ? t("🛡️ WireGuard (VPN)")
+      : drawerMode === "proxy" && acc.proxyUrl
+        ? acc.proxyUrl
+        : t("🌐 Langsung");
   const pinId = `acc:${acc.providerId}:${acc.uuid}`;
   const lightweight = usesNativeDirectStage(acc);
   const presence = resolveAccountPresence(state, acc);
@@ -4894,13 +4948,16 @@ function renderDesktopStageArea(
     const quotaState = resolveQuotaState(activeAcc);
     const presence = resolveAccountPresence(state, activeAcc);
     const poolSummary = resolveAccountPoolSummary(state, activeAcc);
+    const activeMode = effectiveConnectionMode(activeAcc);
     const routeLabel = poolSummary
       ? poolSummary.pinnedNodeName
         ? t("Pool proxy: {0} · {1}", poolSummary.poolName, poolSummary.pinnedNodeName)
         : t("Pool proxy: {0}", poolSummary.poolName)
-      : activeAcc.proxyUrl
-        ? t("Proxy khusus")
-        : "";
+      : activeMode === "wireguard"
+        ? t("🛡️ WireGuard (VPN)")
+        : activeMode === "proxy" && activeAcc.proxyUrl
+          ? t("Proxy khusus")
+          : "";
     const supportsLightweight =
       (activeAcc.providerId === "hark" || activeAcc.providerId === "muse") &&
       (activeAcc.authState === "authenticated" || Boolean(activeAcc.lightweightChat));
@@ -6142,6 +6199,8 @@ async function callCommand(
   args: Record<string, unknown> = {},
   optimisticTarget: AccountKey | null = null
 ): Promise<boolean> {
+  // v0.7.8: gerbang kill switch sebelum apa pun terkirim/terbuka.
+  if (killSwitchGateCommand(cmd, args)) return false;
   const isNavCmd =
     cmd === "switch_account" || cmd === "select_group_chat" || cmd === "select_provider";
   const isGroupSendCmd = cmd === "send_group_message";
@@ -6488,6 +6547,40 @@ function formatScheduledDateTime(ms: number): string {
 }
 
 async function sendScheduledPrompt(item: ScheduledPrompt): Promise<void> {
+  // v0.7.8: kill switch — jadwal ke akun/grup terblokir tidak jalan;
+  // alasannya dilempar supaya tercatat di lastError jadwal itu (tempat
+  // catatan status yang sama dengan kegagalan kirim lain).
+  if (killSwitchEnabled && snapshot) {
+    if (item.targetType === "group" && item.groupId) {
+      const group = snapshot.groupChats.find((g) => g.id === item.groupId);
+      const blocked = group
+        ? killSwitchGroupBlocked(snapshot, group, null, null)
+        : [];
+      if (blocked.length > 0) {
+        throw new Error(
+          t(
+            "🛡️ Wajib VPN/Proxy aktif — prompt terjadwal tidak dikirim. Akun terblokir: {0}.",
+            killSwitchBlockedListText(blocked)
+          )
+        );
+      }
+    } else if (item.providerId && item.uuid) {
+      const acc = findAccountRecord(snapshot, {
+        providerId: item.providerId as ProviderId,
+        uuid: item.uuid,
+      });
+      const reason = acc ? killSwitchReasonForAccount(snapshot, acc) : null;
+      if (acc && reason) {
+        throw new Error(
+          t(
+            "🛡️ Wajib VPN/Proxy aktif — prompt terjadwal tidak dikirim. Akun \"{0}\" terblokir: {1}.",
+            localizeAccountAlias(acc.alias),
+            t(reason)
+          )
+        );
+      }
+    }
+  }
   if (item.targetType === "group") {
     if (!item.groupId) throw new Error(t("Grup tujuan tidak ditemukan"));
     const ok = await callCommand("send_group_message", {
@@ -7266,6 +7359,247 @@ function saveDcSettings(): void {
   }
 }
 
+// === 🛡️ Wajib VPN/Proxy (kill switch) (v0.7.8) ===
+// Sakelar global di Saya (sel mobile + rail desktop membuka modal yang
+// sama, pola Backup otomatis/Kontrol Desktop), bawaan MATI, tersimpan
+// lokal di perangkat ini (pola Prompt Terjadwal/backup/DC). Bila aktif,
+// akun mode Langsung — dan akun Proxy/Pool/WireGuard yang pengaturannya
+// kosong/hilang (fail-closed) — tidak bisa login/chat personal/grup:
+// gerbangnya di callCommand (switch/reload/clear/import cookie, kirim
+// grup, retry/sync grup), kirim chat personal, Prompt Terjadwal, dan
+// mulai sesi Kontrol Desktop. Logika murni ada di
+// src/connectionMode.ts (diuji tests/killSwitch.test.mjs). Yang tetap
+// boleh saat aktif: buka aplikasi, PIN, pengaturan (termasuk mematikan
+// sakelar ini), edit akun/mode, backup/restore, galeri/pencarian lokal,
+// cek kesehatan/IP, hapus akun — jalur-jalur itu tidak melewati gerbang.
+// Batas jujur: aplikasi tidak bisa membuktikan server VPN/proxy benar-
+// benar meneruskan trafik sebelum koneksi pertama (cek kesehatan/IP
+// buktinya), dan VPN sistem pihak ketiga (mis. Avira) tidak terdeteksi
+// aplikasi, jadi akun Langsung tetap terblokir walau VPN sistem menyala.
+const KILL_SWITCH_STORAGE_KEY = "dl.kill_switch.v1";
+
+function loadKillSwitchEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(KILL_SWITCH_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { enabled?: unknown };
+    return parsed.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+let killSwitchEnabled: boolean = loadKillSwitchEnabled();
+
+function saveKillSwitchEnabled(): void {
+  try {
+    localStorage.setItem(
+      KILL_SWITCH_STORAGE_KEY,
+      JSON.stringify({ enabled: killSwitchEnabled })
+    );
+  } catch {
+    // localStorage penuh/diblokir: pengaturan tetap berlaku sesi ini.
+  }
+}
+
+/** Alasan akun terblokir kill switch (dengan konteks pool), atau null. */
+function killSwitchReasonForAccount(
+  state: ManagerSnapshot,
+  acc: AccountRecord
+): string | null {
+  return killSwitchBlockReason(acc, killSwitchEnabled, {
+    poolExists: acc.proxyPoolId
+      ? (state.proxyPools ?? []).some((pl) => pl.id === acc.proxyPoolId)
+      : undefined,
+  });
+}
+
+interface KillSwitchBlockedAccount {
+  acc: AccountRecord;
+  reason: string;
+}
+
+/** Akun web dari daftar kunci yang terblokir (agen API/CLI dilewati). */
+function killSwitchBlockedAccounts(
+  state: ManagerSnapshot,
+  keys: AccountKey[]
+): KillSwitchBlockedAccount[] {
+  if (!killSwitchEnabled) return [];
+  const seen = new Set<string>();
+  const out: KillSwitchBlockedAccount[] = [];
+  for (const key of keys) {
+    const base = baseMemberKey(key);
+    const id = `${base.providerId}:${base.uuid}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const acc = findAccountRecord(state, key);
+    if (!acc) continue;
+    const reason = killSwitchReasonForAccount(state, acc);
+    if (reason) out.push({ acc, reason });
+  }
+  return out;
+}
+
+/**
+ * Akun terblokir yang terlibat dalam satu kiriman grup. Target eksplisit
+ * dan/atau kanal otomatis menentukan yang terlibat; tanpa keduanya
+ * semua anggota grup terlibat (semantik backend targetMembers null).
+ */
+function killSwitchGroupBlocked(
+  state: ManagerSnapshot,
+  group: GroupChatRecord,
+  targetMembers: AccountKey[] | null | undefined,
+  autoChannels: string[] | null | undefined
+): KillSwitchBlockedAccount[] {
+  if (!killSwitchEnabled) return [];
+  const involved: AccountKey[] = [];
+  if (targetMembers && targetMembers.length > 0) involved.push(...targetMembers);
+  if (autoChannels && autoChannels.length > 0) {
+    for (const member of group.members) {
+      if (autoChannels.includes(resolveMemberCategory(state, member).id)) {
+        involved.push(member);
+      }
+    }
+  }
+  if (involved.length === 0) involved.push(...group.members);
+  return killSwitchBlockedAccounts(state, involved);
+}
+
+/** "Nama" (alasan); "Nama2" (alasan2) — untuk pesan penolakan grup. */
+function killSwitchBlockedListText(blocked: KillSwitchBlockedAccount[]): string {
+  return blocked
+    .map((b) => `"${localizeAccountAlias(b.acc.alias)}" (${t(b.reason)})`)
+    .join("; ");
+}
+
+/**
+ * Penolakan satu akun (login/chat personal): layar jelas dengan tombol
+ * langsung ke Jaringan lanjutan akun itu. Bila modal lain sedang
+ * terbuka (mis. edit akun saat impor Cookie), jangan timpa modalnya —
+ * cukup pemberitahuan; pemanggil modal mengisi modal.error sendiri.
+ */
+function showKillSwitchBlockedAccount(acc: AccountRecord, reason: string): void {
+  if (modal.kind === "none" || modal.kind === "cue-auth") {
+    void setModal({
+      kind: "kill-switch-blocked",
+      providerId: acc.providerId,
+      uuid: acc.uuid,
+      reason,
+    });
+  } else {
+    showInlineNotice(
+      t(
+        "🛡️ Wajib VPN/Proxy aktif — akun \"{0}\" terblokir: {1}.",
+        localizeAccountAlias(acc.alias),
+        t(reason)
+      )
+    );
+  }
+}
+
+/**
+ * Pesan penolakan untuk titik invoke langsung di luar callCommand
+ * (kirim chat personal, login dot, impor Cookie xiaodou), atau null
+ * bila boleh jalan.
+ */
+function killSwitchDirectBlockText(
+  state: ManagerSnapshot,
+  providerId: ProviderId,
+  uuid: string
+): string | null {
+  if (!killSwitchEnabled) return null;
+  const acc = findAccountRecord(state, { providerId, uuid });
+  if (!acc) return null;
+  const reason = killSwitchReasonForAccount(state, acc);
+  if (!reason) return null;
+  return t(
+    "🛡️ Wajib VPN/Proxy aktif — akun \"{0}\" terblokir: {1}.",
+    localizeAccountAlias(acc.alias),
+    t(reason)
+  );
+}
+
+/**
+ * Gerbang terpusat di callCommand: satu pintu untuk switch/login
+ * WebView, kirim grup (manual, Prompt Terjadwal, Kontrol Desktop), dan
+ * retry/sync grup — semua jalur pemanggil tertutup, termasuk pintasan
+ * keyboard, lompat dari pencarian/notifikasi, dan smart switch.
+ * Mengembalikan true bila perintah ditolak (pesan sudah ditampilkan).
+ * Sakelar mati = selalu false (perilaku persis 0.7.7).
+ */
+function killSwitchGateCommand(cmd: string, args: Record<string, unknown>): boolean {
+  if (!killSwitchEnabled || !snapshot) return false;
+  const state = snapshot;
+  if (
+    cmd === "switch_account" ||
+    cmd === "reload_account" ||
+    cmd === "clear_account_data" ||
+    cmd === "import_account_cookies"
+  ) {
+    const providerId = typeof args.providerId === "string" ? args.providerId : "";
+    const uuid = typeof args.uuid === "string" ? args.uuid : "";
+    if (!providerId || !uuid) return false;
+    const acc = findAccountRecord(state, { providerId: providerId as ProviderId, uuid });
+    if (!acc) return false; // agen API/CLI: bukan akun web, tidak diatur mode koneksi
+    const reason = killSwitchReasonForAccount(state, acc);
+    if (!reason) return false;
+    if (cmd === "import_account_cookies" && modal.kind === "rename") {
+      modal.error = t(
+        "🛡️ Wajib VPN/Proxy aktif — impor Cookie ditolak untuk akun \"{0}\": {1}.",
+        localizeAccountAlias(acc.alias),
+        t(reason)
+      );
+      render();
+    } else {
+      showKillSwitchBlockedAccount(acc, reason);
+    }
+    return true;
+  }
+  if (cmd === "send_group_message") {
+    const groupId = typeof args.groupId === "string" ? args.groupId : "";
+    const group = state.groupChats.find((g) => g.id === groupId);
+    if (!group) return false;
+    const blocked = killSwitchGroupBlocked(
+      state,
+      group,
+      (args.targetMembers as AccountKey[] | null | undefined) ?? null,
+      (args.autoChannels as string[] | null | undefined) ?? null
+    );
+    if (blocked.length === 0) return false;
+    showInlineNotice(
+      t(
+        "🛡️ Wajib VPN/Proxy aktif — pesan grup tidak dikirim. Akun terblokir: {0}. Ganti mode akun itu di Jaringan lanjutan, atau matikan sakelarnya di Saya.",
+        killSwitchBlockedListText(blocked)
+      )
+    );
+    return true;
+  }
+  if (cmd === "retry_group_message" || cmd === "sync_group_message_reply") {
+    const groupId = typeof args.groupId === "string" ? args.groupId : "";
+    const msgId = typeof args.msgId === "string" ? args.msgId : "";
+    const group = state.groupChats.find((g) => g.id === groupId);
+    if (!group) return false;
+    // Target pesan asal bila tercatat; selain itu semua anggota —
+    // retry/sync bisa menyentuh anggota mana pun (fail-closed).
+    const msg = group.messages.find((m) => m.id === msgId);
+    const blocked = killSwitchGroupBlocked(
+      state,
+      group,
+      msg && msg.targets.length > 0 ? msg.targets : null,
+      null
+    );
+    if (blocked.length === 0) return false;
+    showInlineNotice(
+      t(
+        "🛡️ Wajib VPN/Proxy aktif — kirim ulang/sinkron balasan grup ditolak. Akun terblokir: {0}.",
+        killSwitchBlockedListText(blocked)
+      )
+    );
+    return true;
+  }
+  return false;
+}
+
 function dcBlocklist(): string[] {
   return dcSettings.blocklistText
     .split("\n")
@@ -7425,6 +7759,25 @@ function dcOpenTaskDialog(groupId: string): void {
   }
   const group = snapshot?.groupChats.find((g) => g.id === groupId);
   if (!group) return;
+  // v0.7.8: kill switch — bila semua anggota web grup terblokir, sesi
+  // pasti tidak bisa mulai; tolak sebelum dialog tugas diisi. Bila
+  // sebagian bersih, pelaksana terpilih diputuskan gerbang di
+  // dcStartSession.
+  if (killSwitchEnabled && snapshot) {
+    const webMembers = group.members.filter(
+      (m) => !isExternalProviderId(m.providerId)
+    );
+    const blocked = killSwitchBlockedAccounts(snapshot, webMembers);
+    if (webMembers.length > 0 && blocked.length === webMembers.length) {
+      showInlineNotice(
+        t(
+          "🛡️ Wajib VPN/Proxy aktif — sesi Kontrol Desktop tidak dimulai. Akun terblokir: {0}. Ganti mode akun itu di Jaringan lanjutan, atau matikan sakelarnya di Saya.",
+          killSwitchBlockedListText(blocked)
+        )
+      );
+      return;
+    }
+  }
   void setModal({
     kind: "desktop-control-task",
     groupId,
@@ -7487,6 +7840,21 @@ async function dcStartSession(
   }
   const group = snapshot?.groupChats.find((g) => g.id === groupId);
   if (!group) return;
+  // v0.7.8: kill switch — pengiriman ke grup mengikuti aturan grup;
+  // sesi tidak mulai bila pelaksana/grup terblokir. Kontrol Desktop
+  // lokalnya sendiri (screenshot/klik) tidak terpengaruh sakelar ini.
+  if (killSwitchEnabled && snapshot) {
+    const blocked = killSwitchGroupBlocked(snapshot, group, targetMembers, null);
+    if (blocked.length > 0) {
+      showInlineNotice(
+        t(
+          "🛡️ Wajib VPN/Proxy aktif — sesi Kontrol Desktop tidak dimulai. Akun terblokir: {0}. Ganti mode akun itu di Jaringan lanjutan, atau matikan sakelarnya di Saya.",
+          killSwitchBlockedListText(blocked)
+        )
+      );
+      return;
+    }
+  }
   dcStarting = true;
   render();
   try {
@@ -8754,9 +9122,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const selectedPool = accountModal.proxyPoolIdDraft
       ? pools.find((pl) => pl.id === accountModal.proxyPoolIdDraft) ?? null
       : null;
-    const hasSessionTemplate = selectedPool
-      ? selectedPool.proxies.some((p) => /\{session\}|%7bsession%7d/i.test(p))
-      : /\{session\}|%7bsession%7d/i.test(modal.proxyDraft);
+    const connectionMode: ConnectionMode =
+      modal.connectionModeDraft ??
+      (currentAcc ? effectiveConnectionMode(currentAcc) : "direct");
+    const hasSessionTemplate =
+      connectionMode === "pool" && selectedPool
+        ? selectedPool.proxies.some((p) => /\{session\}|%7bsession%7d/i.test(p))
+        : connectionMode === "proxy" &&
+          /\{session\}|%7bsession%7d/i.test(modal.proxyDraft);
     const poolNodeOptions = selectedPool
       ? [
           ...(selectedPool.subscriptionNodes ?? [])
@@ -8776,15 +9149,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     // Keadaan lipat disimpan di draft (event toggle) agar bertahan render
     // ulang, mis. setelah uji proxy. Summary hanya status, tanpa isi config.
     const wireguardInstalled = Boolean(currentAcc?.wireguardConfig?.trim());
-    const wireguardDraftFilled = Boolean((modal.wireguardDraft ?? "").trim());
     const networkAdvancedOpen =
       modal.networkAdvancedOpen ??
-      Boolean(wireguardInstalled || currentAcc?.proxyUrl || currentAcc?.proxyPoolId);
-    const networkSummaryStatus = wireguardInstalled
-      ? t(" · 🛡️ WireGuard terpasang")
-      : creating && wireguardDraftFilled
-        ? t(" · 🛡️ WireGuard diisi")
-        : "";
+      Boolean(
+        connectionMode !== "direct" ||
+          wireguardInstalled ||
+          currentAcc?.proxyUrl ||
+          currentAcc?.proxyPoolId ||
+          // v0.7.8: kill switch aktif + mode Langsung = terblokir;
+          // buka lipatan supaya mode bisa langsung diganti.
+          killSwitchEnabled
+      );
+    const networkSummaryStatus = ` · ${t(connectionModeLabel(connectionMode))}`;
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
@@ -8805,88 +9181,71 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="modal-hint">${tHtml("Chip label tampil di kartu Kontak, daftar Pesan, dan pemilih anggota grup, dan ikut tersimpan di backup .dlam. Kosongkan teksnya untuk menghapus label.")}</div>
           ` : ""}
           <details id="modal-network-advanced" class="network-advanced" ${networkAdvancedOpen ? "open" : ""}>
-            <summary>${tHtml("🌐 Jaringan lanjutan (Proxy & WireGuard)")}${escapeHtml(networkSummaryStatus)}</summary>
-          ${supportsProxy ? `
-            ${pools.length > 0 ? `
-              <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("Rute proxy (pilih pool atau proxy khusus)")}</label>
-              <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
-                <option value="" ${!selectedPool ? "selected" : ""}>${tHtml("Tanpa pool (proxy khusus atau jaringan sistem)")}</option>
-                ${pools
-                  .map(
-                    (pl) =>
-                      `<option value="${escapeHtml(pl.id)}" ${accountModal.proxyPoolIdDraft === pl.id ? "selected" : ""}>${tHtml(pl.dynamicRotating ? "Pool proxy · {0} [Dinamis]" : "Pool proxy · {0}", escapeHtml(pl.name))}</option>`
-                  )
-                  .join("")}
-              </select>
-            ` : ""}
-            ${
-              selectedPool
-                ? `
-                  <label class="modal-desc" for="modal-proxy-pool-node-select">${tHtml("Node tertentu (opsional; secara default ditetapkan otomatis per akun)")}</label>
-                  <div class="proxy-input-row">
-                    <select id="modal-proxy-pool-node-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
-                      <option value="" ${!accountModal.proxyPoolNodeIdDraft ? "selected" : ""}>${tHtml("Penetapan otomatis (dengan failover)")}</option>
-                      ${poolNodeOptions
-                        .map(
-                          (opt) =>
-                            `<option value="${escapeHtml(opt.id)}" ${accountModal.proxyPoolNodeIdDraft === opt.id ? "selected" : ""}>${escapeHtml(opt.label)}</option>`
-                        )
-                        .join("")}
-                    </select>
-                    ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("Mengganti IP...") : t("Ganti IP")}</button>` : ""}
-                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("Memeriksa... (2)") : t("Uji dan cek IP")}</button>
-                  </div>
-                `
-                : `
-                  <label class="modal-desc" for="modal-proxy-input">${tHtml("Proxy khusus (HTTP / SOCKS5, kosongkan untuk jaringan sistem)")}</label>
-                  <div class="proxy-input-row">
-                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http://127.0.0.1:7890 atau socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-                    ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("Mengganti IP...") : t("Ganti IP")}</button>` : ""}
-                    <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("Memeriksa... (2)") : t("Uji dan cek IP")}</button>
-                  </div>
-                  ${
-                    !isMobilePlatform(state.platform)
-                      ? `
-                        <label class="modal-check-row">
-                          <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
-                          <span>${tHtml("Rutekan lewat proxy relai global (rantai 2 lompatan: Relai -> IP tujuan)")}</span>
-                        </label>
-                        ${
-                          modal.proxyViaRelayDraft
-                            ? `<div class="modal-hint">${
-                                state.settings.relayProxy?.enabled
-                                  ? tHtml("Relai global aktif. Lalu lintas dirantai Relai -> IP tujuan di dalam sing-box tanpa memerlukan Clash/Shadowrocket.")
-                                  : tHtml("Relai global belum diaktifkan. Atur dan aktifkan lebih dulu di modal Pool Proxy.")
-                              }</div>`
-                            : ""
-                        }
-                      `
-                      : ""
-                  }
-                `
-            }
-            ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
-            <div class="modal-hint">${
-              selectedPool
-                ? tHtml("Node yang disematkan dicoba lebih dulu. Jika semua node pool gagal, aplikasi memblokir akses langsung. Jalankan uji untuk memverifikasi node terpilih dan IP keluar.")
-                : tHtml(
-                    "Berlaku untuk halaman dalam aplikasi dan koneksi langsung. Browser eksternal dan pengecekan pembaruan memakai koneksinya sendiri. Resin mendukung {0}, {1}, dan {2}.",
-                    "<code>{account}</code>",
-                    "<code>{provider}</code>",
-                    "<code>{short_uuid}</code>"
-                  )
-            }</div>
-          ` : ""}
-          <div class="cookie-import-section">
-            <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
-            ${creating ? `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; config diterapkan saat Buat dan buka, sebelum halaman login dibuka. Tunnel berjalan di dalam aplikasi khusus akun ini, tanpa VPN sistem, dan mengalahkan proxy biasa.")}</div>` : currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Koneksi akun ini melewati tunnel dan mengalahkan proxy biasa.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; tunnel berjalan di dalam aplikasi khusus akun ini, tanpa VPN sistem.")}</div>`}
-            <div class="modal-hint">${tHtml("⚠️ Config ini rahasia (ada PrivateKey di dalamnya) — jangan dibagikan ke siapa pun.")}</div>
-            <textarea id="modal-wireguard-input" class="modal-textarea compact-cookie-textarea" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.2.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820&#10;AllowedIPs = 0.0.0.0/0" spellcheck="false" ${saving || modal.wireguardSaving ? "disabled" : ""}>${escapeHtml(modal.wireguardDraft ?? "")}</textarea>
-            <div class="cookie-import-actions">
-              <span class="modal-hint">${tHtml("Hanya TCP yang diteruskan; DNS diselesaikan lewat tunnel.")}</span>
-              ${creating ? `<button id="modal-wireguard-clear-btn" class="btn danger-outline mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Hapus isian")}</button>` : `${currentAcc?.wireguardConfig ? `<button id="modal-wireguard-remove-btn" class="btn danger-outline mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("Hapus WireGuard")}</button>` : ""}<button id="modal-wireguard-save-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${modal.wireguardSaving ? t("Menyimpan...") : t("Impor / Simpan WireGuard")}</button>`}
+            <summary>${tHtml("🌐 Jaringan lanjutan (Mode koneksi)")}${escapeHtml(networkSummaryStatus)}</summary>
+            <label class="modal-desc">${tHtml("Mode koneksi")}</label>
+            <div class="connection-mode-picker" role="radiogroup" aria-label="${tHtml("Mode koneksi")}">
+              ${CONNECTION_MODES.map(
+                (mode) =>
+                  `<button class="connection-mode-btn ${connectionMode === mode ? "selected" : ""}" data-connection-mode="${mode}" type="button" role="radio" aria-checked="${connectionMode === mode ? "true" : "false"}" ${saving || proxyTesting || accountModal.wireguardSaving || (killSwitchEnabled && mode === "direct") ? "disabled" : ""}>${escapeHtml(t(connectionModeLabel(mode)))}</button>`
+              ).join("")}
             </div>
-          </div>
+            ${killSwitchEnabled ? `<div class="modal-hint">${tHtml("🛡️ Wajib VPN/Proxy (kill switch) aktif: mode Langsung tidak bisa dipilih/disimpan. ${0} Pilih Proxy, Proxy Pool, atau WireGuard (VPN) beserta pengaturannya, atau matikan sakelarnya di Saya.", creating ? t("Login pertama akun baru wajib lewat Proxy/Pool/WireGuard.") : connectionMode === "direct" ? t("Akun ini masih mode Langsung dan sedang terblokir — modal ini tetap bisa dibuka untuk mengganti modenya.") : "")}</div>` : ""}
+            <div class="modal-hint">${tHtml("Mode terpilih adalah jalur yang benar-benar dipakai akun ini (chat, halaman dalam aplikasi, cek kesehatan, dan IP keluar). Pengaturan mode lain yang sudah tersimpan tidak dihapus, hanya tidak dipakai selama mode lain aktif, jadi pindah mode tidak menghilangkan config.")}</div>
+            ${connectionMode === "direct" ? `
+              <div class="modal-hint">${tHtml("🌐 Langsung: akun ini memakai jaringan sistem HP/PC apa adanya, tanpa proxy dan tanpa tunnel WireGuard dari aplikasi ini.")}</div>
+            ` : ""}
+            ${connectionMode === "proxy" ? (supportsProxy ? `
+              <label class="modal-desc" for="modal-proxy-input">${tHtml("Alamat proxy (HTTP / SOCKS5)")}</label>
+              <div class="proxy-input-row">
+                <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http://127.0.0.1:7890 atau socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+                ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("Mengganti IP...") : t("Ganti IP")}</button>` : ""}
+                <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("Memeriksa... (2)") : t("Uji dan cek IP")}</button>
+              </div>
+              ${!isMobilePlatform(state.platform) ? `
+                <label class="modal-check-row">
+                  <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
+                  <span>${tHtml("Rutekan lewat proxy relai global (rantai 2 lompatan: Relai -> IP tujuan)")}</span>
+                </label>
+                ${modal.proxyViaRelayDraft ? `<div class="modal-hint">${state.settings.relayProxy?.enabled ? tHtml("Relai global aktif. Lalu lintas dirantai Relai -> IP tujuan di dalam sing-box tanpa memerlukan Clash/Shadowrocket.") : tHtml("Relai global belum diaktifkan. Atur dan aktifkan lebih dulu di modal Pool Proxy.")}</div>` : ""}
+              ` : ""}
+              ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
+              <div class="modal-hint">${tHtml("Berlaku untuk halaman dalam aplikasi dan koneksi langsung. Browser eksternal dan pengecekan pembaruan memakai koneksinya sendiri. Resin mendukung {0}, {1}, dan {2}.", "<code>{account}</code>", "<code>{provider}</code>", "<code>{short_uuid}</code>")}</div>
+            ` : `<div class="modal-hint">${tHtml("Proxy per akun tidak didukung di platform ini.")}</div>`) : ""}
+            ${connectionMode === "pool" ? (supportsProxy ? `
+              ${pools.length > 0 ? `
+                <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("Pilih pool proxy")}</label>
+                <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
+                  <option value="" ${!selectedPool ? "selected" : ""}>${tHtml("— Pilih pool —")}</option>
+                  ${pools.map((pl) => `<option value="${escapeHtml(pl.id)}" ${accountModal.proxyPoolIdDraft === pl.id ? "selected" : ""}>${tHtml(pl.dynamicRotating ? "Pool proxy · {0} [Dinamis]" : "Pool proxy · {0}", escapeHtml(pl.name))}</option>`).join("")}
+                </select>
+              ` : `<div class="modal-hint">${tHtml("Belum ada pool proxy. Buat pool dulu lewat Kelola pool, lalu kembali ke sini untuk memilihnya.")}</div>`}
+              ${selectedPool ? `
+                <label class="modal-desc" for="modal-proxy-pool-node-select">${tHtml("Node tertentu (opsional; secara default ditetapkan otomatis per akun)")}</label>
+                <div class="proxy-input-row">
+                  <select id="modal-proxy-pool-node-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
+                    <option value="" ${!accountModal.proxyPoolNodeIdDraft ? "selected" : ""}>${tHtml("Penetapan otomatis (dengan failover)")}</option>
+                    ${poolNodeOptions.map((opt) => `<option value="${escapeHtml(opt.id)}" ${accountModal.proxyPoolNodeIdDraft === opt.id ? "selected" : ""}>${escapeHtml(opt.label)}</option>`).join("")}
+                  </select>
+                  ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("Mengganti IP...") : t("Ganti IP")}</button>` : ""}
+                  <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("Memeriksa... (2)") : t("Uji dan cek IP")}</button>
+                </div>
+              ` : ""}
+              ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
+              <div class="modal-hint">${tHtml("Node yang disematkan dicoba lebih dulu. Jika semua node pool gagal, aplikasi memblokir akses langsung. Jalankan uji untuk memverifikasi node terpilih dan IP keluar.")}</div>
+            ` : `<div class="modal-hint">${tHtml("Proxy per akun tidak didukung di platform ini.")}</div>`) : ""}
+            ${connectionMode === "wireguard" ? `
+            <div class="cookie-import-section">
+              <label class="modal-desc" for="modal-wireguard-input">${tHtml("WireGuard per akun (tempel isi file .conf)")}</label>
+              ${creating ? `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia; config diterapkan saat Buat dan buka, sebelum halaman login dibuka, jadi login pertama sudah lewat tunnel akun ini.")}</div>` : currentAcc?.wireguardConfig ? `<div class="modal-hint">${escapeHtml(t("Terpasang: {0} · alamat {1}. Mode ini yang dipakai akun ini; proxy/pool tersimpan tidak dipakai selama mode WireGuard aktif.", (currentAcc.wireguardConfig.match(/^\s*Endpoint\s*=\s*(.+)$/im)?.[1] ?? "").trim(), (currentAcc.wireguardConfig.match(/^\s*Address\s*=\s*([^,\n]+)/im)?.[1] ?? "").trim()))}</div>` : `<div class="modal-hint">${tHtml("Belum terpasang. Tempel config WireGuard dari penyedia, lalu Simpan atau Impor / Simpan WireGuard.")}</div>`}
+              <div class="modal-hint">${tHtml("⚠️ Config ini rahasia (ada PrivateKey di dalamnya) — jangan dibagikan ke siapa pun.")}</div>
+              <textarea id="modal-wireguard-input" class="modal-textarea compact-cookie-textarea" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.2.0.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820&#10;AllowedIPs = 0.0.0.0/0" spellcheck="false" ${saving || modal.wireguardSaving ? "disabled" : ""}>${escapeHtml(modal.wireguardDraft ?? "")}</textarea>
+              <div class="cookie-import-actions">
+                <span class="modal-hint">${tHtml("Hanya TCP yang diteruskan; DNS diselesaikan lewat tunnel.")}</span>
+                ${creating ? `<button id="modal-wireguard-clear-btn" class="btn danger-outline mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Hapus isian")}</button>` : `${currentAcc?.wireguardConfig ? `<button id="modal-wireguard-remove-btn" class="btn danger-outline mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${tHtml("Hapus WireGuard")}</button>` : ""}<button id="modal-wireguard-save-btn" class="btn mini-test-btn" type="button" ${saving || modal.wireguardSaving ? "disabled" : ""}>${modal.wireguardSaving ? t("Menyimpan...") : t("Impor / Simpan WireGuard")}</button>`}
+              </div>
+            </div>
+            ` : ""}
+            <div class="modal-hint">${tHtml("Catatan VPN: WireGuard di aplikasi ini adalah VPN per akun di dalam aplikasi, bukan VPN sistem untuk seluruh HP/PC. Aplikasi VPN lain (mis. Avira) berjalan di tingkat sistem dan tidak diatur dari sini; aplikasi ini tidak bisa mengendalikan VPN pihak ketiga.")}</div>
           </details>
           <label class="modal-desc" for="modal-timezone-input">${tHtml("Zona waktu kustom (kosongkan untuk default sistem)")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("Zona waktu IANA (mis. America/New_York atau Asia/Tokyo)")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
@@ -9652,20 +10011,25 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                           const currentPoolObj = ppModal.poolId
                             ? pools.find((p) => p.id === ppModal.poolId)
                             : undefined;
+                          const accPoolMode = effectiveConnectionMode(acc);
                           const pinnedName =
-                            acc.proxyPoolId === ppModal.poolId && currentPoolObj
+                            accPoolMode === "pool" &&
+                            acc.proxyPoolId === ppModal.poolId &&
+                            currentPoolObj
                               ? resolvePoolNodeDisplayName(currentPoolObj, acc.proxyPoolNodeId)
                               : null;
                           const otherPool =
-                            acc.proxyPoolId && acc.proxyPoolId !== ppModal.poolId
+                            accPoolMode === "pool" &&
+                            acc.proxyPoolId &&
+                            acc.proxyPoolId !== ppModal.poolId
                               ? pools.find((p) => p.id === acc.proxyPoolId)?.name
                               : null;
                           const badge = otherPool
                             ? `<span class="pool-acc-tag">${tHtml("Pool: {0}", escapeHtml(otherPool))}</span>`
                             : pinnedName
                               ? `<span class="pool-acc-tag" title="${tHtml("Disematkan di pengaturan akun")}">${tHtml("Disematkan: {0}", escapeHtml(pinnedName))}</span>`
-                              : acc.proxyUrl
-                                ? `<span class="pool-acc-tag">${tHtml("Proxy khusus")}</span>`
+                              : accPoolMode !== "direct"
+                                ? `<span class="pool-acc-tag">${escapeHtml(t(connectionModeLabel(accPoolMode)))}</span>`
                                 : "";
                           return `
                             <label class="pool-account-item ${checked ? "checked" : ""}">
@@ -9983,6 +10347,63 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-hint">${tHtml("Kata sandi backup tersimpan di perangkat ini supaya backup bisa jalan tanpa ditanya. Jangan lupakan kata sandinya: kata sandi yang sama diperlukan saat mengimpor file backup. Mengganti kata sandi hanya berlaku untuk backup berikutnya; file lama tetap memakai kata sandi lamanya.")}</div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "kill-switch") {
+    const blockedNow = killSwitchEnabled
+      ? state.accounts
+          .map((acc) => ({ acc, reason: killSwitchReasonForAccount(state, acc) }))
+          .filter((b): b is KillSwitchBlockedAccount => Boolean(b.reason))
+      : [];
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="ext-form-head">
+            <div class="modal-title">${tHtml("🛡️ Wajib VPN/Proxy (kill switch)")}</div>
+          </div>
+          <div class="modal-hint">${tHtml("Bila aktif, akun mode Langsung tidak bisa login/chat/grup sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan akun itu. Akun Proxy/Pool/WireGuard yang pengaturannya kosong/hilang ikut terblokir — tidak diam-diam jatuh ke Langsung. Tambah akun baru juga wajib Proxy/Pool/WireGuard sejak login pertama.")}</div>
+          <div class="sched-form">
+            <label class="ai-note-toggle-row ${killSwitchEnabled ? "is-on" : ""}">
+              <span class="ai-note-toggle-text">
+                <strong>${tHtml("🛡️ Wajib VPN/Proxy (kill switch)")}</strong>
+                <small>${killSwitchEnabled ? tHtml("Aktif — akun Langsung/tanpa config terblokir") : tHtml("Nonaktif (bawaan)")}</small>
+              </span>
+              <input id="kill-switch-enabled" class="setting-checkbox" type="checkbox" ${killSwitchEnabled ? "checked" : ""} />
+            </label>
+          </div>
+          ${killSwitchEnabled ? (blockedNow.length > 0 ? `
+          <div class="modal-hint">${tHtml("Akun yang sedang terblokir ({0}):", blockedNow.length)}</div>
+          <div class="kill-switch-blocked-list">
+            ${blockedNow.map((b) => `<div class="kill-switch-blocked-item">⚠️ <strong>${escapeHtml(localizeAccountAlias(b.acc.alias))}</strong> — ${escapeHtml(t(b.reason))}</div>`).join("")}
+          </div>` : `<div class="modal-hint">${tHtml("Tidak ada akun terblokir: semua akun sudah lewat Proxy/Pool/WireGuard.")}</div>`) : ""}
+          <div class="modal-hint">${tHtml("Yang tetap boleh saat aktif: membuka aplikasi, kunci PIN, pengaturan (termasuk mematikan sakelar ini), mengedit akun/mode, backup/restore, galeri dan pencarian lokal, cek kesehatan/IP, dan menghapus akun. Prompt Terjadwal ke akun/grup terblokir tidak jalan dan alasannya tercatat di jadwal itu; sesi Kontrol Desktop tidak mulai bila pelaksana/grupnya terblokir.")}</div>
+          <div class="modal-hint">${tHtml("Jujur soal batasnya: aplikasi tidak bisa membuktikan server VPN/proxy benar-benar meneruskan trafik sebelum koneksi pertama — cek kesehatan/IP di kartu akun adalah buktinya. VPN sistem pihak ketiga (mis. Avira) berjalan di tingkat sistem dan tidak terdeteksi aplikasi ini, jadi akun mode Langsung tetap terblokir walau VPN sistem menyala; ganti mode akunnya ke Proxy/Pool/WireGuard, atau matikan sakelar ini. Pengaturan ini tersimpan lokal di perangkat ini.")}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "kill-switch-blocked") {
+    const kb = modal;
+    const acc = state.accounts.find(
+      (a) => a.providerId === kb.providerId && a.uuid === kb.uuid
+    );
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-knowledge-modal-card">
+          <div class="ext-form-head">
+            <div class="modal-title">${tHtml("🛡️ Terblokir Wajib VPN/Proxy")}</div>
+          </div>
+          <div class="modal-hint">${tHtml("Akun \"{0}\" tidak dibuka: {1}.", escapeHtml(acc ? localizeAccountAlias(acc.alias) : kb.uuid), escapeHtml(t(kb.reason)))}</div>
+          <div class="modal-hint">${tHtml("Ganti mode koneksi akun ini ke Proxy, Proxy Pool, atau WireGuard (VPN) di Jaringan lanjutan, atau matikan sakelar Wajib VPN/Proxy di Saya.")}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
+            <button id="kill-switch-open-network-btn" class="btn primary" type="button">${tHtml("Buka Jaringan lanjutan akun ini")}</button>
           </div>
         </div>
       </div>
@@ -10559,15 +10980,21 @@ function renderAccountRowHtml(
     !isMobile && idx < 9
       ? `<span class="shortcut-pill" title="${tHtml("Beralih cepat")}">${isMac ? "⌘" : "^"}${idx + 1}</span>`
       : "";
-  const boundPool = acc.proxyPoolId
-    ? (state.proxyPools ?? []).find((p) => p.id === acc.proxyPoolId)
-    : undefined;
-  const hasConfiguredProxy = Boolean(boundPool || acc.proxyUrl);
+  const accMode = effectiveConnectionMode(acc);
+  const boundPool =
+    accMode === "pool" && acc.proxyPoolId
+      ? (state.proxyPools ?? []).find((p) => p.id === acc.proxyPoolId)
+      : undefined;
+  const hasConfiguredProxy = Boolean(boundPool || (accMode === "proxy" && acc.proxyUrl));
   const health = proxyHealthMap.get(proxyHealthKey(acc.providerId, acc.uuid));
   let proxyBadgeHtml = "";
   if (supportsProxy) {
     if (!hasConfiguredProxy) {
-      proxyBadgeHtml = `<span class="proxy-status-icon is-system" title="${tHtml("Tanpa proxy khusus. Memakai jaringan sistem.")}">${ICON_PROXY_STATUS}</span>`;
+      const systemTitle =
+        accMode === "wireguard"
+          ? t("Mode koneksi: {0} — proxy tidak dipakai.", t(connectionModeLabel(accMode)))
+          : t("Mode koneksi: {0} (jaringan sistem).", t(connectionModeLabel("direct")));
+      proxyBadgeHtml = `<span class="proxy-status-icon is-system" title="${escapeHtml(systemTitle)}">${ICON_PROXY_STATUS}</span>`;
     } else if (!health) {
       const label = boundPool ? t("Memeriksa pool proxy “{0}”…", boundPool.name) : t("Memeriksa proxy khusus… ({0})", acc.proxyUrl);
       proxyBadgeHtml = `<span class="proxy-status-icon is-pending" title="${escapeHtml(label)}">${ICON_PROXY_STATUS}</span>`;
@@ -10674,7 +11101,7 @@ function renderAccountRowHtml(
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             ${renderAccountLabelChipHtml(acc)}
-            ${renderWireguardChipHtml(acc)}
+            ${renderConnectionModeChipHtml(state, acc)}
             ${proxyBadgeHtml}
             ${(acc.providerId === "hark" || acc.providerId === "muse" || acc.providerId === "dot") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("Obrolan ringan diaktifkan")}">${tHtml("Ringan")}</span>` : ""}
             ${shortcutHint}
@@ -11046,6 +11473,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="mini-link-btn" type="button">${tHtml("Kosongkan")}</button>` : ""}
     </div>
     ${renderChatPlatformFilterBar(state, "mobile")}
+    ${renderKillSwitchBannerHtml(state)}
     ${conflictsHtml}
     ${renderDlQuickSwitchHtml(state)}
     <div class="mobile-im-scroll">${bodyHtml}</div>
@@ -11244,6 +11672,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
       <input id="mobile-contact-search" class="mobile-search-input" type="search" placeholder="${tHtml("Cari akun atau grup")}" value="${escapeHtml(mobileContactQuery)}" />
       ${mobileContactQuery ? `<button id="mobile-contact-search-clear" class="mini-link-btn" type="button">${tHtml("Kosongkan")}</button>` : ""}
     </div>
+    ${renderKillSwitchBannerHtml(state)}
     ${conflictsHtml}
     ${renderDlQuickSwitchHtml(state)}
     ${renderAccountHealthBarHtml(state)}
@@ -11414,6 +11843,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-sub">${tHtml("Hanya Windows/macOS/Linux — AI di grup bisa melihat layar dan bertindak")}</span>
             </span>
             <span class="me-cell-val">${dcSettings.enabled ? tHtml("Aktif") : tHtml("Nonaktif")}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
+          <button id="open-kill-switch-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">🛡️</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("🛡️ Wajib VPN/Proxy (kill switch)")}</span>
+              <span class="me-cell-sub">${killSwitchEnabled ? tHtml("Aktif — akun Langsung/tanpa config tidak bisa login/chat/grup") : tHtml("Akun Langsung tidak bisa dipakai sampai mode diganti Proxy/Pool/WireGuard")}</span>
+            </span>
+            <span class="me-cell-val">${killSwitchEnabled ? tHtml("Aktif") : tHtml("Nonaktif")}</span>
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="manage-external-agents-btn" class="me-cell" type="button">
@@ -12120,12 +12558,18 @@ function renderNativeDirectStageCard(
     state.platform === "android";
   const isAuthed = acc.authState === "authenticated";
   const cookieInfo = formatCookieExpiry(acc);
-  const boundPool = acc.proxyPoolId
-    ? (state.proxyPools ?? []).find((p) => p.id === acc.proxyPoolId)
-    : undefined;
+  const stageMode = effectiveConnectionMode(acc);
+  const boundPool =
+    stageMode === "pool" && acc.proxyPoolId
+      ? (state.proxyPools ?? []).find((p) => p.id === acc.proxyPoolId)
+      : undefined;
   const effectiveProxy = boundPool
     ? t("Pool proxy: {0} (2)", boundPool.name)
-    : acc.proxyUrl ?? "";
+    : stageMode === "wireguard"
+      ? t("🛡️ WireGuard (VPN)")
+      : stageMode === "proxy"
+        ? (acc.proxyUrl ?? "")
+        : "";
   const stageAvatarUrl = resolveAccountAvatarUrl(acc);
   const avatarHtml = stageAvatarUrl
     ? `<img src="${escapeHtml(stageAvatarUrl)}" alt="" class="cue-stage-avatar-img" />`
@@ -14354,6 +14798,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       proxyPoolNodeIdDraft: "",
       timezoneDraft: "",
       cookieDraft: "",
+      // v0.7.8: kill switch aktif = login pertama wajib
+      // Proxy/Pool/WireGuard; mulai dari Proxy (atau WireGuard bila
+      // platform tidak mendukung proxy per akun), lipatan terbuka.
+      connectionModeDraft: killSwitchEnabled
+        ? supportsAccountProxy(state.platform)
+          ? "proxy"
+          : "wireguard"
+        : "direct",
+      networkAdvancedOpen: killSwitchEnabled ? true : undefined,
     });
   };
 
@@ -15079,6 +15532,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const submitGroupApproval = async (msgId: string, decision: string) => {
     if (!state.activeGroupId || !msgId || !decision) return;
+    // v0.7.8: kill switch — persetujuan melanjutkan balasan pengirim
+    // pesan itu; tolak bila pengirimnya terblokir.
+    if (killSwitchEnabled) {
+      const group = state.groupChats.find((g) => g.id === state.activeGroupId);
+      const msg = group?.messages.find((m) => m.id === msgId);
+      const blocked = msg?.sender
+        ? killSwitchBlockedAccounts(state, [msg.sender])
+        : [];
+      if (blocked.length > 0) {
+        showInlineNotice(
+          t(
+            "🛡️ Wajib VPN/Proxy aktif — persetujuan grup ditolak. Akun terblokir: {0}.",
+            killSwitchBlockedListText(blocked)
+          )
+        );
+        return;
+      }
+    }
     const inp = document.querySelector<HTMLInputElement>(
       `[data-group-approval-input="${CSS.escape(msgId)}"]`
     );
@@ -15860,6 +16331,35 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
           })
       );
       groupAutoChannels[gid] = chosenAutoChannels;
+    }
+    // v0.7.8: kill switch — tolak SEBELUM terkirim dan sebelum draft/
+    // lampiran dikosongkan, menyebut akun yang terblokir. Yang terlibat:
+    // target terpilih + @mention di teks + kanal otomatis; tanpa
+    // ketiganya semua anggota grup. (callCommand menggerbang lagi
+    // sebagai jaring pengaman semua jalur kirim grup.)
+    if (killSwitchEnabled && group) {
+      const involved = [...chosen, ...inline.targets];
+      const blocked =
+        !inline.isAll && (involved.length > 0 || chosenAutoChannels.length > 0)
+          ? [
+              ...killSwitchBlockedAccounts(state, involved),
+              ...killSwitchGroupBlocked(state, group, null, chosenAutoChannels),
+            ].filter(
+              (b, idx, arr) =>
+                arr.findIndex(
+                  (x) => x.acc.providerId === b.acc.providerId && x.acc.uuid === b.acc.uuid
+                ) === idx
+            )
+          : killSwitchGroupBlocked(state, group, null, null);
+      if (blocked.length > 0) {
+        showInlineNotice(
+          t(
+            "🛡️ Wajib VPN/Proxy aktif — pesan grup tidak dikirim. Akun terblokir: {0}. Ganti mode akun itu di Jaringan lanjutan, atau matikan sakelarnya di Saya.",
+            killSwitchBlockedListText(blocked)
+          )
+        );
+        return;
+      }
     }
     groupSending = true;
     forceChatScrollBottomKeys.add(`group:${gid}`);
@@ -17524,7 +18024,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     const firstPool: ProxyPool | undefined = pools[0];
     const selectedAccounts = firstPool
       ? state.accounts
-          .filter((a) => a.proxyPoolId === firstPool.id)
+          .filter((a) => effectiveConnectionMode(a) === "pool" && a.proxyPoolId === firstPool.id)
           .map((a) => ({ providerId: a.providerId, uuid: a.uuid }))
       : [];
     const relayCfg = state.settings.relayProxy;
@@ -17632,7 +18132,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
           bypassTunDraft: found.bypassTun ?? true,
           dynamicRotatingDraft: Boolean(found.dynamicRotating),
           selectedAccounts: state.accounts
-            .filter((a) => a.proxyPoolId === found.id)
+            .filter((a) => effectiveConnectionMode(a) === "pool" && a.proxyPoolId === found.id)
             .map((a) => ({ providerId: a.providerId, uuid: a.uuid })),
           sourceTab: defaultProxyPoolSourceTab(found),
           subUrlDraft: found.subscriptionUrl ?? "",
@@ -17851,7 +18351,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     document.querySelector("#pool-select-unassigned-btn")?.addEventListener("click", () => {
       if (modal.kind !== "proxy-pool") return;
       modal.selectedAccounts = state.accounts
-        .filter((a) => !a.proxyPoolId && !a.proxyUrl)
+        .filter((a) => effectiveConnectionMode(a) === "direct")
         .map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
       render();
     });
@@ -18128,6 +18628,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
           if (acc) {
             modal.account = acc;
             modal.wireguardDraft = "";
+            modal.connectionModeDraft = effectiveConnectionMode(acc);
             modal.networkAdvancedOpen = true;
           }
         }
@@ -18142,7 +18643,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "", connectionModeDraft: "direct" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -18464,6 +18965,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
 
     document.querySelector("#cue-refresh-status-btn")?.addEventListener("click", () => {
+      const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+      if (ksBlock) {
+        cueStageError = ksBlock;
+        rerenderPreservingScroll();
+        return;
+      }
       void runCueStageAction(async () => {
         if (activeDirectPid === "cue") {
           snapshot = await invoke<ManagerSnapshot>("refresh_cue_account_status", {
@@ -18479,6 +18986,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
 
     const switchBackToWebView = async () => {
+      const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+      if (ksBlock) {
+        cueStageError = ksBlock;
+        rerenderPreservingScroll();
+        return;
+      }
       if (modal.kind === "cue-auth") {
         await setModal({ kind: "none" });
       }
@@ -18523,6 +19036,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       btn.addEventListener("click", () => {
         const msgId = btn.dataset.directRetryMsgId ?? "";
         if (!msgId) return;
+        const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+        if (ksBlock) {
+          cueStageError = ksBlock;
+          rerenderPreservingScroll();
+          return;
+        }
         void runCueStageAction(async () => {
           snapshot = await invoke<ManagerSnapshot>("retry_direct_message", {
             providerId: activeDirectPid,
@@ -18537,6 +19056,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         const msgId = btn.dataset.approveMsgId ?? "";
         const decision = btn.dataset.approveDecision ?? "";
         if (!msgId || !decision) return;
+        const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+        if (ksBlock) {
+          cueStageError = ksBlock;
+          rerenderPreservingScroll();
+          return;
+        }
         void runCueStageAction(async () => {
           snapshot = await invoke<ManagerSnapshot>("resolve_direct_approval", {
             providerId: activeDirectPid,
@@ -18716,6 +19241,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
 
     document.querySelector("#xiaodou-import-cookie-btn")?.addEventListener("click", () => {
+      const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+      if (ksBlock) {
+        cueStageError = ksBlock;
+        rerenderPreservingScroll();
+        return;
+      }
       const raw = xiaodouCookieDraft.trim();
       if (!raw) {
         cueStageError = t("Tempel Cookie yang berisi sessionid atau sid_tt");
@@ -18733,6 +19264,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
 
     document.querySelector("#dot-browser-login-btn")?.addEventListener("click", () => {
+      const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+      if (ksBlock) {
+        cueStageError = ksBlock;
+        rerenderPreservingScroll();
+        return;
+      }
       void runCueStageAction(async () => {
         snapshot = await invoke<ManagerSnapshot>("start_dot_browser_login", {
           uuid: activeCueUuid,
@@ -18776,6 +19313,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
 
     document.querySelector("#dot-complete-callback-btn")?.addEventListener("click", () => {
+      const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+      if (ksBlock) {
+        cueStageError = ksBlock;
+        rerenderPreservingScroll();
+        return;
+      }
       const raw = dotCallbackDraft.trim();
       if (!raw) {
         cueStageError = t("Tempel URL callback atau access token OpenAI terlebih dahulu");
@@ -18823,6 +19366,15 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         dataBase64: f.dataBase64!,
         size: f.size,
       }));
+      // v0.7.8: kill switch — chat personal akun terblokir ditolak
+      // sebelum terkirim, draft tetap utuh. Agen API/CLI tidak ada di
+      // daftar akun web, jadi tidak ikut terblokir.
+      const directBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+      if (directBlock) {
+        cueStageError = directBlock;
+        rerenderPreservingScroll();
+        return;
+      }
       const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
       cueDirectSending = true;
       cueStageError = "";
@@ -18921,6 +19473,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       btn.addEventListener("click", () => {
         const topicId = btn.dataset.switchTopicId;
         if (!topicId) return;
+        const ksBlock = killSwitchDirectBlockText(state, activeDirectPid, activeCueUuid);
+        if (ksBlock) {
+          cueStageError = ksBlock;
+          rerenderPreservingScroll();
+          return;
+        }
         directTopicsOpen = false;
         void runCueStageAction(async () => {
           snapshot = await invoke<ManagerSnapshot>("switch_direct_chat_topic", {
@@ -19197,6 +19755,8 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       labelDraft: acc.label ?? "",
       labelColorDraft: normalizeLabelColorId(acc.labelColor),
       wireguardDraft: acc.wireguardConfig ?? "",
+      // Akun lama tanpa field mode terbaca mode turunannya di pemilih.
+      connectionModeDraft: effectiveConnectionMode(acc),
       networkAdvancedOpen,
       lightweightChat: Boolean(acc.lightweightChat),
     });
@@ -19214,7 +19774,22 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
   });
 
-  // v0.7.4: chip WireGuard di Kontak membuka pengaturan akun itu dengan
+  // v0.7.8: tombol modal terblokir kill switch membuka pengaturan
+  // akun itu dengan Jaringan lanjutan terbuka (jalur chip mode yang sama).
+  document.querySelector("#kill-switch-open-network-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "kill-switch-blocked") return;
+    const kb = modal;
+    const acc = state.accounts.find(
+      (a) => a.providerId === kb.providerId && a.uuid === kb.uuid
+    );
+    if (acc) {
+      await openRenameAccountModal(acc, true);
+    } else {
+      await setModal({ kind: "none" });
+    }
+  });
+
+  // Chip Mode koneksi di Kontak membuka pengaturan akun itu dengan
   // bagian jaringan lanjutan langsung terbuka.
   document.querySelectorAll<HTMLElement>("[data-wireguard-chip-uuid]").forEach((btn) => {
     btn.addEventListener("click", async (ev) => {
@@ -19501,6 +20076,25 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
   });
 
+  // v0.7.7: pemilih Mode koneksi. Pindah mode hanya mengganti draft;
+  // pengaturan mode lain di draft/tersimpan tidak dihapus.
+  document.querySelectorAll<HTMLButtonElement>("[data-connection-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "add" && modal.kind !== "rename") return;
+      if (modal.saving || modal.proxyTesting || modal.wireguardSaving) return;
+      const mode = btn.dataset.connectionMode as ConnectionMode | undefined;
+      if (!mode || !CONNECTION_MODES.includes(mode)) return;
+      // v0.7.8: tombol Langsung nonaktif saat kill switch aktif;
+      // jaring pengaman bila klik tetap sampai ke sini.
+      if (killSwitchEnabled && mode === "direct") return;
+      modal.connectionModeDraft = mode;
+      modal.networkAdvancedOpen = true;
+      modal.proxyTestResult = null;
+      modal.error = undefined;
+      render();
+    });
+  });
+
   document.querySelector<HTMLSelectElement>("#modal-proxy-pool-select")?.addEventListener("change", (ev) => {
     if (modal.kind !== "add" && modal.kind !== "rename") return;
     modal.proxyPoolIdDraft = (ev.currentTarget as HTMLSelectElement).value;
@@ -19575,6 +20169,12 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     if (currentModal.saving || currentModal.proxyTesting) return;
     const pid =
       currentModal.kind === "add" ? currentModal.providerId : currentModal.account.providerId;
+    // Uji hanya pengaturan mode yang sedang dipilih di pemilih.
+    const testMode: ConnectionMode =
+      currentModal.connectionModeDraft ??
+      (currentModal.kind === "rename"
+        ? effectiveConnectionMode(currentModal.account)
+        : "direct");
     currentModal.proxyTesting = true;
     currentModal.proxyTestResult = null;
     currentModal.error = undefined;
@@ -19582,26 +20182,29 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     try {
       const res = await invoke<ProxyTestResult>("test_account_proxy", {
         providerId: pid,
-        proxyUrl: currentModal.proxyDraft.trim(),
+        proxyUrl: testMode === "proxy" ? currentModal.proxyDraft.trim() : "",
         accountUuid: currentModal.kind === "rename" ? currentModal.account.uuid : null,
-        proxyPoolId: currentModal.proxyPoolIdDraft.trim() || null,
-        proxyPoolNodeId: currentModal.proxyPoolNodeIdDraft.trim() || null,
-        proxyViaRelay: Boolean(currentModal.proxyViaRelayDraft),
+        proxyPoolId:
+          testMode === "pool" ? currentModal.proxyPoolIdDraft.trim() || null : null,
+        proxyPoolNodeId:
+          testMode === "pool" ? currentModal.proxyPoolNodeIdDraft.trim() || null : null,
+        proxyViaRelay: testMode === "proxy" && Boolean(currentModal.proxyViaRelayDraft),
       });
       if (modal === currentModal) {
         currentModal.proxyTestResult = res;
       }
-      // IP hasil Uji ikut memperbarui kartu akun — kecuali akun memakai
-      // WireGuard, karena jalur efektifnya tunnel, bukan proxy yang diuji.
-      if (currentModal.kind === "rename" && res.exitIp && !currentModal.account.wireguardConfig) {
+      // IP hasil Uji ikut memperbarui kartu akun hanya bila mode yang
+      // diuji adalah mode aktif akun; mode lain yang tersimpan tidak
+      // boleh menimpa baris IP jalur sebenarnya.
+      if (
+        currentModal.kind === "rename" &&
+        res.exitIp &&
+        effectiveConnectionMode(currentModal.account) === testMode
+      ) {
         const acc = currentModal.account;
         const key = accountHealthKey(acc.providerId, acc.uuid);
         const prev = accountHealthRecords[key] ?? null;
-        const routeKind: AccountHealthRouteKind = currentModal.proxyPoolIdDraft.trim()
-          ? "pool"
-          : currentModal.proxyDraft.trim()
-            ? "proxy"
-            : "direct";
+        const routeKind: AccountHealthRouteKind = testMode;
         accountHealthRecords = {
           ...accountHealthRecords,
           [key]: {
@@ -20122,6 +20725,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       if (acc) {
         currentModal.account = acc;
         currentModal.wireguardDraft = acc.wireguardConfig ?? "";
+        // Backend menyelaraskan mode (impor = WireGuard aktif, hapus =
+        // jatuh ke config tersimpan berikutnya); pemilih mengikuti.
+        currentModal.connectionModeDraft = effectiveConnectionMode(acc);
       }
     } catch (err) {
       currentModal.error = String(err);
@@ -20779,11 +21385,52 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       if (currentModal.saving) return;
       const supportsProxy = supportsAccountProxy(state.platform);
       const alias = currentModal.draft.trim();
-      const proxyPoolId = supportsProxy ? currentModal.proxyPoolIdDraft.trim() : undefined;
-      const proxyPoolNodeId =
-        supportsProxy && proxyPoolId ? currentModal.proxyPoolNodeIdDraft.trim() : undefined;
-      const proxyUrl =
-        supportsProxy && !proxyPoolId ? currentModal.proxyDraft.trim() : undefined;
+      // v0.7.7: Mode koneksi terpilih yang disimpan dan dipakai.
+      // Edit akun hanya mengirim pengaturan mode terpilih; pengaturan
+      // mode lain tidak dikirim (undefined = jangan sentuh yang
+      // tersimpan), jadi pindah mode tidak menghapus config.
+      const connectionMode: ConnectionMode =
+        currentModal.connectionModeDraft ??
+        (currentModal.kind === "rename"
+          ? effectiveConnectionMode(currentModal.account)
+          : "direct");
+      const modeError = validateConnectionModeDraft(connectionMode, {
+        proxyDraft: currentModal.proxyDraft,
+        proxyPoolIdDraft: currentModal.proxyPoolIdDraft,
+        wireguardDraft: currentModal.wireguardDraft,
+        hasStoredWireguard:
+          currentModal.kind === "rename" &&
+          Boolean(currentModal.account.wireguardConfig?.trim()),
+      });
+      if (modeError) {
+        currentModal.error = t(modeError);
+        currentModal.networkAdvancedOpen = true;
+        render();
+        document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      // v0.7.8: kill switch aktif = menyimpan tetap Langsung ditolak
+      // (tambah akun maupun edit akun lama); modal tetap terbuka untuk
+      // mengganti mode, tidak terkunci keluar dari perbaikan.
+      const killSwitchError = killSwitchDraftBlockReason(
+        connectionMode,
+        {
+          proxyDraft: currentModal.proxyDraft,
+          proxyPoolIdDraft: currentModal.proxyPoolIdDraft,
+          wireguardDraft: currentModal.wireguardDraft,
+          hasStoredWireguard:
+            currentModal.kind === "rename" &&
+            Boolean(currentModal.account.wireguardConfig?.trim()),
+        },
+        killSwitchEnabled
+      );
+      if (killSwitchError) {
+        currentModal.error = t(killSwitchError);
+        currentModal.networkAdvancedOpen = true;
+        render();
+        document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const timezone = currentModal.timezoneDraft.trim();
       currentModal.error = undefined;
       currentModal.saving = true;
@@ -20791,31 +21438,93 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       let saved = false;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
-        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
-        saved = currentModal.kind === "add"
-          ? await callCommand("add_account", {
+        if (currentModal.kind === "add") {
+          // Tambah akun: semua draft yang diisi ikut tersimpan (mode
+          // menentukan yang dipakai sejak login pertama); config
+          // WireGuard rusak = error dan akun tidak tercipta.
+          saved = await callCommand("add_account", {
             providerId: currentModal.providerId,
             alias,
-            proxyUrl: proxyUrl ?? "",
+            proxyUrl: supportsProxy ? currentModal.proxyDraft.trim() : "",
             timezone,
             rawCookies: rawCookies || undefined,
-            proxyPoolId: proxyPoolId || undefined,
-            proxyPoolNodeId: proxyPoolNodeId || undefined,
-            proxyViaRelay,
+            proxyPoolId: supportsProxy
+              ? currentModal.proxyPoolIdDraft.trim() || undefined
+              : undefined,
+            proxyPoolNodeId:
+              supportsProxy && currentModal.proxyPoolIdDraft.trim()
+                ? currentModal.proxyPoolNodeIdDraft.trim() || undefined
+                : undefined,
+            proxyViaRelay: supportsProxy
+              ? Boolean(currentModal.proxyViaRelayDraft)
+              : undefined,
             wireguardConfig: (currentModal.wireguardDraft ?? "").trim() || undefined,
-          })
-          : await callCommand("rename_account", {
+            connectionMode,
+          });
+        } else {
+          // Mode WireGuard: config draft yang berubah disimpan dulu
+          // (divalidasi backend) sebelum mode-nya disimpan, supaya
+          // menekan Simpan saja cukup tanpa tombol Impor terpisah.
+          const prevMode = effectiveConnectionMode(currentModal.account);
+          const wgDraft = (currentModal.wireguardDraft ?? "").trim();
+          const wgStored = (currentModal.account.wireguardConfig ?? "").trim();
+          if (connectionMode === "wireguard" && wgDraft && wgDraft !== wgStored) {
+            try {
+              const next = await invoke<ManagerSnapshot>("set_account_wireguard", {
+                providerId: currentModal.account.providerId,
+                uuid: currentModal.account.uuid,
+                config: wgDraft,
+              });
+              snapshot = next;
+              const acc = next.accounts.find(
+                (a) =>
+                  a.providerId === currentModal.account.providerId &&
+                  a.uuid === currentModal.account.uuid
+              );
+              if (acc) currentModal.account = acc;
+            } catch (err) {
+              currentModal.error = String(err);
+              currentModal.networkAdvancedOpen = true;
+              saved = false;
+              return;
+            }
+          }
+          saved = await callCommand("rename_account", {
             providerId: currentModal.account.providerId,
             uuid: currentModal.account.uuid,
             alias,
-            proxyUrl: proxyUrl ?? "",
+            proxyUrl:
+              supportsProxy && connectionMode === "proxy"
+                ? currentModal.proxyDraft.trim()
+                : undefined,
             timezone,
-            proxyPoolId: supportsProxy ? proxyPoolId ?? "" : undefined,
-            proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
-            proxyViaRelay,
+            proxyPoolId:
+              supportsProxy && connectionMode === "pool"
+                ? currentModal.proxyPoolIdDraft.trim()
+                : undefined,
+            proxyPoolNodeId:
+              supportsProxy && connectionMode === "pool"
+                ? currentModal.proxyPoolNodeIdDraft.trim()
+                : undefined,
+            proxyViaRelay:
+              supportsProxy && connectionMode === "proxy"
+                ? Boolean(currentModal.proxyViaRelayDraft)
+                : undefined,
             label: (currentModal.labelDraft ?? "").trim(),
             labelColor: normalizeLabelColorId(currentModal.labelColorDraft),
+            connectionMode,
           });
+          // Pindah mode = pindah jalur: cek kesehatan sekali supaya
+          // baris IP/jalur di kartu langsung menyebut mode baru.
+          if (saved && prevMode !== connectionMode && snapshot) {
+            const acc = snapshot.accounts.find(
+              (a) =>
+                a.providerId === currentModal.account.providerId &&
+                a.uuid === currentModal.account.uuid
+            );
+            if (acc) void runAccountHealthCheck([acc]);
+          }
+        }
         if (
           saved &&
           currentModal.kind === "rename" &&
@@ -21174,6 +21883,17 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   });
   document.querySelector("#auto-backup-now-btn")?.addEventListener("click", () => {
     void runAutoBackup(true);
+  });
+  document.querySelectorAll("#open-kill-switch-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "none") return;
+      void setModal({ kind: "kill-switch" });
+    });
+  });
+  document.querySelector<HTMLInputElement>("#kill-switch-enabled")?.addEventListener("change", (ev) => {
+    killSwitchEnabled = (ev.currentTarget as HTMLInputElement).checked;
+    saveKillSwitchEnabled();
+    render();
   });
   document.querySelectorAll("#open-desktop-control-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

@@ -85,6 +85,7 @@ async fn add_account(
   proxy_pool_node_id: Option<String>,
   proxy_via_relay: Option<bool>,
   wireguard_config: Option<String>,
+  connection_mode: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .add_account(
@@ -98,6 +99,7 @@ async fn add_account(
       proxy_pool_node_id.as_deref(),
       proxy_via_relay,
       wireguard_config.as_deref(),
+      connection_mode.as_deref(),
     )
     .await
 }
@@ -117,6 +119,7 @@ async fn rename_account(
   proxy_via_relay: Option<bool>,
   label: Option<String>,
   label_color: Option<String>,
+  connection_mode: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .update_account_settings(
@@ -131,6 +134,7 @@ async fn rename_account(
       proxy_via_relay,
       label.as_deref(),
       label_color.as_deref(),
+      connection_mode.as_deref(),
     )
     .await
 }

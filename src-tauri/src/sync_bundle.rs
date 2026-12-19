@@ -2184,6 +2184,7 @@ mod tests {
         created_at_ms: 1700000000000,
         auto_alias: false,
         proxy_url: None,
+        connection_mode: None,
         wireguard_config: None,
         proxy_via_relay: false,
         proxy_pool_id: None,

@@ -19,7 +19,8 @@ use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
   load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_desktop_views,
   normalize_reply_sound_preset, normalize_ui_zoom_percent, normalize_uuid, now_ms,
-  normalize_account_label, parse_cue_role_uuid, save_store_atomic, AccountKey, AccountRecord,
+  normalize_account_label, normalize_connection_mode, parse_cue_role_uuid, save_store_atomic,
+  AccountKey, AccountRecord,
   AccountsStoreFile,
   AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState,
   CloudSyncProvider, ConflictItem, CueDirectChatRecord, CustomProviderRecord,
@@ -6361,30 +6362,62 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
-    // WireGuard per akun mengalahkan proxy biasa/pool: bridge SOCKS5
-    // lokal userspace menjadi proxy efektif akun ini.
-    if let Some(wg_config) = account
-      .wireguard_config
-      .as_deref()
-      .map(str::trim)
-      .filter(|c| !c.is_empty())
-    {
-      let local_url = crate::wireguard_bridge::resolve_wireguard_socks(&account.uuid, wg_config)?;
-      return Ok(Some(local_url));
-    }
-    if let Some(pool_id) = account.proxy_pool_id.as_deref() {
-      if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
-        Self::resolve_account_pool_route_candidates(
-          store,
-          pool_id,
-          &account.uuid,
-          account.provider_id.as_str(),
-          Some(&account.alias),
-          account.proxy_session_nonce.as_deref(),
-          account.proxy_pool_node_id.as_deref(),
-          false,
-        )?
-      {
+    // v0.7.7: Mode koneksi eksplisit per akun menentukan jalur efektif
+    // ini — satu-satunya pintu jalur untuk chat protokol, WebView, cek
+    // kesehatan, dan probe IP. Config mode lain yang masih tersimpan
+    // TIDAK dipakai selama mode lain aktif. Data lama tanpa field mode
+    // terbaca dengan prioritas lama (WireGuard > pool > proxy >
+    // langsung) lewat effective_connection_mode(), jadi perilaku akun
+    // lama tidak berubah. Mode terpilih yang pengaturannya hilang
+    // (mis. pool dihapus dari tempat lain) adalah error jujur, bukan
+    // diam-diam jatuh ke jalur lain yang tidak dipilih pengguna.
+    match account.effective_connection_mode() {
+      "direct" => Ok(None),
+      "wireguard" => {
+        // Bridge SOCKS5 lokal userspace menjadi proxy efektif akun ini.
+        let wg_config = account
+          .wireguard_config
+          .as_deref()
+          .map(str::trim)
+          .filter(|c| !c.is_empty())
+          .ok_or_else(|| {
+            "Mode WireGuard (VPN) dipilih tetapi config WireGuard akun ini kosong. \
+             Tempel config .conf di Jaringan lanjutan, atau pilih mode lain."
+              .to_string()
+          })?;
+        let local_url =
+          crate::wireguard_bridge::resolve_wireguard_socks(&account.uuid, wg_config)?;
+        Ok(Some(local_url))
+      }
+      "pool" => {
+        let pool_id = account
+          .proxy_pool_id
+          .as_deref()
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .ok_or_else(|| {
+            "Mode Proxy Pool dipilih tetapi belum ada pool untuk akun ini. \
+             Pilih pool di Jaringan lanjutan, atau pilih mode lain."
+              .to_string()
+          })?;
+        let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
+          Self::resolve_account_pool_route_candidates(
+            store,
+            pool_id,
+            &account.uuid,
+            account.provider_id.as_str(),
+            Some(&account.alias),
+            account.proxy_session_nonce.as_deref(),
+            account.proxy_pool_node_id.as_deref(),
+            false,
+          )?
+        else {
+          return Err(
+            "Mode Proxy Pool dipilih tetapi pool akun ini tidak ditemukan atau kosong. \
+             Pilih pool lain di Jaringan lanjutan, atau pilih mode lain."
+              .to_string(),
+          );
+        };
         let urls = candidates.into_iter().map(|(_, _, u)| u).collect();
         let preferred_idx = if pinned { Some(active_idx) } else { None };
         let local_url = crate::proxy_bridge::resolve_pool_http_proxy(
@@ -6394,27 +6427,60 @@ impl SessionManager {
           preferred_idx,
           dynamic_rotating,
         )?;
-        return Ok(Some(local_url));
+        Ok(Some(local_url))
+      }
+      _ => {
+        // "proxy"
+        let resolved_single = platform::resolve_proxy_url_template_with_session(
+          account.proxy_url.as_deref().unwrap_or_default(),
+          account.provider_id.as_str(),
+          &account.uuid,
+          Some(&account.alias),
+          account.proxy_session_nonce.as_deref(),
+          false,
+        );
+        if resolved_single.trim().is_empty() {
+          return Err(
+            "Mode Proxy dipilih tetapi alamat proxy akun ini kosong. \
+             Isi alamat proxy di Jaringan lanjutan, atau pilih mode lain."
+              .to_string(),
+          );
+        }
+        if account.proxy_via_relay && store.settings.relay_proxy.enabled {
+          if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid)
+          {
+            return Ok(Some(chained));
+          }
+        }
+        platform::parse_account_proxy(&resolved_single)
       }
     }
-    let resolved_single = platform::resolve_proxy_url_template_with_session(
-      account.proxy_url.as_deref().unwrap_or_default(),
-      account.provider_id.as_str(),
-      &account.uuid,
-      Some(&account.alias),
-      account.proxy_session_nonce.as_deref(),
-      false,
-    );
-    if account.proxy_pool_id.is_none()
-      && account.proxy_via_relay
-      && !resolved_single.trim().is_empty()
-      && store.settings.relay_proxy.enabled
-    {
-      if let Some(chained) = crate::singbox_sidecar::get_chained_account_proxy(&account.uuid) {
-        return Ok(Some(chained));
-      }
+  }
+
+  /// Proxy efektif sebagai string untuk WebView sementara (impor
+  /// Cookie): kosong untuk mode Langsung, bridge lokal untuk
+  /// Pool/WireGuard, alamat proxy untuk mode Proxy. Config tersimpan
+  /// mode lain tidak pernah bocor ke sini.
+  fn effective_proxy_raw(store: &AccountsStoreFile, account: &AccountRecord) -> String {
+    Self::resolve_account_effective_proxy(store, account)
+      .ok()
+      .flatten()
+      .map(|u| u.to_string())
+      .unwrap_or_default()
+  }
+
+  /// Zona waktu bawaan pool hanya berlaku saat mode aktif Pool.
+  fn account_pool_timezone(store: &AccountsStoreFile, account: &AccountRecord) -> Option<String> {
+    if account.effective_connection_mode() != "pool" {
+      return None;
     }
-    platform::parse_account_proxy(&resolved_single)
+    account.proxy_pool_id.as_deref().and_then(|pid| {
+      store
+        .proxy_pools
+        .iter()
+        .find(|p| p.id == pid)
+        .and_then(|p| p.timezone.clone())
+    })
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -6436,11 +6502,11 @@ impl SessionManager {
     if !has_template && !parsed.is_empty() {
       crate::proxy_bridge::sync_pool_routes(&pool.id, &parsed, pool.dynamic_rotating);
     }
-    for acc in store
-      .accounts
-      .iter()
-      .filter(|a| a.proxy_pool_id.as_deref() == Some(pool_id))
-    {
+    for acc in store.accounts.iter().filter(|a| {
+      // v0.7.7: hanya akun yang mode aktifnya Pool yang rutenya disinkronkan;
+      // pool tersimpan milik akun mode lain tidak dipakai.
+      a.effective_connection_mode() == "pool" && a.proxy_pool_id.as_deref() == Some(pool_id)
+    }) {
       if let Ok(Some((_, candidates, active_idx, pinned, dynamic_rotating))) =
         Self::resolve_account_pool_route_candidates(
           store,
@@ -6834,7 +6900,21 @@ impl SessionManager {
 
   #[cfg(desktop)]
   fn normalized_proxy_group(store: &AccountsStoreFile, account: &AccountRecord) -> (ProviderId, String) {
-    if let Some(pool_id) = account.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    // v0.7.7: grup isolasi WebView mengikuti Mode koneksi aktif, bukan
+    // config tersimpan mode lain. Langsung = grup jaringan sistem;
+    // WireGuard = tunnel per akun, jadi grup unik per akun.
+    match account.effective_connection_mode() {
+      "direct" => return (account.provider_id.clone(), String::new()),
+      "wireguard" => {
+        return (
+          account.provider_id.clone(),
+          format!("wireguard:{}", account.uuid),
+        )
+      }
+      _ => {}
+    }
+    if account.effective_connection_mode() == "pool" {
+      if let Some(pool_id) = account.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
       if let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) {
         let has_template = pool
           .proxies
@@ -6858,7 +6938,14 @@ impl SessionManager {
             }
           });
         return (account.provider_id.clone(), format!("pool:{pool_id}:{node_key}"));
+        }
       }
+      // Mode Pool tetapi pool-nya hilang: grup unik, jangan mengelompok
+      // dengan proxy tersimpan yang tidak dipakai.
+      return (
+        account.provider_id.clone(),
+        format!("pool-missing:{}", account.uuid),
+      );
     }
     let raw_proxy = account
       .proxy_url
@@ -7373,12 +7460,19 @@ impl SessionManager {
     raw_proxy_pool_node_id: Option<&str>,
     proxy_via_relay: Option<bool>,
     raw_wireguard_config: Option<&str>,
+    raw_connection_mode: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
+    // v0.7.7: Mode koneksi dipilih sejak tambah akun dan berlaku sejak
+    // login pertama, sama seperti WireGuard 0.7.4. Pemanggil lama tanpa
+    // mode terbaca dengan prioritas lama dari config yang dikirim.
+    let requested_mode = normalize_connection_mode(raw_connection_mode);
     // WireGuard opsional saat tambah akun: validasi penuh SEBELUM akun
     // dibuat, supaya config rusak = error dan akun tidak tercipta.
     // Config yang valid disimpan ke record sebelum save_store dan sebelum
     // switch_account_internal/jalur cookie, jadi berlaku sejak login pertama.
+    // Config yang dikirim tapi mode lain yang aktif tetap divalidasi:
+    // yang tersimpan harus config yang benar, bukan sampah untuk nanti.
     let wireguard_config = raw_wireguard_config
       .map(str::trim)
       .filter(|c| !c.is_empty())
@@ -7405,17 +7499,49 @@ impl SessionManager {
     } else {
       None
     };
-    let proxy_url = if clean_pool_id.is_some() {
-      None
-    } else {
-      platform::parse_account_proxy(raw_proxy_url.unwrap_or_default())?
-        .map(|url| platform::format_account_proxy(&url))
-    };
-    let effective_via_relay = clean_pool_id.is_none()
-      && proxy_url.is_some()
-      && proxy_via_relay.unwrap_or(false);
+    // v0.7.7: proxy, pool, dan WireGuard boleh sama-sama tersimpan;
+    // mode yang menentukan yang dipakai, jadi memilih pool tidak lagi
+    // menghapus alamat proxy yang diisi (dan sebaliknya).
+    let proxy_url = platform::parse_account_proxy(raw_proxy_url.unwrap_or_default())?
+      .map(|url| platform::format_account_proxy(&url));
+    let effective_via_relay = proxy_url.is_some() && proxy_via_relay.unwrap_or(false);
+    // Mode akhir: pilihan eksplisit, atau turunan prioritas lama untuk
+    // pemanggil tanpa mode. Mode terpilih wajib punya pengaturannya,
+    // kalau tidak akun tidak tercipta (sama seperti config rusak).
+    let connection_mode = requested_mode.unwrap_or_else(|| {
+      if wireguard_config.is_some() {
+        "wireguard".to_string()
+      } else if clean_pool_id.is_some() {
+        "pool".to_string()
+      } else if proxy_url.is_some() {
+        "proxy".to_string()
+      } else {
+        "direct".to_string()
+      }
+    });
+    match connection_mode.as_str() {
+      "proxy" if proxy_url.is_none() => {
+        return Err(
+          "Mode Proxy dipilih tetapi alamat proxy masih kosong. Isi alamat proxy, atau pilih mode lain."
+            .to_string(),
+        );
+      }
+      "pool" if clean_pool_id.is_none() => {
+        return Err(
+          "Mode Proxy Pool dipilih tetapi belum ada pool yang dipilih. Pilih pool, atau pilih mode lain."
+            .to_string(),
+        );
+      }
+      "wireguard" if wireguard_config.is_none() => {
+        return Err(
+          "Mode WireGuard (VPN) dipilih tetapi config .conf masih kosong. Tempel config WireGuard, atau pilih mode lain."
+            .to_string(),
+        );
+      }
+      _ => {}
+    }
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
-    let mut proxy_raw = proxy_url.clone().unwrap_or_default();
+    let mut proxy_raw = String::new();
 
     let cookie_raw_opt = raw_cookies
       .map(|s| s.trim())
@@ -7481,6 +7607,7 @@ impl SessionManager {
         created_at_ms: now_ms(),
         auto_alias,
         proxy_url,
+        connection_mode: Some(connection_mode),
         wireguard_config,
         proxy_via_relay: effective_via_relay,
         proxy_pool_id: clean_pool_id.clone(),
@@ -7505,10 +7632,9 @@ impl SessionManager {
         label: None,
         label_color: None,
       };
-      if new_record.proxy_pool_id.is_some() {
-        if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
-          proxy_raw = eff.to_string();
-        }
+      // Jalur efektif mode terpilih untuk impor Cookie/login pertama.
+      if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
+        proxy_raw = eff.to_string();
       }
       locked.store.accounts.push(new_record);
       if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
@@ -7740,9 +7866,19 @@ impl SessionManager {
       .position(|a| a.provider_id == provider_id && a.uuid == uuid)
       .ok_or_else(|| "Tidak menemukan catatan akun yang cocok".to_string())?;
     locked.store.accounts[index].wireguard_config = config.map(ToString::to_string);
+    // v0.7.7: Impor/Simpan WireGuard berarti mode WireGuard yang aktif;
+    // menghapus config saat mode WireGuard aktif menjatuhkan mode ke
+    // config tersimpan berikutnya (pool > proxy > langsung), persis
+    // perilaku lama "Matikan WireGuard". Config mode lain tidak dihapus.
+    if config.is_some() {
+      locked.store.accounts[index].connection_mode = Some("wireguard".to_string());
+    } else if locked.store.accounts[index].effective_connection_mode() == "wireguard" {
+      let fallback = locked.store.accounts[index].legacy_connection_mode();
+      locked.store.accounts[index].connection_mode = Some(fallback.to_string());
+    }
     save_store_atomic(&locked.store_path, &locked.store)?;
     locked.notice = Some(if config.is_some() {
-      "WireGuard akun disimpan; koneksi akun ini melewati tunnel".to_string()
+      "WireGuard akun disimpan; mode koneksi akun ini WireGuard (VPN)".to_string()
     } else {
       "WireGuard akun dihapus".to_string()
     });
@@ -7762,6 +7898,7 @@ impl SessionManager {
     proxy_via_relay: Option<bool>,
     raw_label: Option<&str>,
     raw_label_color: Option<&str>,
+    raw_connection_mode: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
@@ -7770,6 +7907,7 @@ impl SessionManager {
       && raw_label.is_none()
       && raw_timezone.is_none()
       && raw_proxy_pool_id.is_none()
+      && raw_connection_mode.is_none()
       && (raw_proxy_url.is_none() || !platform::SUPPORTS_ACCOUNT_PROXY)
     {
       return Err("Alias akun tidak boleh kosong".to_string());
@@ -7792,36 +7930,24 @@ impl SessionManager {
       updated.auto_alias = false;
     }
 
+    // v0.7.7: Mode koneksi eksplisit. None pada proxy/pool berarti
+    // "jangan sentuh config tersimpan itu" — frontend hanya mengirim
+    // pengaturan mode yang sedang dipilih, sehingga pindah mode tidak
+    // menghapus config mode lain. String kosong berarti pengguna
+    // mengosongkan pengaturan mode itu sendiri.
     if let Some(raw_pid) = raw_proxy_pool_id {
       let clean_pid = raw_pid.trim();
       if clean_pid.is_empty() {
         updated.proxy_pool_id = None;
         updated.proxy_pool_node_id = None;
-        if let Some(proxy) = proxy_update {
-          updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
-        }
       } else {
         if !locked.store.proxy_pools.iter().any(|p| p.id == clean_pid) {
           return Err("Kumpulan proxy yang dipilih tidak ada".to_string());
         }
         updated.proxy_pool_id = Some(clean_pid.to_string());
-        updated.proxy_url = None;
-        if let Some(raw_nid) = raw_proxy_pool_node_id {
-          let clean_nid = raw_nid.trim();
-          updated.proxy_pool_node_id = if clean_nid.is_empty() {
-            None
-          } else {
-            Some(clean_nid.to_string())
-          };
-        }
       }
-    } else if let Some(proxy) = proxy_update {
-      updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
-      if updated.proxy_url.is_some() {
-        updated.proxy_pool_id = None;
-        updated.proxy_pool_node_id = None;
-      }
-    } else if let Some(raw_nid) = raw_proxy_pool_node_id {
+    }
+    if let Some(raw_nid) = raw_proxy_pool_node_id {
       if updated.proxy_pool_id.is_some() {
         let clean_nid = raw_nid.trim();
         updated.proxy_pool_node_id = if clean_nid.is_empty() {
@@ -7831,12 +7957,44 @@ impl SessionManager {
         };
       }
     }
+    if let Some(proxy) = proxy_update {
+      updated.proxy_url = proxy.map(|url| platform::format_account_proxy(&url));
+    }
 
     if let Some(via) = proxy_via_relay {
-      updated.proxy_via_relay = via && updated.proxy_pool_id.is_none() && updated.proxy_url.is_some();
-    } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_none() {
+      updated.proxy_via_relay = via && updated.proxy_url.is_some();
+    } else if updated.proxy_url.is_none() {
       updated.proxy_via_relay = false;
     }
+
+    // Mode akhir: pilihan eksplisit bila dikirim, selain itu mode
+    // efektif saat ini (data lama terbaca prioritas lama). Mode
+    // terpilih wajib punya pengaturannya sendiri.
+    let connection_mode = normalize_connection_mode(raw_connection_mode)
+      .unwrap_or_else(|| updated.effective_connection_mode().to_string());
+    let has = |v: &Option<String>| v.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+    match connection_mode.as_str() {
+      "proxy" if !has(&updated.proxy_url) => {
+        return Err(
+          "Mode Proxy dipilih tetapi alamat proxy masih kosong. Isi alamat proxy, atau pilih mode lain."
+            .to_string(),
+        );
+      }
+      "pool" if !has(&updated.proxy_pool_id) => {
+        return Err(
+          "Mode Proxy Pool dipilih tetapi belum ada pool yang dipilih. Pilih pool, atau pilih mode lain."
+            .to_string(),
+        );
+      }
+      "wireguard" if !has(&updated.wireguard_config) => {
+        return Err(
+          "Mode WireGuard (VPN) dipilih tetapi config .conf masih kosong. Tempel config WireGuard, atau pilih mode lain."
+            .to_string(),
+        );
+      }
+      _ => {}
+    }
+    updated.connection_mode = Some(connection_mode);
 
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
@@ -7851,7 +8009,11 @@ impl SessionManager {
     let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
       || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
       || updated.proxy_pool_id != locked.store.accounts[index].proxy_pool_id
-      || updated.proxy_pool_node_id != locked.store.accounts[index].proxy_pool_node_id;
+      || updated.proxy_pool_node_id != locked.store.accounts[index].proxy_pool_node_id
+      // Pindah mode = pindah jalur efektif, sesi harus dibuka ulang
+      // dengan jalur baru sama seperti ganti proxy.
+      || updated.effective_connection_mode()
+        != locked.store.accounts[index].effective_connection_mode();
     let timezone_changed = updated.timezone != locked.store.accounts[index].timezone;
     if (proxy_changed || timezone_changed) && !locked.conflicts.is_empty() {
       return Err("Tangani konflik kepemilikan UUID terlebih dahulu sebelum mengubah proxy atau zona waktu".to_string());
@@ -8038,15 +8200,23 @@ impl SessionManager {
           if !was_bound {
             acc.proxy_pool_id = Some(resolved_id.clone());
             acc.proxy_pool_node_id = None;
-            acc.proxy_url = None;
+            // v0.7.7: memilih akun di modal pool berarti mode Pool yang
+            // aktif; alamat proxy/WireGuard tersimpan tidak dihapus.
+            acc.connection_mode = Some("pool".to_string());
             if acc.timezone.is_none() {
               acc.timezone = timezone.clone();
             }
             changed = true;
-          } else if let Some(ref pinned_id) = acc.proxy_pool_node_id {
-            if !node_exists_in_pool(pinned_id) {
-              acc.proxy_pool_node_id = None;
+          } else {
+            if acc.effective_connection_mode() != "pool" {
+              acc.connection_mode = Some("pool".to_string());
               changed = true;
+            }
+            if let Some(ref pinned_id) = acc.proxy_pool_node_id {
+              if !node_exists_in_pool(pinned_id) {
+                acc.proxy_pool_node_id = None;
+                changed = true;
+              }
             }
           }
           if !changed && prev_dynamic_rotating.is_some_and(|prev| prev != dynamic_rotating) {
@@ -8058,9 +8228,14 @@ impl SessionManager {
               uuid: acc.uuid.clone(),
             });
           }
-        } else if was_bound {
+        } else if was_bound && acc.effective_connection_mode() == "pool" {
+          // Hanya akun yang mode aktifnya Pool yang dilepas dari pool
+          // ini; pool tersimpan milik akun mode lain dibiarkan utuh
+          // supaya menyimpan modal pool tidak menghapus config-nya.
           acc.proxy_pool_id = None;
           acc.proxy_pool_node_id = None;
+          let fallback = acc.legacy_connection_mode();
+          acc.connection_mode = Some(fallback.to_string());
           affected_keys.push(AccountKey {
             provider_id: acc.provider_id.clone(),
             uuid: acc.uuid.clone(),
@@ -8137,8 +8312,10 @@ impl SessionManager {
     self.mark_store_dirty();
 
     crate::protocol_client::evict_protocol_http_client(old_effective.as_ref());
-    if let Some(ref pid) = locked.store.accounts[index].proxy_pool_id.clone() {
-      Self::sync_bound_pool_routes(&locked.store, pid);
+    if locked.store.accounts[index].effective_connection_mode() == "pool" {
+      if let Some(ref pid) = locked.store.accounts[index].proxy_pool_id.clone() {
+        Self::sync_bound_pool_routes(&locked.store, pid);
+      }
     } else if let Ok(Some(new_eff)) =
       Self::resolve_account_effective_proxy(&locked.store, &locked.store.accounts[index])
     {
@@ -8209,8 +8386,16 @@ impl SessionManager {
       let mut affected_keys = Vec::new();
       for acc in &mut locked.store.accounts {
         if acc.proxy_pool_id.as_deref() == Some(pool_id) {
+          let was_pool_mode = acc.effective_connection_mode() == "pool";
           acc.proxy_pool_id = None;
           acc.proxy_pool_node_id = None;
+          if was_pool_mode {
+            // v0.7.7: pool aktif dihapus -> mode jatuh ke config
+            // tersimpan berikutnya (WireGuard > proxy > langsung),
+            // bukan diam-diam tetap Pool tanpa pool.
+            let fallback = acc.legacy_connection_mode();
+            acc.connection_mode = Some(fallback.to_string());
+          }
           affected_keys.push(AccountKey {
             provider_id: acc.provider_id.clone(),
             uuid: acc.uuid.clone(),
@@ -8302,7 +8487,7 @@ impl SessionManager {
           .store
           .accounts
           .iter()
-          .filter(|a| a.proxy_via_relay)
+          .filter(|a| a.effective_connection_mode() == "proxy" && a.proxy_via_relay)
           .map(|a| AccountKey {
             provider_id: a.provider_id.clone(),
             uuid: a.uuid.clone(),
@@ -8437,6 +8622,23 @@ impl SessionManager {
 
     let mut unique_proxies = HashSet::new();
     for acc in &accounts {
+      // v0.7.7: hanya mode Proxy/Pool yang proxy-nya diuji; config
+      // tersimpan milik akun mode Langsung/WireGuard tidak dipakai.
+      match acc.effective_connection_mode() {
+        "pool" => {}
+        "proxy" => {
+          if let Some(p) = acc.proxy_url.as_deref() {
+            unique_proxies.insert(platform::resolve_proxy_url_template(
+              p,
+              acc.provider_id.as_str(),
+              &acc.uuid,
+              Some(&acc.alias),
+            ));
+          }
+          continue;
+        }
+        _ => continue,
+      }
       if let Some(pid) = acc.proxy_pool_id.as_deref() {
         if let Some(pool) = pools.iter().find(|p| p.id == pid) {
           for p in &pool.proxies {
@@ -8452,14 +8654,6 @@ impl SessionManager {
           }
           continue;
         }
-      }
-      if let Some(p) = acc.proxy_url.as_deref() {
-        unique_proxies.insert(platform::resolve_proxy_url_template(
-          p,
-          acc.provider_id.as_str(),
-          &acc.uuid,
-          Some(&acc.alias),
-        ));
       }
     }
 
@@ -8484,7 +8678,8 @@ impl SessionManager {
 
     let mut out = Vec::with_capacity(accounts.len());
     for acc in accounts {
-      if let Some(pid) = acc.proxy_pool_id.as_deref() {
+      if acc.effective_connection_mode() == "pool" {
+        if let Some(pid) = acc.proxy_pool_id.as_deref() {
         if let Some(pool) = pools.iter().find(|p| p.id == pid) {
           let mut best_ms: Option<u64> = None;
           let mut ok_count = 0usize;
@@ -8587,8 +8782,10 @@ impl SessionManager {
           });
           continue;
         }
+        }
       }
-      if let Some(raw_proxy) = acc.proxy_url.as_deref() {
+      if acc.effective_connection_mode() == "proxy" {
+        if let Some(raw_proxy) = acc.proxy_url.as_deref() {
         let resolved_single = platform::resolve_proxy_url_template(
           raw_proxy,
           acc.provider_id.as_str(),
@@ -8608,24 +8805,34 @@ impl SessionManager {
           message,
           route_label: None,
         });
-      } else {
-        out.push(AccountProxyHealthResult {
-          provider_id: acc.provider_id,
-          uuid: acc.uuid,
-          configured: false,
-          ok: true,
-          latency_ms: None,
-          message: "Proxy independen belum dikonfigurasi (menggunakan jaringan sistem)".to_string(),
-          route_label: None,
-        });
+        continue;
+        }
       }
+      // Mode Langsung/WireGuard (atau mode Proxy/Pool tanpa pengaturan):
+      // tidak ada proxy yang dipakai, jadi tidak ada yang diuji di sini.
+      // Jalur sebenarnya diuji cek kesehatan akun.
+      let message = match acc.effective_connection_mode() {
+        "wireguard" => "Mode WireGuard (VPN) aktif; proxy tidak dipakai".to_string(),
+        "pool" => "Mode Proxy Pool dipilih tetapi pool tidak ditemukan".to_string(),
+        "proxy" => "Mode Proxy dipilih tetapi alamat proxy kosong".to_string(),
+        _ => "Mode Langsung (jaringan sistem); proxy tidak dipakai".to_string(),
+      };
+      out.push(AccountProxyHealthResult {
+        provider_id: acc.provider_id,
+        uuid: acc.uuid,
+        configured: false,
+        ok: true,
+        latency_ms: None,
+        message,
+        route_label: None,
+      });
     }
     Ok(out)
   }
 
   // Cek Kesehatan Akun (satu akun): (1) jalur jaringan efektif akun ini
-  // (WireGuard > pool > proxy > langsung, sama seperti resolve_account_
-  // effective_proxy) diuji menjangkau alamat masuk layanan dengan probe
+  // (Mode koneksi terpilih, sama seperti resolve_account_effective_proxy;
+  // data lama prioritas WireGuard > pool > proxy > langsung) diuji menjangkau alamat masuk layanan dengan probe
   // HEAD/GET ringan yang sama seperti uji proxy; (2) sesi dibuktikan lewat
   // refresh status protokol ringan yang sudah dipakai sinkronisasi kuota
   // (check_session/fetch_account_status per layanan) — tidak ada pesan
@@ -8689,13 +8896,11 @@ impl SessionManager {
           }
         })
       });
-    let has_wireguard = acc
-      .wireguard_config
-      .as_deref()
-      .map(str::trim)
-      .is_some_and(|c| !c.is_empty());
+    // v0.7.7: nama jalur yang dilaporkan = Mode koneksi aktif, persis
+    // seperti pemilih di Jaringan lanjutan dan chip Kontak.
+    let mode = acc.effective_connection_mode();
 
-    let (route_kind, route_label) = if has_wireguard {
+    let (route_kind, route_label) = if mode == "wireguard" {
       (
         "wireguard".to_string(),
         match &wg_endpoint {
@@ -8703,14 +8908,12 @@ impl SessionManager {
           None => "WireGuard".to_string(),
         },
       )
-    } else if let Some(name) = &pool_name {
-      ("pool".to_string(), format!("Pool proxy · {name}"))
-    } else if acc
-      .proxy_url
-      .as_deref()
-      .map(str::trim)
-      .is_some_and(|p| !p.is_empty())
-    {
+    } else if mode == "pool" {
+      match &pool_name {
+        Some(name) => ("pool".to_string(), format!("Pool proxy · {name}")),
+        None => ("pool".to_string(), "Proxy Pool".to_string()),
+      }
+    } else if mode == "proxy" {
       // Label hanya host:port — kredensial proxy tidak ikut ditampilkan.
       let host_label = acc
         .proxy_url
@@ -9408,7 +9611,7 @@ impl SessionManager {
         spec,
         url,
         default_host,
-        account.proxy_url.clone().unwrap_or_default(),
+        Self::effective_proxy_raw(&locked.store, account),
         locked.app_data_dir.join("profiles").join(&key.uuid),
       )
     };
@@ -9836,9 +10039,10 @@ impl SessionManager {
         .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .ok_or_else(|| "Tidak menemukan akun Cue yang sesuai".to_string())?;
       let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)?;
+      let proxy_raw = proxy_url.as_ref().map(|u| u.to_string()).unwrap_or_default();
       (
         proxy_url,
-        acc.proxy_url.clone().unwrap_or_default(),
+        proxy_raw,
         locked.app_data_dir.join("profiles").join(&key.uuid),
       )
     };
@@ -11104,16 +11308,10 @@ impl SessionManager {
             break;
           }
           let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
-          let tz = acc.timezone.clone().or_else(|| {
-            acc.proxy_pool_id.as_deref().and_then(|pid| {
-              locked
-                .store
-                .proxy_pools
-                .iter()
-                .find(|p| p.id == pid)
-                .and_then(|p| p.timezone.clone())
-            })
-          });
+          let tz = acc
+            .timezone
+            .clone()
+            .or_else(|| Self::account_pool_timezone(&locked.store, acc));
           let chat = locked.store.cue_direct_chats.iter().find(|c| {
             c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
               && c.account_uuid == uuid
@@ -11724,9 +11922,10 @@ impl SessionManager {
         .find(|a| a.provider_id.is_xiaodou() && a.uuid == uuid)
         .ok_or_else(|| "Tidak menemukan akun Xiaodou yang sesuai".to_string())?;
       let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)?;
+      let proxy_raw = proxy_url.as_ref().map(|u| u.to_string()).unwrap_or_default();
       (
         proxy_url,
-        acc.proxy_url.clone().unwrap_or_default(),
+        proxy_raw,
         locked.app_data_dir.join("profiles").join(&uuid),
       )
     };
@@ -11861,9 +12060,10 @@ impl SessionManager {
         .get(&uuid)
         .cloned()
         .unwrap_or_default();
+      let proxy_raw = proxy_url.as_ref().map(|u| u.to_string()).unwrap_or_default();
       (
         proxy_url,
-        acc.proxy_url.clone().unwrap_or_default(),
+        proxy_raw,
         locked.app_data_dir.join("profiles").join(&uuid),
         pre,
       )
@@ -13434,16 +13634,10 @@ impl SessionManager {
           return Err(format!("Selesaikan otorisasi login akun {} tersebut terlebih dahulu", spec.info.short_name));
         }
         let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
-        let timezone = acc.timezone.clone().or_else(|| {
-          acc.proxy_pool_id.as_deref().and_then(|pid| {
-            locked
-              .store
-              .proxy_pools
-              .iter()
-              .find(|p| p.id == pid)
-              .and_then(|p| p.timezone.clone())
-          })
-        });
+        let timezone = acc
+          .timezone
+          .clone()
+          .or_else(|| Self::account_pool_timezone(&locked.store, &acc));
         let cue_prof = if key.provider_id.is_cue() {
           acc.active_cue_agent_uid
             .as_deref()
@@ -14260,16 +14454,10 @@ impl SessionManager {
           return Err(format!("Selesaikan otorisasi login akun {} tersebut terlebih dahulu", spec.info.short_name));
         }
         let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
-        let timezone = acc.timezone.clone().or_else(|| {
-          acc.proxy_pool_id.as_deref().and_then(|pid| {
-            locked
-              .store
-              .proxy_pools
-              .iter()
-              .find(|p| p.id == pid)
-              .and_then(|p| p.timezone.clone())
-          })
-        });
+        let timezone = acc
+          .timezone
+          .clone()
+          .or_else(|| Self::account_pool_timezone(&locked.store, &acc));
         (proxy_url, timezone, None)
       };
       let cue_role_prof = if key.provider_id.is_cue() {
@@ -17296,11 +17484,20 @@ impl SessionManager {
         })
         .map(|mut cloned| {
           if !include_proxy {
+            // v0.7.7: mode ikut backup .dlam (field record akun). Tanpa
+            // proxy, mode Proxy/Pool tidak ikut; mode Langsung/WireGuard
+            // dipertahankan eksplisit supaya config WireGuard tersimpan
+            // tidak tiba-tiba jadi jalur aktif di perangkat tujuan.
+            let mode = cloned.effective_connection_mode();
             cloned.proxy_url = None;
             cloned.proxy_via_relay = false;
             cloned.proxy_pool_id = None;
             cloned.proxy_pool_node_id = None;
             cloned.proxy_session_nonce = None;
+            cloned.connection_mode = match mode {
+              "direct" | "wireguard" => Some(mode.to_string()),
+              _ => None,
+            };
           }
           cloned
         })
@@ -17784,17 +17981,44 @@ impl SessionManager {
               existing.proxy_via_relay,
               existing.proxy_pool_id.clone(),
               existing.proxy_pool_node_id.clone(),
+              existing.effective_connection_mode().to_string(),
             );
-            if pool_id_valid.is_some() {
+            // v0.7.7: proxy + pool dari backup sama-sama disimpan,
+            // tidak saling menghapus; mode dari backup menentukan
+            // yang dipakai. Backup lama tanpa mode: mode mengikuti
+            // config yang dibawa backup (perilaku restore lama).
+            let brought_pool = pool_id_valid.is_some();
+            let brought_proxy = proxy_valid.is_some();
+            if brought_pool {
               existing.proxy_pool_id = pool_id_valid;
               existing.proxy_pool_node_id = pool_node_id_valid;
-              existing.proxy_url = None;
-              existing.proxy_via_relay = false;
-            } else if proxy_valid.is_some() {
+            }
+            if brought_proxy {
               existing.proxy_url = proxy_valid;
               existing.proxy_via_relay = incoming.proxy_via_relay;
-              existing.proxy_pool_id = None;
-              existing.proxy_pool_node_id = None;
+            }
+            let has = |v: &Option<String>| {
+              v.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+            };
+            match normalize_connection_mode(incoming.connection_mode.as_deref()) {
+              Some(mode) => {
+                let consistent = match mode.as_str() {
+                  "proxy" => has(&existing.proxy_url),
+                  "pool" => has(&existing.proxy_pool_id),
+                  "wireguard" => has(&existing.wireguard_config),
+                  _ => true,
+                };
+                if consistent {
+                  existing.connection_mode = Some(mode);
+                }
+              }
+              None if brought_pool => {
+                existing.connection_mode = Some("pool".to_string());
+              }
+              None if brought_proxy => {
+                existing.connection_mode = Some("proxy".to_string());
+              }
+              None => {}
             }
             if existing.proxy_session_nonce.is_none() && incoming.proxy_session_nonce.is_some() {
               existing.proxy_session_nonce = incoming.proxy_session_nonce;
@@ -17804,6 +18028,7 @@ impl SessionManager {
               existing.proxy_via_relay,
               existing.proxy_pool_id.clone(),
               existing.proxy_pool_node_id.clone(),
+              existing.effective_connection_mode().to_string(),
             );
             if next_proxy_state != prev_proxy_state {
               proxy_changed_keys.push(AccountKey {
@@ -17847,23 +18072,41 @@ impl SessionManager {
             rec.auth_updated_at_ms,
           );
           if include_proxy && platform::SUPPORTS_ACCOUNT_PROXY {
-            if pool_id_valid.is_some() {
-              rec.proxy_pool_id = pool_id_valid;
-              rec.proxy_pool_node_id = pool_node_id_valid;
-              rec.proxy_url = None;
-              rec.proxy_via_relay = false;
-            } else {
-              rec.proxy_url = proxy_valid;
-              rec.proxy_via_relay = rec.proxy_via_relay && rec.proxy_url.is_some();
-              rec.proxy_pool_id = None;
-              rec.proxy_pool_node_id = None;
-            }
+            // v0.7.7: proxy + pool sama-sama dipertahankan; mode dari
+            // backup dipakai bila konsisten dengan config hasil impor,
+            // selain itu turunan prioritas lama.
+            rec.proxy_pool_id = pool_id_valid;
+            rec.proxy_pool_node_id = pool_node_id_valid;
+            rec.proxy_url = proxy_valid;
+            rec.proxy_via_relay = rec.proxy_via_relay && rec.proxy_url.is_some();
+            let has = |v: &Option<String>| {
+              v.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+            };
+            rec.connection_mode =
+              normalize_connection_mode(rec.connection_mode.as_deref()).filter(|mode| {
+                match mode.as_str() {
+                  "proxy" => has(&rec.proxy_url),
+                  "pool" => has(&rec.proxy_pool_id),
+                  "wireguard" => has(&rec.wireguard_config),
+                  _ => true,
+                }
+              });
           } else {
             rec.proxy_url = None;
             rec.proxy_via_relay = false;
             rec.proxy_pool_id = None;
             rec.proxy_pool_node_id = None;
             rec.proxy_session_nonce = None;
+            rec.connection_mode =
+              normalize_connection_mode(rec.connection_mode.as_deref()).filter(|mode| {
+                mode == "direct"
+                  || (mode == "wireguard"
+                    && rec
+                      .wireguard_config
+                      .as_deref()
+                      .map(str::trim)
+                      .is_some_and(|s| !s.is_empty()))
+              });
           }
           rec.timezone = tz_valid;
           let (label, label_color) =
@@ -18116,7 +18359,7 @@ impl SessionManager {
         pending_cookie_writes.push((
           key,
           spec,
-          acc.proxy_url.clone().unwrap_or_default(),
+          Self::effective_proxy_raw(&locked.store, &acc),
           app_data_dir.join("profiles").join(&acc.uuid),
           merged_specs,
         ));
@@ -20322,7 +20565,11 @@ impl SessionManager {
           locked.notice = Some("Pemeriksaan kepemilikan akun gagal; kembali ke halaman pengelolaan".to_string());
           return Ok(Self::snapshot_from_locked(&locked));
         };
-        platform::parse_account_proxy(acc.proxy_url.as_deref().unwrap_or_default())?;
+        // Hanya mode Proxy yang alamat tersimpannya harus sah untuk
+        // membuka akun; config mode lain yang tersimpan tidak memblokir.
+        if acc.effective_connection_mode() == "proxy" {
+          platform::parse_account_proxy(acc.proxy_url.as_deref().unwrap_or_default())?;
+        }
         locked.active_group_id = None;
         locked.selected_provider_id = key.provider_id.clone();
         locked.notice = None;
@@ -22809,7 +23056,6 @@ impl SessionManager {
         .ok()
         .flatten()
         .map(|u| u.to_string())
-        .or_else(|| acc.proxy_url.clone())
         .unwrap_or_default();
       let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
       (proxy_str, p_dir)
@@ -30631,16 +30877,10 @@ impl SessionManager {
           return Err(format!("Selesaikan otorisasi login akun {} tersebut terlebih dahulu", spec.info.short_name));
         }
         let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
-        let timezone = acc.timezone.clone().or_else(|| {
-          acc.proxy_pool_id.as_deref().and_then(|pid| {
-            locked
-              .store
-              .proxy_pools
-              .iter()
-              .find(|p| p.id == pid)
-              .and_then(|p| p.timezone.clone())
-          })
-        });
+        let timezone = acc
+          .timezone
+          .clone()
+          .or_else(|| Self::account_pool_timezone(&locked.store, &acc));
         let cue_prof = if key.provider_id.is_cue() {
           acc
             .active_cue_agent_uid
@@ -31675,6 +31915,7 @@ mod tests {
       created_at_ms: 1,
       auto_alias: false,
       proxy_url: None,
+      connection_mode: None,
       wireguard_config: None,
       proxy_via_relay: false,
       proxy_pool_id: None,

@@ -265,6 +265,10 @@ export interface AccountRecord {
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;
+  // v0.7.7: Mode koneksi eksplisit ("direct"|"proxy"|"pool"|"wireguard").
+  // Data lama tanpa field ini diturunkan dari config yang ada
+  // (WireGuard > pool > proxy > langsung) di src/connectionMode.ts.
+  connectionMode?: string | null;
   wireguardConfig?: string | null;
   proxyViaRelay?: boolean;
   proxyPoolId?: string | null;

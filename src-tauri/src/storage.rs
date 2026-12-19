@@ -540,6 +540,15 @@ pub struct AccountRecord {
   pub auto_alias: bool,
   #[serde(default)]
   pub proxy_url: Option<String>,
+  /// v0.7.7: Mode koneksi eksplisit per akun ("direct" | "proxy" |
+  /// "pool" | "wireguard"). Mode terpilih adalah jalur yang benar-benar
+  /// dipakai; config mode lain yang tersimpan tidak dihapus, hanya
+  /// tidak dipakai selama mode lain aktif. Data lama tanpa field ini
+  /// (None) terbaca dengan prioritas lama WireGuard > pool > proxy >
+  /// langsung lewat effective_connection_mode(). Ikut backup .dlam
+  /// karena field ini bagian dari record akun.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub connection_mode: Option<String>,
   /// Isi file .conf WireGuard akun ini (userspace, per akun).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub wireguard_config: Option<String>,
@@ -583,6 +592,58 @@ pub struct AccountRecord {
   /// Warna chip label: salah satu kunci ACCOUNT_LABEL_COLORS.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub label_color: Option<String>,
+}
+
+/// v0.7.7: nilai Mode koneksi yang sah. Harus selalu sama dengan
+/// CONNECTION_MODES di src/connectionMode.ts.
+pub const CONNECTION_MODES: [&str; 4] = ["direct", "proxy", "pool", "wireguard"];
+
+/// Normalisasi Mode koneksi dari input/data: nilai sah (tanpa peduli
+/// huruf besar/kecil dan spasi tepi) diterima, selain itu None.
+pub fn normalize_connection_mode(raw: Option<&str>) -> Option<String> {
+  let clean = raw?.trim().to_ascii_lowercase();
+  CONNECTION_MODES
+    .contains(&clean.as_str())
+    .then_some(clean)
+}
+
+impl AccountRecord {
+  /// Mode dari config tersimpan saja, prioritas lama sebelum 0.7.7:
+  /// WireGuard > pool > proxy > langsung. Untuk data lama yang belum
+  /// punya field connection_mode.
+  pub fn legacy_connection_mode(&self) -> &'static str {
+    let has = |v: &Option<String>| v.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+    if has(&self.wireguard_config) {
+      "wireguard"
+    } else if has(&self.proxy_pool_id) {
+      "pool"
+    } else if has(&self.proxy_url) {
+      "proxy"
+    } else {
+      "direct"
+    }
+  }
+
+  /// Mode koneksi yang benar-benar dipakai akun ini: field eksplisit
+  /// bila sah, selain itu turunan data lama. Mode eksplisit selalu
+  /// mengalahkan config mode lain yang masih tersimpan. Semua jalur
+  /// (chat protokol, WebView, cek kesehatan, probe IP) membaca mode
+  /// lewat sini / resolve_account_effective_proxy.
+  pub fn effective_connection_mode(&self) -> &'static str {
+    match self
+      .connection_mode
+      .as_deref()
+      .map(str::trim)
+      .map(|s| s.to_ascii_lowercase())
+      .as_deref()
+    {
+      Some("direct") => "direct",
+      Some("proxy") => "proxy",
+      Some("pool") => "pool",
+      Some("wireguard") => "wireguard",
+      _ => self.legacy_connection_mode(),
+    }
+  }
 }
 
 /// Kunci warna chip label akun yang sah (frontend memetakan ke warna CSS).
@@ -1382,7 +1443,10 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
-      let proxy_via_relay = if proxy_pool_id.is_none() && proxy_url.is_some() {
+      // v0.7.7: proxy + pool boleh sama-sama tersimpan (mode yang
+      // menentukan yang dipakai), jadi via_relay tidak lagi dibuang
+      // hanya karena ada pool tersimpan.
+      let proxy_via_relay = if proxy_url.is_some() {
         item_obj
           .get("proxyViaRelay")
           .or_else(|| item_obj.get("proxy_via_relay"))
@@ -1398,6 +1462,15 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+      // v0.7.7: Mode koneksi eksplisit. Data lama tanpa field ini tetap
+      // None dan terbaca lewat prioritas lama (effective_connection_mode);
+      // nilai tidak dikenal juga None, bukan error.
+      let connection_mode = normalize_connection_mode(
+        item_obj
+          .get("connectionMode")
+          .or_else(|| item_obj.get("connection_mode"))
+          .and_then(|v| v.as_str()),
+      );
       let cue_agents = item_obj
         .get("cueAgents")
         .or_else(|| item_obj.get("cue_agents"))
@@ -1430,6 +1503,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         created_at_ms,
         auto_alias,
         proxy_url,
+        connection_mode,
         wireguard_config,
         proxy_via_relay,
         proxy_pool_id,
@@ -2591,6 +2665,51 @@ mod tests {
     format_cue_role_uuid, migrate_from_value, parse_cue_role_uuid, GroupWorkflowMode, STORE_VERSION,
   };
   use serde_json::json;
+
+  #[test]
+  fn migrate_connection_mode_legacy_and_explicit() {
+    // v0.7.7: data lama tanpa connectionMode terbaca dengan prioritas
+    // lama WireGuard > pool > proxy > langsung; mode eksplisit yang sah
+    // dipertahankan dan mengalahkan config lain yang tersimpan; nilai
+    // tidak dikenal jatuh ke turunan lama, bukan error.
+    let raw = json!({
+      "version": 2,
+      "accounts": [
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000021", "alias": "lama-wg",
+          "wireguardConfig": "[Interface]", "proxyPoolId": "pool-1", "proxyUrl": "http://127.0.0.1:7890" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000022", "alias": "lama-pool",
+          "proxyPoolId": "pool-1", "proxyUrl": "http://127.0.0.1:7890" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000023", "alias": "lama-proxy",
+          "proxyUrl": "http://127.0.0.1:7890" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000024", "alias": "lama-langsung" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000025", "alias": "eksplisit-langsung",
+          "connectionMode": "direct", "wireguardConfig": "[Interface]",
+          "proxyPoolId": "pool-1", "proxyUrl": "http://127.0.0.1:7890", "proxyViaRelay": true },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000026", "alias": "eksplisit-snake",
+          "connection_mode": " Proxy ", "proxyUrl": "http://127.0.0.1:7890" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000027", "alias": "mode-aneh",
+          "connectionMode": "vpn", "proxyUrl": "http://127.0.0.1:7890" }
+      ]
+    });
+    let (store, _) = migrate_from_value(raw).expect("migrate connection mode");
+    assert_eq!(store.accounts.len(), 7);
+    assert_eq!(store.accounts[0].connection_mode, None);
+    assert_eq!(store.accounts[0].effective_connection_mode(), "wireguard");
+    assert_eq!(store.accounts[1].effective_connection_mode(), "pool");
+    assert_eq!(store.accounts[2].effective_connection_mode(), "proxy");
+    assert_eq!(store.accounts[3].effective_connection_mode(), "direct");
+    // Mode eksplisit menang; config mode lain tetap tersimpan utuh.
+    assert_eq!(store.accounts[4].connection_mode.as_deref(), Some("direct"));
+    assert_eq!(store.accounts[4].effective_connection_mode(), "direct");
+    assert!(store.accounts[4].wireguard_config.is_some());
+    assert_eq!(store.accounts[4].proxy_pool_id.as_deref(), Some("pool-1"));
+    assert!(store.accounts[4].proxy_url.is_some());
+    assert!(store.accounts[4].proxy_via_relay);
+    assert_eq!(store.accounts[5].connection_mode.as_deref(), Some("proxy"));
+    assert_eq!(store.accounts[5].effective_connection_mode(), "proxy");
+    assert_eq!(store.accounts[6].connection_mode, None);
+    assert_eq!(store.accounts[6].effective_connection_mode(), "proxy");
+  }
 
   #[test]
   fn migrate_proxy_url_accepts_camel_snake_and_malformed_types() {

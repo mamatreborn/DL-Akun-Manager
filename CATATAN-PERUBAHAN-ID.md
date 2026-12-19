@@ -1,3 +1,32 @@
+# Catatan Perubahan — DL Akun Manager v0.7.8-ID
+
+## v0.7.8-ID — 🛡️ Wajib VPN/Proxy (kill switch)
+
+- **README ditulis ulang** — lebih ringkas dan menarik dengan emoji dan blok kode contoh (mode koneksi, JSON aksi Kontrol Desktop, templat variabel); bagian lama yang tidak lagi relevan dihapus. Dokumentasi saja, versi aplikasi tetap v0.7.8-ID, tidak perlu build ulang.
+- **Sakelar global di Saya**: sel **🛡️ Wajib VPN/Proxy (kill switch)** di Saya (HP) dan tombol 🛡️ VPN wajib di rail kiri (desktop) membuka modal pengaturan yang sama. Bawaan **mati**, tersimpan lokal di perangkat ini (pola Prompt Terjadwal/backup otomatis/Kontrol Desktop). Modalnya memuat keterangan jujur dan, saat aktif, daftar akun yang sedang terblokir beserta alasannya.
+- **Akun Langsung terblokir saat aktif**: membuka chat personal/login WebView ditolak dengan layar jelas + tombol **Buka Jaringan lanjutan akun ini** (jalur chip mode yang sama); kirim pesan grup yang melibatkan akun terblokir (target terpilih, @mention, kanal otomatis, atau semua anggota) ditolak **sebelum terkirim** dan menyebut akunnya, draft tetap utuh; Prompt Terjadwal ke akun/grup terblokir tidak jalan dan alasannya tercatat di status jadwal itu; sesi Kontrol Desktop tidak mulai bila pelaksana/grupnya terblokir (kontrol lokalnya sendiri tidak terpengaruh, pengiriman ke grup mengikuti aturan grup). Gerbang yang sama menutup kirim ulang/sinkron balasan grup, persetujuan grup/personal, impor Cookie, bersihkan sesi/masuk ulang, dan login dot/xiaodou.
+- **Fail-closed**: mode Proxy/Pool/WireGuard yang pengaturannya kosong/hilang (alamat proxy kosong, pool belum dipilih atau sudah dihapus, config WireGuard kosong) ikut terblokir saat sakelar aktif dengan alasan yang disebut — tidak pernah diam-diam jatuh ke jalur Langsung. Logika murni `killSwitchBlockReason`/`killSwitchDraftBlockReason` di `src/connectionMode.ts`, diuji `tests/killSwitch.test.mjs`.
+- **Tambah/edit akun**: selama sakelar aktif tombol **🌐 Langsung** nonaktif + keterangan, tambah akun mulai dari mode Proxy/WireGuard dan login pertama wajib Proxy/Pool/WireGuard. Edit akun lama mode Langsung tetap bisa dibuka untuk mengganti mode (tidak terkunci keluar dari perbaikan); menyimpan tetap Langsung ditolak dengan pesan jelas.
+- **Indikator**: strip merah di atas daftar Kontak dan Pesan (HP + desktop, sekali tiap permukaan) saat sakelar aktif, menyebut jumlah akun terblokir; chip kartu Kontak akun terblokir menjadi **⚠️ Langsung — terblokir** (mode lain tanpa config: ⚠️ mode — terblokir), tetap satu chip per kartu, ketuk membuka Jaringan lanjutan.
+- **Tetap boleh saat aktif**: membuka aplikasi, kunci PIN, pengaturan (termasuk mematikan sakelar ini), edit akun/mode, backup/restore, galeri/pencarian lokal, cek kesehatan/IP, hapus akun. **Sakelar mati = perilaku persis v0.7.7.**
+- **Batas jujur**: aplikasi tidak bisa membuktikan server VPN/proxy benar-benar meneruskan trafik sebelum koneksi pertama — cek kesehatan/IP di kartu akun adalah buktinya. VPN sistem pihak ketiga (mis. Avira) berjalan di tingkat sistem dan tidak terdeteksi aplikasi ini, jadi akun mode Langsung tetap terblokir walau VPN sistem menyala. WebView/chat yang sudah terbuka sebelum sakelar dinyalakan tidak ditutup paksa, tetapi kiriman berikutnya dari akun terblokir ditolak. Frontend saja, tidak ada perubahan Rust/backend.
+
+---
+
+# Catatan Perubahan — DL Akun Manager v0.7.7-ID
+
+## v0.7.7-ID — Mode koneksi eksplisit per akun (Langsung / Proxy / Proxy Pool / WireGuard (VPN))
+
+- **Pemilih Mode koneksi**: bagian 🌐 Jaringan lanjutan di modal tambah + edit akun kini diawali pemilih **Mode koneksi** (🌐 Langsung / 🧦 Proxy / 🔀 Proxy Pool / 🛡️ WireGuard (VPN)). Memilih mode menampilkan hanya pengaturan mode itu: Proxy = alamat + Uji dan cek IP (+ relai global di desktop), Pool = pilihan pool + node + uji, WireGuard = tempel `.conf` + Impor/Hapus seperti sebelumnya, Langsung = keterangan jaringan sistem. Judul lipatan menampilkan mode terpilih.
+- **Mode terpilih benar-benar dipakai**: field `connectionMode` baru tersimpan per akun. Jalur efektif backend (`resolve_account_effective_proxy`, satu pintu untuk chat protokol, WebView, cek kesehatan, dan probe IP) membaca mode itu saja, mengalahkan prioritas lama WireGuard > pool > proxy > langsung di semua jalur — termasuk grup isolasi WebView, zona waktu pool, rantai relai, badge proxy, modal pool, dan impor Cookie. Pengaturan mode lain yang tersimpan **tidak dihapus**, hanya tidak dipakai selama mode lain aktif. Mode terpilih yang pengaturannya hilang adalah error jujur, bukan diam-diam jatuh ke jalur lain (pool kosong/dihapus dari tempat lain tidak lagi diam-diam langsung; menghapus pool aktif menjatuhkan mode ke config tersimpan berikutnya).
+- **Migrasi data lama**: akun lama tanpa field mode terbaca persis seperti sebelumnya (ber-WireGuard → WireGuard, ber-pool → Pool, ber-proxy → Proxy, selain itu Langsung), tidak ada config yang hilang. Label akun tetap bekerja; mode ikut backup `.dlam` karena field-nya di record akun, dan backup lama tanpa mode tetap terbaca.
+- **Chip mode Kontak**: chip kecil mode aktif di kartu Kontak HP + desktop untuk Proxy/Pool/WireGuard (Langsung tanpa chip agar kartu bersih), menyatu menggantikan chip 🛡️ WireGuard v0.7.4 — tidak dobel. Ketuk chip membuka edit akun dengan Jaringan lanjutan terbuka. Baris 🌐 IP dan cek kesehatan menyebut mode/jalur yang sama persis dengan pemilih; pindah mode memicu cek kesehatan sekali agar baris IP langsung segar.
+- **Keterangan jujur VPN** di Jaringan lanjutan: WireGuard di aplikasi ini adalah VPN per akun di dalam aplikasi, bukan VPN sistem seluruh HP/PC; aplikasi VPN lain (mis. Avira) berjalan di tingkat sistem dan tidak diatur dari sini. Isi config/PrivateKey tetap hanya tampil di textarea yang sudah ada.
+- **Tambah akun sebelum login**: mode + pengaturannya berlaku sejak login pertama seperti WireGuard v0.7.4; mode WireGuard dengan config rusak/kosong (juga Proxy tanpa alamat, Pool tanpa pool) ditolak dan akun tidak tercipta. Di edit akun, menekan Simpan pada mode WireGuard ikut menyimpan config draft yang berubah (tervalidasi), tidak wajib tombol Impor terpisah.
+- **Tidak berubah**: kunci PIN, Kontrol Desktop, label, backup otomatis, dan perilaku akun lama yang tidak disentuh modenya.
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.6-ID
 
 ## v0.7.6-ID — baris IP kartu Kontak tidak lagi ganda

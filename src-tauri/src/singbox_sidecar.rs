@@ -1710,7 +1710,8 @@ mod desktop_runtime {
     let chained_specs: Vec<ChainedAccountSpec> = if relay_spec.is_some() {
       accounts
         .iter()
-        .filter(|a| a.proxy_pool_id.is_none() && a.proxy_via_relay)
+        // v0.7.7: rantai relai hanya untuk akun yang mode aktifnya Proxy.
+        .filter(|a| a.effective_connection_mode() == "proxy" && a.proxy_via_relay)
         .filter_map(|a| {
           let raw = a.proxy_url.as_deref()?.trim();
           if raw.is_empty() {
