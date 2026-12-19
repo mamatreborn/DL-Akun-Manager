@@ -163,6 +163,12 @@ class AppLockStateArgs {
 }
 
 @InvokeArg
+class KillSwitchStateArgs {
+    var enabled: Boolean = false
+    var blockedUuids: Array<String> = emptyArray()
+}
+
+@InvokeArg
 class DeleteProfileArgs {
     var uuid: String = ""
 }
@@ -396,6 +402,28 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     fun setAppLockState(invoke: Invoke) {
         val args = invoke.parseArgs(AppLockStateArgs::class.java)
         AppLockGate.update(activity, args.enabled, args.autoLock)
+        invoke.resolve(JSObject())
+    }
+
+    // v0.7.15: cermin kill switch — simpan gerbang, buang halaman parkir
+    // akun terblokir (tidak boleh dipulihkan/dijalankan di latar), dan
+    // tutup activity akun yang sedang terbuka bila akunnya terblokir.
+    @Command
+    fun setKillSwitchState(invoke: Invoke) {
+        val args = invoke.parseArgs(KillSwitchStateArgs::class.java)
+        KillSwitchGate.update(activity, args.enabled, args.blockedUuids.toList())
+        if (args.enabled) {
+            activity.runOnUiThread {
+                for (uuid in args.blockedUuids) {
+                    RecentAccountPages.discardProfile(uuid)
+                }
+                val spec = AccountSessionCoordinator.currentActiveSpec()
+                if (spec != null && args.blockedUuids.contains(spec.uuid)) {
+                    AccountSessionCoordinator.invalidateAndClose(spec.switchSeq)
+                        ?.closeAndFinishFromManager(keepPage = false)
+                }
+            }
+        }
         invoke.resolve(JSObject())
     }
 

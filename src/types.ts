@@ -187,6 +187,7 @@ export interface AppSettings {
   webdav?: WebDavConfig;
   browserBridge?: BrowserBridgeConfig;
   imChannels?: ImChannelConfig[];
+  killSwitchEnabled?: boolean;
 }
 
 export interface AiReplyNotificationPayload {

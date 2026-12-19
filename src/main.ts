@@ -22,8 +22,12 @@ import {
   connectionModeLabel,
   connectionModeRouteShort,
   effectiveConnectionMode,
+  killSwitchActionBlockReason,
+  killSwitchAppNetworkBlockReason,
   killSwitchBlockReason,
+  killSwitchCloseKeys,
   killSwitchDraftBlockReason,
+  killSwitchRemoteUrlBlocked,
   validateConnectionModeDraft,
   type ConnectionMode,
 } from "./connectionMode";
@@ -495,6 +499,24 @@ function accountHealthRunning(): boolean {
 
 async function checkOneAccountHealth(acc: AccountRecord): Promise<void> {
   const key = accountHealthKey(acc.providerId, acc.uuid);
+  // v0.7.15: cek kesehatan/IP akun terblokir ditolak (akses internet).
+  if (snapshot) {
+    const reason = killSwitchActionBlockReason("health-check", acc, killSwitchEnabled, {
+      poolExists: acc.proxyPoolId
+        ? (snapshot.proxyPools ?? []).some((pl) => pl.id === acc.proxyPoolId)
+        : undefined,
+    });
+    if (reason) {
+      showInlineNotice(
+        t(
+          "🛡️ Wajib VPN/Proxy aktif — cek kesehatan/IP akun \"{0}\" ditolak: {1}.",
+          localizeAccountAlias(acc.alias),
+          t(reason)
+        )
+      );
+      return;
+    }
+  }
   try {
     const rec = await invoke<AccountHealthRecord>("check_account_health", {
       providerId: acc.providerId,
@@ -1035,6 +1057,12 @@ async function renderPdfPagesFromUrl(
       return renderPdfPagesFromBase64(url, url.slice(commaIdx + 1));
     }
   }
+  // v0.7.15: PDF jarak jauh tidak diambil lewat jaringan sistem.
+  if (killSwitchRemoteUrlBlocked(url, killSwitchEnabled)) {
+    throw new Error(
+      t("🛡️ Wajib VPN/Proxy aktif — pratinjau PDF jarak jauh ditolak karena tidak ada jalur Proxy/WireGuard untuknya.")
+    );
+  }
   const resp = await fetch(url);
   const buf = await resp.arrayBuffer();
   return renderPdfPagesFromBytes(url, new Uint8Array(buf));
@@ -1232,7 +1260,7 @@ function renderMessageMediaHtml(
       const safePreview = m.textPreview ? escapeHtml(m.textPreview) : "";
       const sizeStr = formatFileBytes(m.sizeBytes);
       const readyBlob = m.localPath ? mediaObjectUrlCache.get(m.localPath) ?? "" : "";
-      const imgSrc = readyBlob || m.url;
+      const imgSrc = readyBlob || ksSafeRemoteSrc(m.url);
       const dimKey = m.localPath || m.url;
       const cachedDim = dimKey ? mediaImageDimensions.get(dimKey) : undefined;
       const dimAttrs = cachedDim
@@ -1242,7 +1270,7 @@ function renderMessageMediaHtml(
       if (m.kind === "image") {
         const imgTag = m.localPath
           ? `<img class="group-media-img" ${imgSrc ? `src="${escapeHtml(imgSrc)}"` : ""} data-cache-file="${safeCache}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("Gambar yang dihasilkan"))}" />`
-          : `<img class="group-media-img" src="${safeUrl}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("Gambar yang dihasilkan"))}" />`;
+          : `<img class="group-media-img" ${imgSrc ? `src="${escapeHtml(imgSrc)}"` : ""} data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("Gambar yang dihasilkan"))}" />`;
         return `
           <div class="group-media-thumb-wrap">
             <button
@@ -1268,7 +1296,9 @@ function renderMessageMediaHtml(
       if (m.kind === "video") {
         const srcAttr = m.localPath
           ? `${readyBlob ? `src="${escapeHtml(readyBlob)}" ` : ""}data-cache-file="${safeCache}"`
-          : `src="${safeUrl}"`;
+          : ksSafeRemoteSrc(m.url)
+            ? `src="${safeUrl}"`
+            : "";
         return `
           <div class="group-media-video-wrap">
             <video class="group-media-video" ${srcAttr} controls playsinline preload="metadata"></video>
@@ -1283,7 +1313,9 @@ function renderMessageMediaHtml(
       if (m.kind === "audio") {
         const srcAttr = m.localPath
           ? `${readyBlob ? `src="${escapeHtml(readyBlob)}" ` : ""}data-cache-file="${safeCache}"`
-          : `src="${safeUrl}"`;
+          : ksSafeRemoteSrc(m.url)
+            ? `src="${safeUrl}"`
+            : "";
         return `
           <div class="group-media-audio-wrap">
             <audio class="group-media-audio" ${srcAttr} controls preload="metadata"></audio>
@@ -1398,12 +1430,12 @@ function renderGroupGalleryModal(
   if (preview) {
     const m = preview.media;
     const readyUrl =
-      (m.localPath ? mediaObjectUrlCache.get(m.localPath) : "") || m.url;
+      (m.localPath ? mediaObjectUrlCache.get(m.localPath) : "") || ksSafeRemoteSrc(m.url);
     const name = m.name?.trim() || (m.kind === "video" ? t("Video") : t("Gambar"));
     const mediaHtml =
       m.kind === "video"
-        ? `<video class="media-preview-video gallery-preview-media" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} controls autoplay playsinline></video>`
-        : `<img class="media-preview-img gallery-preview-media" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} alt="${escapeHtml(name)}" />`;
+        ? `<video class="media-preview-video gallery-preview-media" ${readyUrl ? `src="${escapeHtml(readyUrl)}"` : m.localPath ? `data-cache-file="${escapeHtml(m.localPath)}"` : ""} controls autoplay playsinline></video>`
+        : `<img class="media-preview-img gallery-preview-media" ${readyUrl ? `src="${escapeHtml(readyUrl)}"` : m.localPath ? `data-cache-file="${escapeHtml(m.localPath)}"` : ""} alt="${escapeHtml(name)}" />`;
     const canShare =
       typeof navigator !== "undefined" && "share" in navigator;
     bodyHtml = `
@@ -1437,13 +1469,13 @@ function renderGroupGalleryModal(
       .map((item) => {
         const m = item.media;
         const readyUrl =
-          (m.localPath ? mediaObjectUrlCache.get(m.localPath) : "") || m.url;
+          (m.localPath ? mediaObjectUrlCache.get(m.localPath) : "") || ksSafeRemoteSrc(m.url);
         const thumb =
           m.kind === "video"
-            ? `<video class="gallery-thumb-media" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} muted playsinline preload="metadata"></video>
+            ? `<video class="gallery-thumb-media" ${readyUrl ? `src="${escapeHtml(readyUrl)}"` : m.localPath ? `data-cache-file="${escapeHtml(m.localPath)}"` : ""} muted playsinline preload="metadata"></video>
                <span class="gallery-play-badge" aria-hidden="true">▶</span>
                <span class="gallery-duration" data-gallery-duration hidden></span>`
-            : `<img class="gallery-thumb-media" loading="lazy" ${m.localPath && !readyUrl ? `data-cache-file="${escapeHtml(m.localPath)}"` : `src="${escapeHtml(readyUrl)}"`} alt="${escapeHtml(m.name || t("Gambar"))}" />`;
+            : `<img class="gallery-thumb-media" loading="lazy" ${readyUrl ? `src="${escapeHtml(readyUrl)}"` : m.localPath ? `data-cache-file="${escapeHtml(m.localPath)}"` : ""} alt="${escapeHtml(m.name || t("Gambar"))}" />`;
         return `
           <button class="gallery-item" type="button" data-gallery-item="${escapeHtml(item.key)}" title="${escapeHtml(item.senderName)}">
             <span class="gallery-thumb-wrap">${thumb}
@@ -2498,6 +2530,12 @@ function normalizeBrowserInput(raw: string): string {
 async function openLightBrowserUrl(raw: string): Promise<void> {
   const url = normalizeBrowserInput(raw);
   if (!url) return;
+  // v0.7.15: browser ringan = jaringan sistem, ditolak saat aktif.
+  const ksBlock = killSwitchAppNetworkBlockReason(killSwitchEnabled);
+  if (ksBlock) {
+    showInlineNotice(t(ksBlock));
+    return;
+  }
   try {
     await invoke("open_light_browser", { url });
     browserUrlDraft = url;
@@ -3052,7 +3090,7 @@ function renderKillSwitchBannerHtml(state: ManagerSnapshot): string {
   const text =
     blockedCount > 0
       ? t(
-          "🛡️ Wajib VPN/Proxy aktif — {0} akun terblokir (mode Langsung / tanpa config) tidak bisa login/chat/grup sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan.",
+          "🛡️ Wajib VPN/Proxy aktif — {0} akun terblokir (mode Langsung / tanpa config): WebView-nya ditutup dan tidak bisa login/chat/grup/cek kesehatan/IP sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan.",
           blockedCount
         )
       : t(
@@ -3372,7 +3410,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.14";
+const DL_APP_VERSION = "0.7.15";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -5390,10 +5428,17 @@ function resolveGroupMessageSenderName(state: ManagerSnapshot, msg: GroupChatMes
   return msg.senderName;
 }
 
+/** v0.7.15: URL jarak jauh tidak dimuat UI utama selama kill switch aktif. */
+function ksSafeRemoteSrc(url: string | null | undefined): string {
+  return killSwitchRemoteUrlBlocked(url, killSwitchEnabled) ? "" : (url ?? "");
+}
+
 function resolveAccountAvatarUrl(
   acc?: { providerId?: string; avatarUrl?: string | null } | null
 ): string | undefined {
-  if (acc?.avatarUrl) return acc.avatarUrl;
+  if (acc?.avatarUrl && !killSwitchRemoteUrlBlocked(acc.avatarUrl, killSwitchEnabled)) {
+    return acc.avatarUrl;
+  }
   if (acc?.providerId === "dot") return "/logos/dot.png";
   return undefined;
 }
@@ -6083,6 +6128,16 @@ function formatProgressSummary(evt: UpdateProgressEvent): string {
 
 async function runCheckForUpdates(silent: boolean): Promise<void> {
   if (updateState.checking || updateState.installing) return;
+  // v0.7.15: pembaruan tidak punya jalur Proxy/WireGuard — selama kill
+  // switch aktif cek otomatis dilewati dan cek manual ditolak jujur.
+  const ksUpdateBlock = killSwitchAppNetworkBlockReason(killSwitchEnabled);
+  if (ksUpdateBlock) {
+    if (!silent) {
+      updateState.error = t(ksUpdateBlock);
+      rerenderPreservingScroll();
+    }
+    return;
+  }
   updateState.checking = true;
   if (!silent) {
     updateState.error = null;
@@ -6148,6 +6203,12 @@ async function maybeAutoCheckForUpdates(): Promise<void> {
 async function runDownloadAndInstall(): Promise<void> {
   const res = updateState.result;
   if (!res?.downloadUrl || updateState.checking || updateState.installing) return;
+  const ksDownloadBlock = killSwitchAppNetworkBlockReason(killSwitchEnabled);
+  if (ksDownloadBlock) {
+    updateState.error = t(ksDownloadBlock);
+    rerenderPreservingScroll();
+    return;
+  }
   updateState.installing = true;
   updateState.error = null;
   updateState.outcomeStatus = null;
@@ -7493,23 +7554,30 @@ function saveDcSettings(): void {
   }
 }
 
-// === 🛡️ Wajib VPN/Proxy (kill switch) (v0.7.8) ===
-// Sakelar global di Saya (sel mobile + rail desktop membuka modal yang
-// sama, pola Backup otomatis/Kontrol Desktop), bawaan MATI, tersimpan
-// lokal di perangkat ini (pola Prompt Terjadwal/backup/DC). Bila aktif,
-// akun mode Langsung — dan akun Proxy/Pool/WireGuard yang pengaturannya
-// kosong/hilang (fail-closed) — tidak bisa login/chat personal/grup:
-// gerbangnya di callCommand (switch/reload/clear/import cookie, kirim
-// grup, retry/sync grup), kirim chat personal, Prompt Terjadwal, dan
-// mulai sesi Kontrol Desktop. Logika murni ada di
-// src/connectionMode.ts (diuji tests/killSwitch.test.mjs). Yang tetap
-// boleh saat aktif: buka aplikasi, PIN, pengaturan (termasuk mematikan
-// sakelar ini), edit akun/mode, backup/restore, galeri/pencarian lokal,
-// cek kesehatan/IP, hapus akun — jalur-jalur itu tidak melewati gerbang.
+// === 🛡️ Wajib VPN/Proxy (kill switch) (v0.7.8, ditutup penuh v0.7.15) ===
+// Sakelar global di Saya, bawaan MATI. Sejak 0.7.15 sakelar persisten di
+// backend (settings.killSwitchEnabled) dan gerbangnya di Rust:
+// WebView akun terblokir yang sedang terbuka DITUTUP seketika (desktop
+// warm view dihancurkan, Android activity ditutup), dan login/chat
+// personal/grup/Prompt Terjadwal/Kontrol Desktop/cek kesehatan/IP/
+// Ganti IP akun terblokir ditolak di backend walau frontend dilewati.
+// Jaringan aplikasi tanpa jalur aman (cek/unduh pembaruan, tautan luar,
+// browser ringan, situs resmi, sinkron cloud/WebDAV/relay, ambil node
+// langganan dari URL, kanal IM/browser bridge) ikut ditolak/dihentikan.
+// Frontend di sini hanya cermin jujur: gerbang callCommand, penolakan
+// sebelum invoke, dan tidak memuat URL jarak jauh di UI utama.
+// Logika murni ada di src/connectionMode.ts (tests/killSwitch.test.mjs).
+// Yang tetap boleh saat aktif (lokal): buka aplikasi, PIN, pengaturan
+// (termasuk mematikan sakelar ini), edit akun/mode, backup/restore
+// lokal, galeri/pencarian lokal, hapus akun/bersihkan data lokal,
+// sinkron LAN lokal, tempel isi langganan, tes alamat proxy/pool yang
+// diisi (trafiknya lewat proxy itu sendiri).
 // Batas jujur: aplikasi tidak bisa membuktikan server VPN/proxy benar-
 // benar meneruskan trafik sebelum koneksi pertama (cek kesehatan/IP
-// buktinya), dan VPN sistem pihak ketiga (mis. Avira) tidak terdeteksi
-// aplikasi, jadi akun Langsung tetap terblokir walau VPN sistem menyala.
+// akun jalur valid buktinya), dan VPN sistem pihak ketiga (mis. Avira)
+// tidak terdeteksi aplikasi, jadi akun Langsung tetap terblokir walau
+// VPN sistem menyala. localStorage di bawah hanya cermin/migrasi nilai
+// lama 0.7.8–0.7.14; sumber kebenaran adalah snapshot backend.
 const KILL_SWITCH_STORAGE_KEY = "dl.kill_switch.v1";
 
 function loadKillSwitchEnabled(): boolean {
@@ -7532,8 +7600,78 @@ function saveKillSwitchEnabled(): void {
       JSON.stringify({ enabled: killSwitchEnabled })
     );
   } catch {
-    // localStorage penuh/diblokir: pengaturan tetap berlaku sesi ini.
+    // localStorage penuh/diblokir: cermin lokal gagal, backend tetap benar.
   }
+}
+
+let killSwitchBootSynced = false;
+
+/**
+ * Samakan cermin frontend dengan snapshot backend. Sekali saat boot:
+ * nilai lama localStorage (0.7.8–0.7.14) yang aktif dimigrasikan ke
+ * backend lewat set_kill_switch (yang sekaligus menutup WebView akun
+ * terblokir yang terlanjur terbuka). Sesudah itu backend yang menang.
+ */
+function syncKillSwitchFromSnapshot(state: ManagerSnapshot): void {
+  const backendEnabled = state.settings?.killSwitchEnabled === true;
+  if (!killSwitchBootSynced) {
+    killSwitchBootSynced = true;
+    if (!backendEnabled && killSwitchEnabled) {
+      void applyKillSwitchToggle(true);
+      return;
+    }
+  }
+  if (backendEnabled !== killSwitchEnabled) {
+    killSwitchEnabled = backendEnabled;
+    saveKillSwitchEnabled();
+  }
+}
+
+/**
+ * Nyalakan/matikan sakelar lewat backend. Menyalakan menutup WebView
+ * akun terblokir yang terbuka (backend), menghentikan sesi Kontrol
+ * Desktop yang pelaksananya terblokir, dan menolak jalur jaringan
+ * berikutnya. Mematikan membuka kembali normal.
+ */
+async function applyKillSwitchToggle(next: boolean): Promise<void> {
+  const prev = killSwitchEnabled;
+  killSwitchEnabled = next;
+  saveKillSwitchEnabled();
+  if (next && dcSession && snapshot) {
+    const openKeys = [
+      ...(snapshot.activeAccount ? [snapshot.activeAccount] : []),
+      ...(snapshot.warmAccounts ?? []),
+    ];
+    const closing = killSwitchCloseKeys(snapshot.accounts, openKeys, true, (acc) =>
+      acc.proxyPoolId
+        ? (snapshot!.proxyPools ?? []).some((pl) => pl.id === acc.proxyPoolId)
+        : undefined
+    );
+    const group = snapshot.groupChats.find((g) => g.id === dcSession!.groupId);
+    const executorBlocked =
+      closing.length > 0 ||
+      (group
+        ? killSwitchGroupBlocked(snapshot, group, dcSession.targetMembers, null).length > 0
+        : false);
+    if (executorBlocked) {
+      dcStopSession(
+        t("🛡️ Wajib VPN/Proxy dinyalakan dan akun pelaksananya terblokir"),
+        false
+      );
+    }
+  }
+  try {
+    snapshot = await invoke<ManagerSnapshot>("set_kill_switch", { enabled: next });
+    killSwitchEnabled = snapshot.settings?.killSwitchEnabled === true;
+    saveKillSwitchEnabled();
+  } catch (err) {
+    killSwitchEnabled = prev;
+    saveKillSwitchEnabled();
+    showInlineNotice(
+      t("Gagal mengubah Wajib VPN/Proxy: {0}", String(err))
+    );
+  }
+  render();
 }
 
 /** Alasan akun terblokir kill switch (dengan konteks pool), atau null. */
@@ -7607,6 +7745,30 @@ function killSwitchBlockedListText(blocked: KillSwitchBlockedAccount[]): string 
 }
 
 /**
+ * v0.7.15: agen eksternal API/CLI yang terlibat kiriman ikut terblokir
+ * selama sakelar aktif (trafiknya jaringan sistem, tanpa mode
+ * Proxy/WireGuard). Mengembalikan teks penolakan atau null.
+ */
+function killSwitchExternalBlockedText(
+  state: ManagerSnapshot,
+  keys: AccountKey[]
+): string | null {
+  if (!killSwitchEnabled) return null;
+  const names = keys
+    .filter((k) => isExternalProviderId(k.providerId))
+    .map(
+      (k) =>
+        (state.externalAgents ?? []).find((e) => e.id === k.uuid)?.name ??
+        t("agen eksternal")
+    );
+  if (names.length === 0) return null;
+  return t(
+    "🛡️ Wajib VPN/Proxy aktif — agen eksternal {0} terblokir: API/CLI memakai jaringan sistem dan tidak punya mode Proxy/WireGuard. Keluarkan agen itu dari target kiriman, atau matikan sakelarnya di Saya.",
+    names.map((n) => `"${n}"`).join(", ")
+  );
+}
+
+/**
  * Penolakan satu akun (login/chat personal): layar jelas dengan tombol
  * langsung ke Jaringan lanjutan akun itu. Bila modal lain sedang
  * terbuka (mis. edit akun saat impor Cookie), jangan timpa modalnya —
@@ -7664,10 +7826,16 @@ function killSwitchDirectBlockText(
 function killSwitchGateCommand(cmd: string, args: Record<string, unknown>): boolean {
   if (!killSwitchEnabled || !snapshot) return false;
   const state = snapshot;
+  // clear_account_data/remove_account = bersih/hapus lokal, tetap boleh.
+  if (cmd === "open_official_site") {
+    const reason = killSwitchAppNetworkBlockReason(killSwitchEnabled);
+    if (!reason) return false;
+    showInlineNotice(t(reason));
+    return true;
+  }
   if (
     cmd === "switch_account" ||
     cmd === "reload_account" ||
-    cmd === "clear_account_data" ||
     cmd === "import_account_cookies"
   ) {
     const providerId = typeof args.providerId === "string" ? args.providerId : "";
@@ -7699,6 +7867,15 @@ function killSwitchGateCommand(cmd: string, args: Record<string, unknown>): bool
       (args.targetMembers as AccountKey[] | null | undefined) ?? null,
       (args.autoChannels as string[] | null | undefined) ?? null
     );
+    const targetMembers = (args.targetMembers as AccountKey[] | null | undefined) ?? null;
+    const externalText = killSwitchExternalBlockedText(
+      state,
+      targetMembers && targetMembers.length > 0 ? targetMembers : group.members
+    );
+    if (externalText) {
+      showInlineNotice(externalText);
+      return true;
+    }
     if (blocked.length === 0) return false;
     showInlineNotice(
       t(
@@ -10511,7 +10688,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="ext-form-head">
             <div class="modal-title"><span class="dl-inline-icon">${ICON_SHIELD}</span>${tHtml("Wajib VPN/Proxy (kill switch)")}</div>
           </div>
-          <div class="modal-hint">${tHtml("Bila aktif, akun mode Langsung tidak bisa login/chat/grup sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan akun itu. Akun Proxy/Pool/WireGuard yang pengaturannya kosong/hilang ikut terblokir — tidak diam-diam jatuh ke Langsung. Tambah akun baru juga wajib Proxy/Pool/WireGuard sejak login pertama.")}</div>
+          <div class="modal-hint">${tHtml("Bila aktif, akun mode Langsung benar-benar tidak punya akses internet: WebView/chat yang sudah terbuka langsung ditutup, dan login/chat personal/grup/Prompt Terjadwal/Kontrol Desktop/cek kesehatan/IP/Ganti IP ditolak sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan akun itu. Akun Proxy/Pool/WireGuard yang pengaturannya kosong/hilang ikut terblokir — tidak diam-diam jatuh ke Langsung. Tambah akun baru juga wajib Proxy/Pool/WireGuard sejak login pertama. Agen eksternal API/CLI ikut terblokir (jaringan sistem, tanpa mode Proxy/WireGuard).")}</div>
           <div class="sched-form">
             <label class="ai-note-toggle-row ${killSwitchEnabled ? "is-on" : ""}">
               <span class="ai-note-toggle-text">
@@ -10526,8 +10703,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="kill-switch-blocked-list">
             ${blockedNow.map((b) => `<div class="kill-switch-blocked-item">⚠️ <strong>${escapeHtml(localizeAccountAlias(b.acc.alias))}</strong> — ${escapeHtml(t(b.reason))}</div>`).join("")}
           </div>` : `<div class="modal-hint">${tHtml("Tidak ada akun terblokir: semua akun sudah lewat Proxy/Pool/WireGuard.")}</div>`) : ""}
-          <div class="modal-hint">${tHtml("Yang tetap boleh saat aktif: membuka aplikasi, kunci PIN, pengaturan (termasuk mematikan sakelar ini), mengedit akun/mode, backup/restore, galeri dan pencarian lokal, cek kesehatan/IP, dan menghapus akun. Prompt Terjadwal ke akun/grup terblokir tidak jalan dan alasannya tercatat di jadwal itu; sesi Kontrol Desktop tidak mulai bila pelaksana/grupnya terblokir.")}</div>
-          <div class="modal-hint">${tHtml("Jujur soal batasnya: aplikasi tidak bisa membuktikan server VPN/proxy benar-benar meneruskan trafik sebelum koneksi pertama — cek kesehatan/IP di kartu akun adalah buktinya. VPN sistem pihak ketiga (mis. Avira) berjalan di tingkat sistem dan tidak terdeteksi aplikasi ini, jadi akun mode Langsung tetap terblokir walau VPN sistem menyala; ganti mode akunnya ke Proxy/Pool/WireGuard, atau matikan sakelar ini. Pengaturan ini tersimpan lokal di perangkat ini.")}</div>
+          <div class="modal-hint">${tHtml("Yang tetap boleh saat aktif (lokal): membuka aplikasi, kunci PIN, pengaturan (termasuk mematikan sakelar ini), mengedit akun/mode, backup/restore lokal, galeri dan pencarian lokal, menghapus akun/bersihkan data lokal, sinkron LAN lokal, menempel isi langganan, dan menguji alamat proxy/pool yang diisi (trafiknya lewat proxy itu sendiri). Cek kesehatan/IP akun terblokir TIDAK boleh — itu akses internet juga. Prompt Terjadwal ke akun/grup terblokir tidak jalan dan alasannya tercatat di jadwal itu; sesi Kontrol Desktop tidak mulai (dan yang sedang jalan dihentikan) bila pelaksana/grupnya terblokir. Cek/unduh pembaruan, tautan luar, browser ringan, situs resmi, sinkron cloud/WebDAV/relay, dan mengambil node langganan dari URL ikut ditolak karena tidak ada jalur Proxy/WireGuard untuknya.")}</div>
+          <div class="modal-hint">${tHtml("Jujur soal batasnya: aplikasi tidak bisa memutus atau mendeteksi VPN sistem pihak ketiga (mis. Avira) — VPN itu berjalan di tingkat sistem di luar aplikasi ini, jadi akun mode Langsung tetap terblokir walau VPN sistem menyala; ganti mode akunnya ke Proxy/Pool/WireGuard, atau matikan sakelar ini. Akun jalur sah tetap internet lewat proxy/WireGuard-nya sendiri. Aplikasi juga tidak bisa membuktikan server VPN/proxy benar-benar meneruskan trafik sebelum koneksi pertama — cek kesehatan/IP akun jalur valid adalah buktinya. Pengaturan ini tersimpan lokal di perangkat ini dan berlaku sejak aplikasi dibuka.")}</div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
           </div>
@@ -11017,7 +11194,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "media-preview") {
     const mp = modal;
-    const readyUrl = mp.loadedBlobUrl || (mp.localPath ? mediaObjectUrlCache.get(mp.localPath) : "") || mp.url;
+    const readyUrl = mp.loadedBlobUrl || (mp.localPath ? mediaObjectUrlCache.get(mp.localPath) : "") || ksSafeRemoteSrc(mp.url);
     const isPdf =
       (mp.mimeType || "").toLowerCase().includes("pdf") ||
       mp.name.toLowerCase().endsWith(".pdf");
@@ -11054,10 +11231,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       bodyHtml = `<div class="modal-hint">${tHtml("Memuat pratinjau…")}</div>`;
     } else if (mp.error && !previewText) {
       bodyHtml = `<div class="update-error-box" role="alert">${escapeHtml(tBackend(mp.error))}</div>`;
-    } else if (mp.mediaKind === "image") {
+    } else if (mp.mediaKind === "image" && readyUrl) {
       bodyHtml = `<img class="media-preview-img" src="${escapeHtml(readyUrl)}" alt="${escapeHtml(mp.name)}" />`;
-    } else if (mp.mediaKind === "video") {
+    } else if (mp.mediaKind === "video" && readyUrl) {
       bodyHtml = `<video class="media-preview-video" src="${escapeHtml(readyUrl)}" controls autoplay></video>`;
+    } else if (mp.mediaKind === "image" || mp.mediaKind === "video") {
+      bodyHtml = `<div class="modal-hint">${tHtml("🛡️ Wajib VPN/Proxy aktif — media jarak jauh tidak dimuat lewat jaringan sistem. Media yang sudah tersimpan lokal tetap bisa dibuka.")}</div>`;
     } else if (previewText) {
       bodyHtml = `<pre class="media-preview-text">${escapeHtml(previewText)}</pre>`;
     } else {
@@ -11996,7 +12175,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-icon">${ICON_SHIELD}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Wajib VPN/Proxy (kill switch)")}</span>
-              <span class="me-cell-sub">${killSwitchEnabled ? tHtml("Aktif — akun Langsung/tanpa config tidak bisa login/chat/grup") : tHtml("Akun Langsung tidak bisa dipakai sampai mode diganti Proxy/Pool/WireGuard")}</span>
+              <span class="me-cell-sub">${killSwitchEnabled ? tHtml("Aktif — akun Langsung/tanpa config ditutup, tidak bisa login/chat/grup/cek IP") : tHtml("Akun Langsung tidak bisa dipakai sampai mode diganti Proxy/Pool/WireGuard")}</span>
             </span>
             <span class="me-cell-val">${killSwitchEnabled ? tHtml("Aktif") : tHtml("Nonaktif")}</span>
             <span class="me-cell-arrow">›</span>
@@ -12392,8 +12571,8 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                     ? `<div class="direct-user-media">
                         ${userMedia
                           .map((m) =>
-                            m.kind === "image" && m.url
-                              ? `<img class="direct-user-img" src="${escapeHtml(m.url)}" alt="${escapeHtml(m.name || t("Gambar"))}" loading="lazy" />`
+                            m.kind === "image" && ksSafeRemoteSrc(m.url)
+                              ? `<img class="direct-user-img" src="${escapeHtml(ksSafeRemoteSrc(m.url))}" alt="${escapeHtml(m.name || t("Gambar"))}" loading="lazy" />`
                               : `<span class="direct-user-file-pill">${escapeHtml(m.name || t("Lampiran"))}</span>`
                           )
                           .join("")}
@@ -14691,6 +14870,8 @@ function render(): void {
     return;
   }
   if (!snapshot) return;
+  // v0.7.15: cermin kill switch mengikuti backend (migrasi sekali).
+  syncKillSwitchFromSnapshot(snapshot);
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
 
@@ -16016,6 +16197,11 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       if (m.localPath) {
         const blobUrl = await getOrCreateMediaBlobUrl(m.localPath);
         blob = await (await fetch(blobUrl)).blob();
+      } else if (killSwitchRemoteUrlBlocked(m.url, killSwitchEnabled)) {
+        showInlineNotice(
+          t("🛡️ Wajib VPN/Proxy aktif — media jarak jauh tidak diunduh lewat jaringan sistem.")
+        );
+        return;
       } else {
         const resp = await fetch(m.url);
         if (!resp.ok) throw new Error(String(resp.status));
@@ -18354,6 +18540,16 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         cur.subError = t("Masukkan URL langganan atau tautan node yang dibagikan");
         render();
         return;
+      }
+      // v0.7.15: ambil dari URL = jaringan sistem, ditolak saat aktif;
+      // tempel isi langganan tetap boleh (parse lokal).
+      if (/^https?:\/\//i.test(source)) {
+        const ksBlock = killSwitchAppNetworkBlockReason(killSwitchEnabled);
+        if (ksBlock) {
+          cur.subError = t(ksBlock);
+          render();
+          return;
+        }
       }
       cur.subFetching = true;
       cur.subError = undefined;
@@ -22136,9 +22332,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     });
   });
   document.querySelector<HTMLInputElement>("#kill-switch-enabled")?.addEventListener("change", (ev) => {
-    killSwitchEnabled = (ev.currentTarget as HTMLInputElement).checked;
-    saveKillSwitchEnabled();
-    render();
+    // v0.7.15: lewat backend — menyalakan menutup WebView akun
+    // terblokir yang terbuka saat itu juga.
+    void applyKillSwitchToggle((ev.currentTarget as HTMLInputElement).checked);
   });
   document.querySelectorAll("#open-desktop-control-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -23336,6 +23532,12 @@ async function bootstrap(): Promise<void> {
     const href = anchor.getAttribute("href") ?? "";
     if (/^https?:\/\//i.test(href)) {
       ev.preventDefault();
+      // v0.7.15: tautan luar = browser sistem, ditolak saat aktif.
+      const ksBlock = killSwitchAppNetworkBlockReason(killSwitchEnabled);
+      if (ksBlock) {
+        showInlineNotice(t(ksBlock));
+        return;
+      }
       void invoke("open_external_url", { url: href });
     }
   });

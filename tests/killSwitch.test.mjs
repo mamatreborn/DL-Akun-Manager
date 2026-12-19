@@ -3,8 +3,12 @@
 // (Node >= 22.6 mengimpor .ts langsung lewat type stripping.)
 import assert from "node:assert/strict";
 import {
+  killSwitchActionBlockReason,
+  killSwitchAppNetworkBlockReason,
   killSwitchBlockReason,
+  killSwitchCloseKeys,
   killSwitchDraftBlockReason,
+  killSwitchRemoteUrlBlocked,
 } from "../src/connectionMode.ts";
 
 let passed = 0;
@@ -109,12 +113,84 @@ check("draft simpan: Langsung ditolak saat aktif, mode lain wajib config", () =>
   );
 });
 
-// Pengaturan/backup/galeri/pencarian lokal/cek kesehatan tidak melewati
-// gerbang ini sama sekali: killSwitchBlockReason hanya dipanggil dari
-// titik login/chat/grup/terjadwal/Kontrol Desktop di main.ts, dan
-// sakelarnya sendiri selalu bisa dimatikan lagi dari Saya (tidak ada
-// alasan blokir untuk membuka pengaturan). Tes logika di atas membuktikan
-// sakelar mati = tidak ada blokir; ketiadaan gerbang di jalur lokal
-// dibuktikan dari kode (grep killSwitch di main.ts).
+// v0.7.15: WebView yang sudah terbuka ikut ditutup, cek kesehatan/IP
+// ikut ditolak, dan jaringan aplikasi tanpa jalur aman ikut ditolak.
+const accDirect = { providerId: "muse", uuid: "u-direct", connectionMode: "direct" };
+const accProxy = { providerId: "muse", uuid: "u-proxy", connectionMode: "proxy", proxyUrl: "http://127.0.0.1:7890" };
+const accWg = { providerId: "hark", uuid: "u-wg", connectionMode: "wireguard", wireguardConfig: "[Interface]" };
+const openKeys = [
+  { providerId: "muse", uuid: "u-direct" },
+  { providerId: "muse", uuid: "u-proxy" },
+  { providerId: "hark", uuid: "u-wg" },
+];
+const ALL_ACTIONS = ["open-webview", "group-send", "direct-chat", "health-check", "ip-probe", "rotate-ip", "login"];
+
+check("sakelar dinyalakan saat WebView terbuka: hanya akun terblokir yang ditutup", () => {
+  assert.deepEqual(
+    killSwitchCloseKeys([accDirect, accProxy, accWg], openKeys, true),
+    [{ providerId: "muse", uuid: "u-direct" }]
+  );
+  assert.deepEqual(killSwitchCloseKeys([accDirect], [], true), []);
+});
+
+check("mematikan sakelar membuka kembali: tidak ada yang ditutup/ditolak", () => {
+  assert.deepEqual(killSwitchCloseKeys([accDirect, accProxy], openKeys, false), []);
+  for (const action of ALL_ACTIONS) {
+    assert.equal(killSwitchActionBlockReason(action, accDirect, false), null);
+  }
+  assert.equal(killSwitchAppNetworkBlockReason(false), null);
+  assert.equal(killSwitchRemoteUrlBlocked("https://example.com/a.png", false), false);
+});
+
+check("akun terblokir: buka/grup/chat protokol/cek kesehatan/IP/ganti IP/login semua ditolak", () => {
+  for (const action of ALL_ACTIONS) {
+    assert.match(killSwitchActionBlockReason(action, accDirect, true), /mode Langsung/, action);
+  }
+});
+
+check("akun jalur valid tidak terpengaruh sakelar aktif", () => {
+  for (const action of ALL_ACTIONS) {
+    assert.equal(killSwitchActionBlockReason(action, accProxy, true), null, action);
+    assert.equal(killSwitchActionBlockReason(action, accWg, true), null, action);
+  }
+  assert.deepEqual(killSwitchCloseKeys([accProxy, accWg], openKeys, true), []);
+});
+
+check("ganti mode ke Langsung/tidak valid saat sakelar aktif: WebView-nya ditutup", () => {
+  assert.deepEqual(killSwitchCloseKeys([accProxy], openKeys, true), []);
+  assert.deepEqual(
+    killSwitchCloseKeys([{ ...accProxy, connectionMode: "direct" }], openKeys, true),
+    [{ providerId: "muse", uuid: "u-proxy" }]
+  );
+  assert.deepEqual(
+    killSwitchCloseKeys([{ ...accProxy, proxyUrl: "" }], openKeys, true),
+    [{ providerId: "muse", uuid: "u-proxy" }]
+  );
+  const poolAcc = { providerId: "muse", uuid: "u-pool", connectionMode: "pool", proxyPoolId: "p1" };
+  assert.deepEqual(
+    killSwitchCloseKeys([poolAcc], [{ providerId: "muse", uuid: "u-pool" }], true, () => false),
+    [{ providerId: "muse", uuid: "u-pool" }]
+  );
+  assert.deepEqual(
+    killSwitchCloseKeys([poolAcc], [{ providerId: "muse", uuid: "u-pool" }], true, () => true),
+    []
+  );
+});
+
+check("jaringan aplikasi tanpa jalur aman + URL jarak jauh ditolak saat aktif", () => {
+  assert.match(killSwitchAppNetworkBlockReason(true), /tidak ada jalur Proxy\/WireGuard/);
+  assert.equal(killSwitchRemoteUrlBlocked("https://example.com/a.png", true), true);
+  assert.equal(killSwitchRemoteUrlBlocked("http://example.com/a.png", true), true);
+  assert.equal(killSwitchRemoteUrlBlocked("blob:local", true), false);
+  assert.equal(killSwitchRemoteUrlBlocked("data:image/png;base64,x", true), false);
+  assert.equal(killSwitchRemoteUrlBlocked("/logos/app-logo.png", true), false);
+  assert.equal(killSwitchRemoteUrlBlocked(null, true), false);
+});
+
+// Pengaturan/backup/galeri/pencarian lokal/hapus akun tidak melewati
+// gerbang ini sama sekali: helper di atas hanya dipanggil dari titik
+// jaringan di main.ts, dan sakelarnya sendiri selalu bisa dimatikan lagi
+// dari Saya. Cek kesehatan/IP sejak 0.7.15 BUKAN lagi jalur lokal untuk
+// akun terblokir (lihat tes aksi di atas).
 
 console.log(`\n${passed} tes lolos`);

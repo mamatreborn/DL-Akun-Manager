@@ -57,6 +57,7 @@ const APP_COMMANDS: &[&str] = &[
   "switch_account",
   "set_modal_active",
   "set_app_lock_state",
+  "set_kill_switch",
   "set_ui_zoom",
   "set_desktop_drawer_open",
   "set_desktop_left_pane_width",

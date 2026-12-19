@@ -65,6 +65,7 @@
     "allow-switch-account",
     "allow-set-modal-active",
     "allow-set-app-lock-state",
+    "allow-set-kill-switch",
     "allow-set-ui-zoom",
     "allow-set-desktop-drawer-open",
     "allow-set-desktop-left-pane-width",

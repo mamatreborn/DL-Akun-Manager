@@ -142,6 +142,7 @@ async fn rename_account(
 
 #[tauri::command]
 async fn set_account_wireguard(
+  app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
   provider_id: String,
@@ -151,7 +152,7 @@ async fn set_account_wireguard(
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat mengubah config WireGuard".to_string());
   }
-  mgr.set_account_wireguard(&provider_id, &uuid, config.as_deref()).await
+  mgr.set_account_wireguard(&app, &provider_id, &uuid, config.as_deref()).await
 }
 
 #[tauri::command]
@@ -712,6 +713,22 @@ async fn set_modal_active(
   active: bool,
 ) -> Result<ManagerSnapshot, String> {
   mgr.set_modal_active(&app, active).await
+}
+
+// v0.7.15: 🛡️ Wajib VPN/Proxy (kill switch) — sakelar persisten di
+// backend; menyalakan menutup WebView akun terblokir yang terbuka dan
+// menolak semua jalur jaringan tanpa jalur Proxy/WireGuard.
+#[tauri::command]
+async fn set_kill_switch(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  enabled: bool,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman pengelola akun yang dapat mengubah Wajib VPN/Proxy".to_string());
+  }
+  mgr.set_kill_switch(&app, enabled).await
 }
 
 // Cermin status kunci PIN ke lapisan native mobile (gerbang activity chat
@@ -1529,12 +1546,15 @@ async fn delete_im_channel(
 
 #[tauri::command]
 async fn start_wechat_ilink_qr_login(
+  mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
   base_url: Option<String>,
 ) -> Result<ImWechatQrStartResult, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat memulai pengikatan pindai kode WeChat".to_string());
   }
+  // v0.7.15: login kanal IM memakai jaringan sistem — ditolak aktif.
+  mgr.ks_guard_app_network().await?;
   #[cfg(desktop)]
   {
     crate::im_channel::start_wechat_qr_login(
@@ -1553,6 +1573,7 @@ async fn start_wechat_ilink_qr_login(
 
 #[tauri::command]
 async fn poll_wechat_ilink_qr_login(
+  mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
   base_url: Option<String>,
   qrcode: String,
@@ -1560,6 +1581,7 @@ async fn poll_wechat_ilink_qr_login(
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat memeriksa status pindai kode WeChat".to_string());
   }
+  mgr.ks_guard_app_network().await?;
   #[cfg(desktop)]
   {
     crate::im_channel::poll_wechat_qr_login(
@@ -2265,20 +2287,36 @@ async fn reset_site_adapter_overrides(
 }
 
 #[tauri::command]
-async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
+async fn check_for_updates(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<UpdateCheckResult, String> {
+  // v0.7.15: keputusan update checker — tidak ada jalur Proxy/WireGuard
+  // untuknya, jadi selama kill switch aktif cek/unduh pembaruan
+  // ditolak (otomatis maupun manual), bukan diam-diam lewat jaringan
+  // sistem. Matikan sakelar untuk memeriksa pembaruan.
+  mgr.ks_guard_app_network().await?;
   updater::check_for_updates(&app).await
 }
 
 #[tauri::command]
 async fn download_and_install_update(
   app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
   request: InstallUpdateRequest,
 ) -> Result<InstallUpdateOutcome, String> {
+  mgr.ks_guard_app_network().await?;
   updater::download_and_install_update(&app, request).await
 }
 
 #[tauri::command]
-async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+async fn open_external_url(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  url: String,
+) -> Result<(), String> {
+  // v0.7.15: tautan luar dibuka browser sistem (jaringan sistem).
+  mgr.ks_guard_app_network().await?;
   updater::open_external_url(&app, &url).await
 }
 
@@ -2303,7 +2341,13 @@ fn normalize_light_browser_url(raw: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn open_light_browser(app: AppHandle, url: String) -> Result<(), String> {
+async fn open_light_browser(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  url: String,
+) -> Result<(), String> {
+  // v0.7.15: browser ringan memakai jaringan sistem tanpa jalur aman.
+  mgr.ks_guard_app_network().await?;
   let normalized = normalize_light_browser_url(&url)?;
   #[cfg(any(target_os = "android", target_os = "ios"))]
   {
@@ -2680,6 +2724,7 @@ pub fn run() {
       switch_account,
       set_modal_active,
       set_app_lock_state,
+      set_kill_switch,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,

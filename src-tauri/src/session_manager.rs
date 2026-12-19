@@ -6667,12 +6667,15 @@ impl SessionManager {
           let _ = mgr_cue.ensure_cue_listener(&app_cue).await;
         });
       }
+      // v0.7.15: kill switch aktif saat aplikasi dibuka — layanan latar
+      // berjaringan sistem (browser bridge + kanal IM) tidak dimulai.
+      let ks_on_at_startup = self.kill_switch_enabled().await;
       {
         let bridge_cfg = {
           let locked = self.inner.lock().await;
           locked.store.settings.browser_bridge.clone()
         };
-        if bridge_cfg.enabled {
+        if bridge_cfg.enabled && !ks_on_at_startup {
           self
             .browser_bridge
             .sync_with_config(Arc::clone(self), app.clone(), bridge_cfg)
@@ -6684,7 +6687,7 @@ impl SessionManager {
           let locked = self.inner.lock().await;
           locked.store.settings.im_channels.clone()
         };
-        if im_cfgs.iter().any(|c| c.enabled) {
+        if im_cfgs.iter().any(|c| c.enabled) && !ks_on_at_startup {
           self
             .im_channels
             .sync_channels(Arc::clone(self), app.clone(), im_cfgs);
@@ -6830,9 +6833,21 @@ impl SessionManager {
 
     let had_startup_candidate = candidate.is_some();
     if let Some(key) = candidate {
-      let _ = self.switch_account_internal(app, key, true).await;
+      // v0.7.15: akun terakhir yang terblokir tidak dipulihkan; alasan
+      // jujur tampil sebagai notice, bukan halaman chat.
+      if let Err(err) = self.ks_guard_key(&key).await {
+        {
+          let mut locked = self.inner.lock().await;
+          locked.notice = Some(err);
+        }
+        let snap = self.enforce_kill_switch(app).await;
+        self.emit_snapshot(app, &snap);
+      } else {
+        let _ = self.switch_account_internal(app, key, true).await;
+      }
     } else {
-      let snap = self.get_snapshot().await;
+      // Cerminkan gerbang native + tutup sisa sesi terblokir.
+      let snap = self.enforce_kill_switch(app).await;
       self.emit_snapshot(app, &snap);
     }
 
@@ -7438,11 +7453,12 @@ impl SessionManager {
               .get(k)
               .map(|e| e.paint_ready)
               .unwrap_or(false)
-              && locked
-                .store
-                .accounts
-                .iter()
-                .any(|a| a.provider_id == k.provider_id && a.uuid == k.uuid)
+              && locked.store.accounts.iter().any(|a| {
+                a.provider_id == k.provider_id
+                  && a.uuid == k.uuid
+                  // v0.7.15: kill switch — warm akun terblokir tidak dipulihkan.
+                  && Self::ks_reason_for_account_locked(&locked, a).is_none()
+              })
           })
       } else {
         None
@@ -7561,6 +7577,11 @@ impl SessionManager {
         );
       }
       _ => {}
+    }
+    // v0.7.15: kill switch — akun baru mode Langsung ditolak di backend
+    // juga (login pertama wajib Proxy/Pool/WireGuard berconfig).
+    if connection_mode == "direct" && self.kill_switch_enabled().await {
+      return Err("🛡️ Wajib VPN/Proxy (kill switch) aktif: mode Langsung tidak bisa dipilih/disimpan. Pilih Proxy, Proxy Pool, atau WireGuard (VPN) beserta pengaturannya, atau matikan sakelarnya di Saya.".to_string());
     }
     let timezone = platform::parse_account_timezone(raw_timezone.unwrap_or_default())?;
     let mut proxy_raw = String::new();
@@ -7740,6 +7761,16 @@ impl SessionManager {
       .entry_url;
 
     let clean_pool_id = proxy_pool_id.map(str::trim).filter(|s| !s.is_empty());
+    // v0.7.15: kill switch — tes tanpa proxy/pool adalah probe jalur
+    // Langsung, ditolak. Tes alamat proxy/pool yang diisi tetap boleh
+    // karena trafiknya lewat proxy itu sendiri (tanpa jatuh ke
+    // Langsung), itu cara pengguna memperbaiki modenya.
+    if clean_pool_id.is_none()
+      && raw_proxy_url.trim().is_empty()
+      && self.kill_switch_enabled().await
+    {
+      return Err(Self::ks_app_network_error());
+    }
     let pool_probe = if let Some(pool_id) = clean_pool_id {
       let locked = self.inner.lock().await;
       let probe_uuid = account_uuid
@@ -7867,6 +7898,7 @@ impl SessionManager {
   #[allow(clippy::too_many_arguments)]
   pub async fn set_account_wireguard(
     &self,
+    app: &AppHandle,
     raw_provider: &str,
     raw_uuid: &str,
     raw_config: Option<&str>,
@@ -7904,7 +7936,10 @@ impl SessionManager {
     } else {
       "WireGuard akun dihapus".to_string()
     });
-    Ok(Self::snapshot_from_locked(&locked))
+    drop(locked);
+    // v0.7.15: menghapus WireGuard bisa menjatuhkan akun ke Langsung —
+    // bila kill switch aktif WebView-nya langsung ditutup.
+    Ok(self.enforce_kill_switch(app).await)
   }
 
   pub async fn update_account_settings(
@@ -8061,7 +8096,11 @@ impl SessionManager {
       if let Some(entry) = locked.warm_pool.remove(&key) {
         Self::close_warm_entry(app, entry);
       }
-      if was_active && !native_stage {
+      // v0.7.15: kill switch — mode baru yang terblokir tidak dibuka
+      // ulang; enforce di akhir menutup slot/activity-nya.
+      let ks_blocked_now =
+        Self::ks_reason_for_account_locked(&locked, &locked.store.accounts[index]).is_some();
+      if was_active && !native_stage && !ks_blocked_now {
         let next_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
         self.hide_foreground_slot(app, next_seq, &mut locked).await;
         locked.notice = None;
@@ -8097,6 +8136,11 @@ impl SessionManager {
     if proxy_changed {
       let _ = self.sync_singbox_runtime(app).await;
     }
+    // v0.7.15: ganti mode/config jadi tidak valid saat kill switch
+    // aktif -> WebView akun itu ditutup sekarang juga (semua platform).
+    if self.kill_switch_enabled().await {
+      return Ok(self.enforce_kill_switch(app).await);
+    }
     Ok(snap)
   }
 
@@ -8104,6 +8148,15 @@ impl SessionManager {
     &self,
     source: &str,
   ) -> Result<Vec<SubscriptionNode>, String> {
+    // v0.7.15: kill switch — mengambil node dari URL langganan memakai
+    // jaringan sistem, jadi ditolak. Menempel isi langganan tetap boleh
+    // (parse lokal, tanpa jaringan).
+    let trimmed = source.trim();
+    if (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+      && self.kill_switch_enabled().await
+    {
+      return Err(Self::ks_app_network_error());
+    }
     crate::singbox_sidecar::fetch_subscription_nodes(source).await
   }
 
@@ -8302,6 +8355,11 @@ impl SessionManager {
       let locked = self.inner.lock().await;
       Self::sync_bound_pool_routes(&locked.store, &resolved_id);
     }
+    // v0.7.15: pool yang dikosongkan bisa membuat akun terblokir —
+    // tutup WebView-nya sekarang juga.
+    if self.kill_switch_enabled().await {
+      return Ok(self.enforce_kill_switch(app).await);
+    }
     Ok(snap)
   }
 
@@ -8314,6 +8372,13 @@ impl SessionManager {
     let provider_id =
       ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — Ganti IP akun terblokir ditolak.
+    self
+      .ks_guard_key(&AccountKey {
+        provider_id: provider_id.clone(),
+        uuid: uuid.clone(),
+      })
+      .await?;
     let next_nonce: String = Uuid::new_v4().simple().to_string().chars().take(10).collect();
 
     let mut locked = self.inner.lock().await;
@@ -8439,6 +8504,11 @@ impl SessionManager {
     };
 
     let _ = self.sync_singbox_runtime(app).await;
+    // v0.7.15: pool dihapus -> akun bisa jatuh ke Langsung/terblokir;
+    // tutup WebView/activity-nya sekarang juga.
+    if self.kill_switch_enabled().await {
+      return Ok(self.enforce_kill_switch(app).await);
+    }
     Ok(snap)
   }
 
@@ -8630,7 +8700,7 @@ impl SessionManager {
       .ok_or_else(|| "Tidak menemukan konfigurasi layanan yang sesuai".to_string())?;
     let entry_url = spec.info.entry_url;
 
-    let (accounts, pools) = {
+    let (accounts, pools, ks_blocked) = {
       let locked = self.inner.lock().await;
       let accs = locked
         .store
@@ -8639,11 +8709,23 @@ impl SessionManager {
         .filter(|a| a.provider_id == provider_id)
         .cloned()
         .collect::<Vec<_>>();
-      (accs, locked.store.proxy_pools.clone())
+      // v0.7.15: kill switch — akun terblokir tidak di-probe sama
+      // sekali; hasilnya jujur "terblokir", bukan sehat.
+      let blocked: HashMap<String, String> = accs
+        .iter()
+        .filter_map(|a| {
+          Self::ks_reason_for_account_locked(&locked, a)
+            .map(|reason| (a.uuid.clone(), Self::ks_blocked_error(&a.alias, reason)))
+        })
+        .collect();
+      (accs, locked.store.proxy_pools.clone(), blocked)
     };
 
     let mut unique_proxies = HashSet::new();
     for acc in &accounts {
+      if ks_blocked.contains_key(&acc.uuid) {
+        continue;
+      }
       // v0.7.7: hanya mode Proxy/Pool yang proxy-nya diuji; config
       // tersimpan milik akun mode Langsung/WireGuard tidak dipakai.
       match acc.effective_connection_mode() {
@@ -8700,6 +8782,18 @@ impl SessionManager {
 
     let mut out = Vec::with_capacity(accounts.len());
     for acc in accounts {
+      if let Some(message) = ks_blocked.get(&acc.uuid) {
+        out.push(AccountProxyHealthResult {
+          provider_id: acc.provider_id,
+          uuid: acc.uuid,
+          configured: false,
+          ok: false,
+          latency_ms: None,
+          message: message.clone(),
+          route_label: None,
+        });
+        continue;
+      }
       if acc.effective_connection_mode() == "pool" {
         if let Some(pid) = acc.proxy_pool_id.as_deref() {
         if let Some(pool) = pools.iter().find(|p| p.id == pid) {
@@ -8876,6 +8970,9 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — cek kesehatan/IP akun terblokir ditolak
+    // (itu akses internet juga; sebelumnya masih diizinkan).
+    self.ks_guard_key(&key).await?;
 
     let (acc, pool_name, effective) = {
       let locked = self.inner.lock().await;
@@ -9623,6 +9720,8 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — impor Cookie akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
 
     let (spec, url, default_host, proxy_raw, profile_dir) = {
       let locked = self.inner.lock().await;
@@ -10074,6 +10173,8 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — verifikasi token Cue akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let clean_tok = token.trim();
     if clean_tok.is_empty() {
       return Err("Token login Cue kosong".to_string());
@@ -10622,6 +10723,8 @@ impl SessionManager {
     raw_uuid: &str,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — login browser akun terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::hark()), &uuid).await?;
     {
       let locked = self.inner.lock().await;
       if !locked
@@ -10784,6 +10887,8 @@ impl SessionManager {
     raw_uuid: &str,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — login browser akun terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::cue()), &uuid).await?;
     {
       let locked = self.inner.lock().await;
       if !locked
@@ -10906,6 +11011,8 @@ impl SessionManager {
     raw_input: &str,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — impor token/Cookie Cue terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::cue()), &uuid).await?;
     if let Some(tok) = crate::protocol_cue::extract_cue_token_from_input(raw_input) {
       return self.apply_cue_token_and_verify(app, &uuid, &tok).await;
     }
@@ -11255,6 +11362,10 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — sinkron pesan Cue akun terblokir dilewati.
+    if self.ks_guard_key(&key).await.is_err() {
+      return;
+    }
     let (proxy_url, bound_thread_url) = {
       let locked = self.inner.lock().await;
       let Some(acc) = locked
@@ -11469,6 +11580,8 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — status/sinkron Cue akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let proxy_url = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -11652,6 +11765,8 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — status/sinkron Cue akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let proxy_url = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -11946,6 +12061,8 @@ impl SessionManager {
     raw_uuid: &str,
   ) -> Result<XiaodouQrStartResult, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — login Xiaodou akun terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::xiaodou()), &uuid).await?;
     let proxy_url = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -11975,6 +12092,8 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — login Xiaodou akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let (proxy_url, proxy_raw, profile_dir) = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -12069,6 +12188,8 @@ impl SessionManager {
     mobile: &str,
   ) -> Result<XiaodouSmsSendResponse, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — login Xiaodou akun terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::xiaodou()), &uuid).await?;
     let proxy_url = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -12108,6 +12229,8 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — login Xiaodou akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let (proxy_url, proxy_raw, profile_dir, pre_cookies) = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -12173,6 +12296,8 @@ impl SessionManager {
       provider_id: ProviderId::xiaodou(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — login SSO Xiaodou akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let sso_url =
       Url::parse("https://accounts.doubao.com/").map_err(|_| "Alamat autentikasi Xiaodou tidak valid".to_string())?;
     let spec = resolve_provider(&key.provider_id)
@@ -12549,6 +12674,8 @@ impl SessionManager {
     raw_uuid: &str,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — login Dot akun terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::dot()), &uuid).await?;
     let proxy_url = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -12832,6 +12959,8 @@ impl SessionManager {
     raw_input: &str,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
+    // v0.7.15: kill switch — login Dot akun terblokir ditolak.
+    self.ks_guard_uuid(Some(&ProviderId::dot()), &uuid).await?;
     let proxy_url = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -13289,6 +13418,8 @@ impl SessionManager {
     key: AccountKey,
     emit_notice: bool,
   ) -> Result<ManagerSnapshot, String> {
+    // v0.7.15: kill switch — refresh status protokol akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
     let (proxy_url, profile_dir, bound_thread_url) = {
       let locked = self.inner.lock().await;
       let acc = locked
@@ -13990,6 +14121,12 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — chat protokol akun terblokir (dan agen
+    // eksternal) ditolak sebelum pesan tersimpan/terkirim.
+    {
+      let locked = self.inner.lock().await;
+      Self::ks_guard_member_locked(&locked, &key)?;
+    }
     let (proxy_url, timezone, external_agent, bound_thread_url, last_remote_event_id, context_prompt, user_msg_id, assistant_msg_id, snap) = {
       let mut locked = self.inner.lock().await;
       let (alias, proxy_url, timezone, external_agent, active_cue_agent) = if provider_id.is_external() {
@@ -14198,6 +14335,32 @@ impl SessionManager {
     let orig_content = content.clone();
     tauri::async_runtime::spawn(async move {
       let cancel_key = (key.provider_id.clone(), key.uuid.clone(), assistant_msg_id.clone());
+      // v0.7.15: kill switch — turn direct yang sudah antre saat sakelar
+      // dinyalakan tidak boleh terkirim; tandai error jujur.
+      {
+        let ks_err = {
+          let locked = mgr.inner.lock().await;
+          Self::ks_guard_member_locked(&locked, &key).err()
+        };
+        if let Some(err) = ks_err {
+          mgr
+            .update_direct_reply(
+              &app_handle,
+              &key.provider_id,
+              &key.uuid,
+              &assistant_msg_id,
+              GroupReplyStatus::Error,
+              None,
+              Some(Some(err)),
+              None,
+              None,
+              None,
+              true,
+            )
+            .await;
+          return;
+        }
+      }
       if let Some(ext) = external_agent {
         let (prog_tx, mut prog_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let mgr_prog = Arc::clone(&mgr);
@@ -14810,6 +14973,11 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — kirim ulang chat protokol terblokir ditolak.
+    {
+      let locked = self.inner.lock().await;
+      Self::ks_guard_member_locked(&locked, &key)?;
+    }
     let (proxy_url, timezone, external_agent, content, bound_thread_url, last_remote_event_id, context_prompt, retry_user_id, snap) = {
       let mut locked = self.inner.lock().await;
       let (proxy_url, timezone, external_agent) = if provider_id.is_external() {
@@ -14955,6 +15123,12 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — persetujuan yang melanjutkan balasan akun
+    // terblokir ditolak (itu akses internet juga).
+    {
+      let locked = self.inner.lock().await;
+      Self::ks_guard_member_locked(&locked, &key)?;
+    }
 
     let (proxy_url, bound_thread_url, approval, base_text, snap) = {
       let mut locked = self.inner.lock().await;
@@ -15291,6 +15465,8 @@ impl SessionManager {
         .sender
         .clone()
         .ok_or_else(|| "Tidak menemukan anggota yang sesuai dengan pesan tersebut".to_string())?;
+      // v0.7.15: kill switch — persetujuan grup akun terblokir ditolak.
+      Self::ks_guard_member_locked(&locked, &member_key)?;
       let is_webview_bridge =
         pending_ref.provider == "webview_input" || pending_ref.provider == "webview_click";
       let proxy_url = if is_webview_bridge {
@@ -17357,6 +17533,8 @@ impl SessionManager {
       provider_id: provider_id.clone(),
       uuid: uuid.clone(),
     };
+    // v0.7.15: kill switch — Segarkan akun terblokir ditolak.
+    self.ks_guard_key(&key).await?;
 
     #[cfg(desktop)]
     {
@@ -19025,7 +19203,14 @@ impl SessionManager {
       }
     }
 
-    let final_snap = self.get_snapshot().await;
+    // v0.7.15: impor bisa mengubah mode akun yang sedang terbuka —
+    // tutup yang jadi terblokir. Sakelar sendiri tidak pernah ditimpa
+    // impor (settings tidak ikut payload).
+    let final_snap = if self.kill_switch_enabled().await {
+      self.enforce_kill_switch(app).await
+    } else {
+      self.get_snapshot().await
+    };
 
     Ok(ImportSyncBundleResponse {
       snapshot: final_snap,
@@ -19218,6 +19403,9 @@ impl SessionManager {
     include_proxy: bool,
     account_keys: Option<Vec<String>>,
   ) -> Result<crate::sync_bundle::LanSyncShareInfo, String> {
+    // v0.7.15: relay = internet tanpa jalur aman, ditolak saat aktif.
+    // Berbagi LAN lokal tetap boleh (bukan internet).
+    self.ks_guard_app_network().await?;
     let _ = self.stop_lan_sync_share(app).await;
 
     let base_url =
@@ -19279,6 +19467,8 @@ impl SessionManager {
     include_proxy: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
     if crate::sync_bundle::is_relay_sync_uri(&address) {
+      // v0.7.15: tarik relay = internet tanpa jalur aman, ditolak.
+      self.ks_guard_app_network().await?;
       let target = crate::sync_bundle::parse_relay_target(&address, &passphrase)?;
       let resp = crate::sync_bundle::fetch_relay_drop(app, &target).await?;
       let payload = crate::sync_bundle::decrypt_relay_drop(&resp, &target.key)?;
@@ -19366,6 +19556,8 @@ impl SessionManager {
     app: &AppHandle,
     cfg: crate::sync_bundle::CloudSyncRequestConfig,
   ) -> Result<crate::sync_bundle::CloudSyncTestResult, String> {
+    // v0.7.15: sinkron cloud memakai jaringan sistem — ditolak aktif.
+    self.ks_guard_app_network().await?;
     let res = crate::sync_bundle::test_cloud_sync_connection(app, &cfg).await?;
     let _ = self
       .persist_cloud_sync_config(
@@ -19388,6 +19580,7 @@ impl SessionManager {
     include_proxy: bool,
     account_keys: Option<Vec<String>>,
   ) -> Result<crate::sync_bundle::CloudSyncPushResult, String> {
+    self.ks_guard_app_network().await?;
     crate::sync_bundle::validate_cloud_sync_request_config(&cfg, false)?;
     let _ = crate::sync_bundle::validate_sync_passphrase(&passphrase)?;
     let _guard = self.webdav_sync_lock.lock().await;
@@ -19430,6 +19623,7 @@ impl SessionManager {
     passphrase: String,
     include_proxy: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
+    self.ks_guard_app_network().await?;
     crate::sync_bundle::validate_cloud_sync_request_config(&cfg, true)?;
     let _ = crate::sync_bundle::validate_sync_passphrase(&passphrase)?;
     let _guard = self.webdav_sync_lock.lock().await;
@@ -19600,6 +19794,7 @@ impl SessionManager {
     password: String,
     filename: Option<String>,
   ) -> Result<crate::sync_bundle::WebDavTestResult, String> {
+    self.ks_guard_app_network().await?;
     let res = crate::sync_bundle::test_webdav_connection(
       app,
       &url,
@@ -19821,6 +20016,11 @@ impl SessionManager {
   }
 
   async fn run_cloud_auto_pull(self: &Arc<Self>, app: &AppHandle, is_startup: bool) {
+    // v0.7.15: kill switch — sinkron cloud otomatis dilewati (manual
+    // ditolak dengan alasan; otomatis tidak mengganggu).
+    if self.kill_switch_enabled().await {
+      return;
+    }
     let cfg = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
@@ -19930,6 +20130,9 @@ impl SessionManager {
   }
 
   async fn run_cloud_auto_push(self: &Arc<Self>, app: &AppHandle, bypass_interval: bool) {
+    if self.kill_switch_enabled().await {
+      return;
+    }
     let cur_ver = self.store_mutation_version.load(Ordering::SeqCst);
     let pushed_ver = self.last_pushed_mutation_version.load(Ordering::SeqCst);
     if !bypass_interval && (cur_ver == 0 || cur_ver == pushed_ver) {
@@ -20063,6 +20266,274 @@ impl SessionManager {
     #[cfg(not(desktop))]
     let _ = app;
     Ok(Self::snapshot_from_locked(&locked))
+  }
+
+  // === 🛡️ Wajib VPN/Proxy (kill switch) v0.7.15 ===
+  // Sakelar persisten di settings.kill_switch_enabled dan gerbangnya di
+  // backend (lapisan terdalam), bukan hanya frontend: WebView akun
+  // terblokir yang sedang terbuka/hangat DITUTUP (desktop: warm entry
+  // dihancurkan; Android: activity akun ditutup + halaman parkir
+  // dibuang), dan semua jalur jaringan akun terblokir ditolak di sini
+  // walau frontend dilewati. Yang tetap boleh (lokal): PIN, pengaturan
+  // termasuk mematikan sakelar, edit mode, backup/restore lokal,
+  // galeri/pencarian lokal, hapus akun/bersihkan data lokal.
+
+  fn ks_reason_for_account_locked(
+    locked: &InnerState,
+    acc: &AccountRecord,
+  ) -> Option<&'static str> {
+    let pool_exists = acc.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|pool_id| {
+      locked.store.proxy_pools.iter().any(|pl| pl.id == pool_id)
+    });
+    acc.kill_switch_block_reason(locked.store.settings.kill_switch_enabled, pool_exists)
+  }
+
+  fn ks_blocked_error(alias: &str, reason: &str) -> String {
+    format!("🛡️ Wajib VPN/Proxy aktif — akun \"{alias}\" terblokir: {reason}.")
+  }
+
+  fn ks_app_network_error() -> String {
+    "🛡️ Wajib VPN/Proxy (kill switch) aktif — akses internet aplikasi ini ditolak karena tidak ada jalur Proxy/WireGuard untuknya. Matikan sakelarnya di Saya bila memang ingin memakai jaringan sistem.".to_string()
+  }
+
+  pub async fn kill_switch_enabled(&self) -> bool {
+    self.inner.lock().await.store.settings.kill_switch_enabled
+  }
+
+  /// Tolak bila akun ini terblokir kill switch (pesan jujur berisi nama
+  /// akun + alasan). Akun yang tidak ditemukan bukan urusan gerbang ini.
+  async fn ks_guard_key(&self, key: &AccountKey) -> Result<(), String> {
+    let locked = self.inner.lock().await;
+    if let Some(acc) = locked
+      .store
+      .accounts
+      .iter()
+      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+    {
+      if let Some(reason) = Self::ks_reason_for_account_locked(&locked, acc) {
+        return Err(Self::ks_blocked_error(&acc.alias, reason));
+      }
+    }
+    Ok(())
+  }
+
+  /// Seperti ks_guard_key, untuk jalur login/status yang hanya membawa
+  /// uuid (provider ditentukan pemanggil bila diketahui).
+  async fn ks_guard_uuid(&self, provider: Option<&ProviderId>, uuid: &str) -> Result<(), String> {
+    let locked = self.inner.lock().await;
+    if let Some(acc) = locked.store.accounts.iter().find(|a| {
+      a.uuid == uuid && provider.map(|p| &a.provider_id == p).unwrap_or(true)
+    }) {
+      if let Some(reason) = Self::ks_reason_for_account_locked(&locked, acc) {
+        return Err(Self::ks_blocked_error(&acc.alias, reason));
+      }
+    }
+    Ok(())
+  }
+
+  /// Tolak jaringan aplikasi yang tidak punya jalur Proxy/WireGuard
+  /// (pembaruan, tautan luar, sinkron cloud/relay, node langganan, …)
+  /// selama kill switch aktif.
+  pub(crate) async fn ks_guard_app_network(&self) -> Result<(), String> {
+    if self.kill_switch_enabled().await {
+      Err(Self::ks_app_network_error())
+    } else {
+      Ok(())
+    }
+  }
+
+  /// Gerbang satu anggota grup/chat: akun web terblokir ditolak, dan
+  /// agen eksternal API/CLI juga ditolak selama sakelar aktif karena
+  /// trafiknya memakai jaringan sistem tanpa mode Proxy/WireGuard.
+  fn ks_guard_member_locked(locked: &InnerState, key: &AccountKey) -> Result<(), String> {
+    if !locked.store.settings.kill_switch_enabled {
+      return Ok(());
+    }
+    if key.provider_id.is_external() {
+      let name = locked
+        .store
+        .external_agents
+        .iter()
+        .find(|e| e.account_key() == *key)
+        .map(|e| e.name.clone())
+        .unwrap_or_else(|| "agen eksternal".to_string());
+      return Err(format!(
+        "🛡️ Wajib VPN/Proxy aktif — agen eksternal \"{name}\" terblokir: API/CLI memakai jaringan sistem dan tidak punya mode Proxy/WireGuard. Keluarkan agen itu dari target kiriman, atau matikan sakelarnya di Saya."
+      ));
+    }
+    if let Some(acc) = locked
+      .store
+      .accounts
+      .iter()
+      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+    {
+      if let Some(reason) = Self::ks_reason_for_account_locked(locked, acc) {
+        return Err(Self::ks_blocked_error(&acc.alias, reason));
+      }
+    }
+    Ok(())
+  }
+
+  /// Kunci akun terblokir + uuid-nya saat ini (untuk cermin native).
+  fn ks_blocked_keys_locked(locked: &InnerState) -> Vec<AccountKey> {
+    if !locked.store.settings.kill_switch_enabled {
+      return Vec::new();
+    }
+    locked
+      .store
+      .accounts
+      .iter()
+      .filter(|acc| Self::ks_reason_for_account_locked(locked, acc).is_some())
+      .map(|acc| AccountKey {
+        provider_id: acc.provider_id.clone(),
+        uuid: acc.uuid.clone(),
+      })
+      .collect()
+  }
+
+  /// Tutup SEGERA WebView/activity akun terblokir yang terbuka/hangat
+  /// dan bersihkan slot aktifnya. Dipanggil saat sakelar dinyalakan,
+  /// mode/config akun berubah jadi tidak valid, pool dihapus, impor
+  /// selesai, dan saat aplikasi dibuka. Sakelar mati = tidak menutup
+  /// apa pun. Mengembalikan snapshot terbaru.
+  pub async fn enforce_kill_switch(&self, app: &AppHandle) -> ManagerSnapshot {
+    #[cfg(desktop)]
+    let mut closed_entries: Vec<WarmDesktopEntry> = Vec::new();
+    let (snap, blocked_uuids, enabled, mobile_close_seq) = {
+      let mut locked = self.inner.lock().await;
+      let enabled = locked.store.settings.kill_switch_enabled;
+      let blocked = Self::ks_blocked_keys_locked(&locked);
+      let blocked_uuids: Vec<String> = blocked.iter().map(|k| k.uuid.clone()).collect();
+      let mut mobile_close_seq: Option<u64> = None;
+      if enabled && !blocked.is_empty() {
+        let blocked_set: HashSet<AccountKey> = blocked.iter().cloned().collect();
+        if let Some(slot) = &locked.active_slot {
+          if blocked_set.contains(&slot.account_key) {
+            mobile_close_seq = Some(slot.switch_seq);
+            locked.active_slot = None;
+            self.active_view_id.store(0, Ordering::SeqCst);
+          }
+        }
+        locked
+          .last_active_per_provider
+          .retain(|_, k| !blocked_set.contains(k));
+        locked.pending_open_urls.retain(|k, _| !blocked_set.contains(k));
+        if locked
+          .cue_browser_waiting_uuid
+          .as_ref()
+          .is_some_and(|u| blocked_uuids.contains(u))
+        {
+          locked.cue_browser_waiting_uuid = None;
+        }
+        if locked
+          .hark_browser_waiting_uuid
+          .as_ref()
+          .is_some_and(|u| blocked_uuids.contains(u))
+        {
+          locked.hark_browser_waiting_uuid = None;
+        }
+        if locked
+          .dot_browser_waiting_uuid
+          .as_ref()
+          .is_some_and(|u| blocked_uuids.contains(u))
+        {
+          locked.dot_browser_waiting_uuid = None;
+          locked.dot_oauth_authorize_url = None;
+        }
+        #[cfg(desktop)]
+        {
+          for key in &blocked {
+            if let Some(entry) = locked.warm_pool.remove(key) {
+              closed_entries.push(entry);
+            }
+            locked.prewarm_failed.remove(key);
+          }
+          Self::apply_desktop_layout_locked(app, &locked);
+        }
+      }
+      (
+        Self::snapshot_from_locked(&locked),
+        blocked_uuids,
+        enabled,
+        mobile_close_seq,
+      )
+    };
+    #[cfg(desktop)]
+    for entry in closed_entries {
+      Self::close_warm_entry(app, entry);
+    }
+    #[cfg(mobile)]
+    {
+      // Cermin ke lapisan native Android: activity akun terblokir
+      // menutup diri (termasuk halaman parkir dibuang) dan tidak bisa
+      // dipulihkan dari recents/proses ulang selama terblokir. iOS
+      // tidak punya activity terpisah; gerbang Rust + frontend berlaku.
+      let _ = crate::platform::mobile::set_kill_switch_state(app, enabled, &blocked_uuids).await;
+      if let Some(seq) = mobile_close_seq {
+        let _ = crate::platform::mobile::close_active_session(app, seq).await;
+      }
+    }
+    #[cfg(not(mobile))]
+    let _ = (blocked_uuids, enabled, mobile_close_seq);
+    self.emit_snapshot(app, &snap);
+    snap
+  }
+
+  /// Nyalakan/matikan kill switch dari Saya: simpan persisten, lalu
+  /// terapkan seketika. Menyalakan menutup WebView akun terblokir yang
+  /// terbuka dan menghentikan layanan latar yang memakai jaringan
+  /// sistem (kanal IM + browser bridge desktop); mematikan
+  /// menghidupkan kembali layanan itu sesuai konfigurasinya dan akun
+  /// bisa dibuka lagi normal.
+  pub async fn set_kill_switch(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    enabled: bool,
+  ) -> Result<ManagerSnapshot, String> {
+    {
+      let mut locked = self.inner.lock().await;
+      if locked.store.settings.kill_switch_enabled != enabled {
+        let previous = locked.store.settings.kill_switch_enabled;
+        locked.store.settings.kill_switch_enabled = enabled;
+        if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
+          locked.store.settings.kill_switch_enabled = previous;
+          return Err(err);
+        }
+        self.mark_store_dirty();
+      }
+      locked.notice = Some(if enabled {
+        "🛡️ Wajib VPN/Proxy aktif — akun Langsung/tanpa config ditutup dan tidak bisa login/chat/grup/cek kesehatan/IP sampai modenya diganti Proxy/Pool/WireGuard.".to_string()
+      } else {
+        "🛡️ Wajib VPN/Proxy dimatikan — semua akun bisa dipakai lagi seperti biasa.".to_string()
+      });
+    }
+    #[cfg(desktop)]
+    {
+      if enabled {
+        self.im_channels.stop_all();
+        self.browser_bridge.stop();
+      } else {
+        let (bridge_cfg, im_cfgs) = {
+          let locked = self.inner.lock().await;
+          (
+            locked.store.settings.browser_bridge.clone(),
+            locked.store.settings.im_channels.clone(),
+          )
+        };
+        if bridge_cfg.enabled {
+          self
+            .browser_bridge
+            .sync_with_config(Arc::clone(self), app.clone(), bridge_cfg)
+            .await;
+        }
+        if im_cfgs.iter().any(|c| c.enabled) {
+          self
+            .im_channels
+            .sync_channels(Arc::clone(self), app.clone(), im_cfgs);
+        }
+      }
+    }
+    Ok(self.enforce_kill_switch(app).await)
   }
 
   pub fn ui_zoom_factor(&self) -> f64 {
@@ -20262,6 +20733,8 @@ impl SessionManager {
     app: &AppHandle,
     raw_provider: &str,
   ) -> Result<ManagerSnapshot, String> {
+    // v0.7.15: membuka situs resmi di browser sistem = jaringan sistem.
+    self.ks_guard_app_network().await?;
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
     let homepage = {
       let locked = self.inner.lock().await;
@@ -20437,7 +20910,11 @@ impl SessionManager {
         locked
           .warm_pool
           .iter()
-          .filter(|(k, _)| force || !isolate_same_proxy || active_key.as_ref() == Some(*k))
+          // v0.7.15: kill switch — WebView akun terblokir tidak disinkronkan.
+          .filter(|(k, _)| {
+            !Self::ks_blocked_keys_locked(&locked).contains(k)
+              && (force || !isolate_same_proxy || active_key.as_ref() == Some(*k))
+          })
           .map(|(k, v)| (k.clone(), v.webview_label.clone(), v.view_instance_id))
           .collect::<Vec<_>>()
       };
@@ -20633,6 +21110,10 @@ impl SessionManager {
     key: AccountKey,
     is_cold_start: bool,
   ) -> Result<ManagerSnapshot, String> {
+    // v0.7.15: kill switch — akun terblokir tidak dibuka sama sekali,
+    // termasuk pemulihan akun terakhir saat aplikasi dibuka dan ganti
+    // akun dari dalam WebView native.
+    self.ks_guard_key(&key).await?;
     {
       let locked = self.inner.lock().await;
       if locked.active_group_id.is_none() {
@@ -22609,7 +23090,13 @@ impl SessionManager {
           .store
           .accounts
           .iter()
-          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid && !Self::uses_native_direct_stage(a))
+          .find(|a| {
+            a.provider_id == key.provider_id
+              && a.uuid == key.uuid
+              && !Self::uses_native_direct_stage(a)
+              // v0.7.15: kill switch — akun terblokir tidak di-prewarm.
+              && Self::ks_reason_for_account_locked(&locked, a).is_none()
+          })
           .cloned()
         else {
           return Ok(());
@@ -22672,6 +23159,10 @@ impl SessionManager {
             HashSet::new()
           };
           let is_eligible_cold = |a: &&AccountRecord| {
+            // v0.7.15: kill switch — akun terblokir tidak di-prewarm.
+            if Self::ks_reason_for_account_locked(&locked, a).is_some() {
+              return false;
+            }
             if a.provider_id.is_cue() || a.provider_id.is_xiaodou() || a.provider_id.is_dot() || a.lightweight_chat {
               return false;
             }
@@ -24368,6 +24859,10 @@ impl SessionManager {
     key: AccountKey,
     force: bool,
   ) {
+    // v0.7.15: kill switch — cek kedaluwarsa cookie akun terblokir dilewati.
+    if self.ks_guard_key(&key).await.is_err() {
+      return;
+    }
     const COOKIE_CHECK_COOLDOWN_MS: u64 = 10 * 60 * 1000;
     let now = now_ms();
 
@@ -26200,6 +26695,12 @@ impl SessionManager {
           ts,
         )?;
 
+        // v0.7.15: kill switch — tolak sebelum pesan tersimpan/terkirim
+        // bila ada target terblokir (termasuk agen eksternal API/CLI).
+        for (member_key, _, _) in &target_accounts {
+          Self::ks_guard_member_locked(&locked, member_key)?;
+        }
+
         let user_media = if atts.is_empty() {
           Vec::new()
         } else {
@@ -26574,6 +27075,8 @@ impl SessionManager {
         if !member_available {
           return Err("Anggota tersebut saat ini belum login atau konfigurasinya tidak tersedia, periksa status anggota terlebih dahulu".to_string());
         }
+        // v0.7.15: kill switch — kirim ulang ke anggota terblokir ditolak.
+        Self::ks_guard_member_locked(&locked, &member_key)?;
 
         let (user_msg_id, raw_content) = locked.store.group_chats[g_idx].messages[..msg_idx]
           .iter()
@@ -26700,6 +27203,9 @@ impl SessionManager {
         if !member_available {
           return Err("Anggota tersebut saat ini belum login atau konfigurasinya tidak tersedia, periksa status anggota terlebih dahulu".to_string());
         }
+        // v0.7.15: kill switch — sinkron balasan anggota terblokir ditolak
+        // (WebView-nya pun sudah ditutup).
+        Self::ks_guard_member_locked(&locked, &member_key)?;
         let raw_user_content = locked.store.group_chats[g_idx].messages[..msg_idx]
           .iter()
           .rev()
@@ -29468,6 +29974,26 @@ impl SessionManager {
     hop_depth: u8,
     allow_read_followup: bool,
   ) -> Option<String> {
+    // v0.7.15: kill switch — turn yang sudah antre saat sakelar
+    // dinyalakan (termasuk failover ke akun lain) tidak boleh jalan.
+    {
+      let locked = self.inner.lock().await;
+      if let Err(err) = Self::ks_guard_member_locked(&locked, member_key) {
+        drop(locked);
+        self
+          .update_group_message_state(
+            app,
+            group_id,
+            msg_id,
+            GroupReplyStatus::Error,
+            None,
+            Some(Some(err)),
+            true,
+          )
+          .await;
+        return None;
+      }
+    }
     let transport = {
       let locked = self.inner.lock().await;
       Self::resolve_member_transport_locked(&locked, member_key).await
@@ -31655,9 +32181,15 @@ impl SessionManager {
     };
 
     self.emit_snapshot(app, &snap);
+    // v0.7.15: konfigurasi tetap tersimpan, tetapi bridge tidak jalan
+    // selama kill switch aktif (jaringan sistem).
+    let mut runtime_cfg = next_cfg;
+    if self.kill_switch_enabled().await {
+      runtime_cfg.enabled = false;
+    }
     self
       .browser_bridge
-      .sync_with_config(Arc::clone(self), app.clone(), next_cfg)
+      .sync_with_config(Arc::clone(self), app.clone(), runtime_cfg)
       .await;
     let status = self.browser_bridge.status();
     Ok((snap, status))
@@ -32247,9 +32779,15 @@ impl SessionManager {
     };
 
     self.emit_snapshot(app, &snap);
-    self
-      .im_channels
-      .sync_channels(Arc::clone(self), app.clone(), all_channels.clone());
+    // v0.7.15: konfigurasi tetap tersimpan, tetapi kanal IM tidak jalan
+    // selama kill switch aktif (jaringan sistem).
+    if self.kill_switch_enabled().await {
+      self.im_channels.stop_all();
+    } else {
+      self
+        .im_channels
+        .sync_channels(Arc::clone(self), app.clone(), all_channels.clone());
+    }
     let statuses = self.im_channels.statuses(&all_channels);
     Ok((snap, statuses))
   }
@@ -32276,9 +32814,15 @@ impl SessionManager {
     };
 
     self.emit_snapshot(app, &snap);
-    self
-      .im_channels
-      .sync_channels(Arc::clone(self), app.clone(), all_channels.clone());
+    // v0.7.15: konfigurasi tetap tersimpan, tetapi kanal IM tidak jalan
+    // selama kill switch aktif (jaringan sistem).
+    if self.kill_switch_enabled().await {
+      self.im_channels.stop_all();
+    } else {
+      self
+        .im_channels
+        .sync_channels(Arc::clone(self), app.clone(), all_channels.clone());
+    }
     let statuses = self.im_channels.statuses(&all_channels);
     Ok((snap, statuses))
   }

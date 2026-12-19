@@ -1141,6 +1141,17 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
 
+        // v0.7.15: kill switch — akun terblokir tidak boleh dimuat sama
+        // sekali, termasuk activity yang dipulihkan sistem. Tutup
+        // sebelum sesi diikat/dimuat; UI utama menampilkan alasannya.
+        if (KillSwitchGate.isBlocked(this, resolvedSpec.uuid)) {
+            closingFromManager = true
+            RecentAccountPages.discardProfile(resolvedSpec.uuid)
+            AccountSessionCoordinator.emitActivityClosed(resolvedSpec.switchSeq, resolvedSpec.viewInstanceId)
+            finish()
+            return
+        }
+
         bindSessionSpec(resolvedSpec)
     }
 
@@ -1173,6 +1184,13 @@ class AccountWebActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // v0.7.15: kill switch dinyalakan selagi activity ini di latar —
+        // tutup sebelum isinya terlihat/diketik lagi.
+        val specNow = currentSpec
+        if (specNow != null && KillSwitchGate.isBlocked(this, specNow.uuid)) {
+            closeAndFinishFromManager(keepPage = false)
+            return
+        }
         if (!isFinishing) {
             if (::mainWebContainer.isInitialized) mainWebContainer.visibility = View.VISIBLE
             if (::popupOverlayRoot.isInitialized && popupWebView != null) {

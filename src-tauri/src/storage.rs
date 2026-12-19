@@ -397,6 +397,13 @@ pub struct AppSettings {
   pub browser_bridge: BrowserBridgeConfig,
   #[serde(default)]
   pub im_channels: Vec<ImChannelConfig>,
+  /// v0.7.15: 🛡️ Wajib VPN/Proxy (kill switch) persisten di backend.
+  /// Sebelumnya hanya localStorage frontend, jadi WebView yang sudah
+  /// terbuka tetap bisa chat dan jalur latar tidak tahu sakelar ini.
+  /// Bawaan mati; data lama tanpa field ini terbaca mati, lalu frontend
+  /// memigrasikan nilai localStorage lama lewat set_kill_switch.
+  #[serde(default)]
+  pub kill_switch_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -424,6 +431,7 @@ impl Default for AppSettings {
       webdav: WebDavConfig::default(),
       browser_bridge: BrowserBridgeConfig::default(),
       im_channels: Vec::new(),
+      kill_switch_enabled: false,
     }
   }
 }
@@ -642,6 +650,49 @@ impl AccountRecord {
       Some("pool") => "pool",
       Some("wireguard") => "wireguard",
       _ => self.legacy_connection_mode(),
+    }
+  }
+
+  /// v0.7.15: alasan akun ini terblokir 🛡️ Wajib VPN/Proxy, atau None
+  /// bila boleh jalan. Harus selalu sama dengan killSwitchBlockReason di
+  /// src/connectionMode.ts. Fail-closed: mode Proxy/Pool/WireGuard yang
+  /// pengaturannya kosong/hilang ikut terblokir, tidak pernah diam-diam
+  /// jatuh ke Langsung. pool_exists None = tidak diperiksa (pemanggil
+  /// tanpa konteks daftar pool).
+  pub fn kill_switch_block_reason(
+    &self,
+    enabled: bool,
+    pool_exists: Option<bool>,
+  ) -> Option<&'static str> {
+    if !enabled {
+      return None;
+    }
+    let has = |v: &Option<String>| v.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+    match self.effective_connection_mode() {
+      "proxy" => {
+        if has(&self.proxy_url) {
+          None
+        } else {
+          Some("mode Proxy tetapi alamat proxy kosong — Wajib VPN/Proxy aktif, jadi akun ini terblokir (tidak jatuh ke Langsung) sampai alamat proxy diisi di Jaringan lanjutan")
+        }
+      }
+      "pool" => {
+        if !has(&self.proxy_pool_id) {
+          Some("mode Proxy Pool tetapi belum ada pool yang dipilih — Wajib VPN/Proxy aktif, jadi akun ini terblokir (tidak jatuh ke Langsung) sampai pool dipilih di Jaringan lanjutan")
+        } else if pool_exists == Some(false) {
+          Some("mode Proxy Pool tetapi pool akun ini sudah tidak ada — Wajib VPN/Proxy aktif, jadi akun ini terblokir (tidak jatuh ke Langsung) sampai pool lain dipilih di Jaringan lanjutan")
+        } else {
+          None
+        }
+      }
+      "wireguard" => {
+        if has(&self.wireguard_config) {
+          None
+        } else {
+          Some("mode WireGuard (VPN) tetapi config .conf kosong — Wajib VPN/Proxy aktif, jadi akun ini terblokir (tidak jatuh ke Langsung) sampai config ditempel di Jaringan lanjutan")
+        }
+      }
+      _ => Some("mode Langsung (jaringan sistem) — Wajib VPN/Proxy aktif, jadi akun ini tidak bisa login/chat/grup sampai modenya diganti Proxy/Pool/WireGuard di Jaringan lanjutan"),
     }
   }
 }
@@ -1694,6 +1745,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     {
       settings.ai_note_access_enabled = ai_notes;
     }
+    if let Some(kill_switch) = settings_obj
+      .get("killSwitchEnabled")
+      .or_else(|| settings_obj.get("kill_switch_enabled"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.kill_switch_enabled = kill_switch;
+    }
     if let Some(relay_val) = settings_obj
       .get("relayProxy")
       .or_else(|| settings_obj.get("relay_proxy"))
@@ -2709,6 +2767,42 @@ mod tests {
     assert_eq!(store.accounts[5].effective_connection_mode(), "proxy");
     assert_eq!(store.accounts[6].connection_mode, None);
     assert_eq!(store.accounts[6].effective_connection_mode(), "proxy");
+  }
+
+  #[test]
+  fn kill_switch_block_reason_mirrors_frontend() {
+    // v0.7.15: cermin killSwitchBlockReason (src/connectionMode.ts).
+    let raw = json!({
+      "version": 2,
+      "settings": { "killSwitchEnabled": true },
+      "accounts": [
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000031", "alias": "langsung",
+          "connectionMode": "direct", "wireguardConfig": "[Interface]" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000032", "alias": "proxy-ok",
+          "connectionMode": "proxy", "proxyUrl": "http://127.0.0.1:7890" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000033", "alias": "proxy-kosong",
+          "connectionMode": "proxy" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000034", "alias": "pool-ok",
+          "connectionMode": "pool", "proxyPoolId": "pool-1" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000035", "alias": "wg-kosong",
+          "connectionMode": "wireguard" }
+      ]
+    });
+    let (store, _) = migrate_from_value(raw).expect("migrate kill switch");
+    assert!(store.settings.kill_switch_enabled);
+    let acc = &store.accounts;
+    // Sakelar mati: semua jalan.
+    for a in acc {
+      assert_eq!(a.kill_switch_block_reason(false, Some(false)), None);
+    }
+    // Sakelar aktif: Langsung + tanpa config terblokir, jalur valid jalan.
+    assert!(acc[0].kill_switch_block_reason(true, None).unwrap().contains("mode Langsung"));
+    assert_eq!(acc[1].kill_switch_block_reason(true, None), None);
+    assert!(acc[2].kill_switch_block_reason(true, None).unwrap().contains("alamat proxy kosong"));
+    assert_eq!(acc[3].kill_switch_block_reason(true, Some(true)), None);
+    assert_eq!(acc[3].kill_switch_block_reason(true, None), None);
+    assert!(acc[3].kill_switch_block_reason(true, Some(false)).unwrap().contains("sudah tidak ada"));
+    assert!(acc[4].kill_switch_block_reason(true, None).unwrap().contains("config .conf kosong"));
   }
 
   #[test]

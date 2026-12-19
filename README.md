@@ -9,7 +9,7 @@
 Pindah akun sekali ketuk, jalankan banyak AI dalam satu grup,
 dan atur jalur koneksi tiap akun sampai ke VPN-nya sendiri.
 
-![Versi](https://img.shields.io/badge/versi-v0.7.14--ID-12b76a?style=for-the-badge)
+![Versi](https://img.shields.io/badge/versi-v0.7.15--ID-12b76a?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Android%20%C2%B7%20iOS%20%C2%B7%20Windows%20%C2%B7%20macOS-2563eb?style=for-the-badge)
 ![Bahasa](https://img.shields.io/badge/antarmuka-Bahasa%20Indonesia-f59e0b?style=for-the-badge)
 ![Lisensi](https://img.shields.io/badge/lisensi-Apache--2.0-6b7280?style=for-the-badge)
@@ -66,18 +66,33 @@ Tiap akun memilih jalurnya sendiri di **🌐 Jaringan lanjutan**:
 ```
 
 Nyalakan **Saya → 🛡️ Wajib VPN/Proxy (kill switch)** dan akun mode
-Langsung langsung terblokir:
+Langsung benar-benar tidak punya akses internet — bukan cuma tulisan
+terblokir:
 
 ```text
 Kill switch aktif
-  └─ akun mode Langsung ──► ⛔ login, chat, dan grup ditolak
+  └─ akun mode Langsung ──► ⛔ WebView/chat yang terbuka langsung ditutup,
+  │                            login, chat, grup, cek kesehatan/IP ditolak
   └─ mode tanpa pengaturan ─► ⛔ ikut terblokir (fail-closed)
-  └─ Proxy / Pool / WireGuard ► ✅ jalan seperti biasa
+  └─ Proxy / Pool / WireGuard ► ✅ jalan lewat jalurnya sendiri
 ```
+
+Gerbangnya di backend dan berlaku sejak aplikasi dibuka: ganti mode ke
+Langsung/tidak valid saat sakelar aktif juga langsung menutup WebView
+akun itu. Cek kesehatan/IP akun terblokir ikut ditolak (itu akses
+internet juga), begitu juga agen eksternal API/CLI, cek/unduh
+pembaruan, tautan luar, browser ringan, sinkron cloud/WebDAV/relay,
+dan mengambil node langganan dari URL — semuanya tidak punya jalur
+Proxy/WireGuard. Yang tetap boleh hanya yang lokal: PIN, pengaturan
+(termasuk mematikan sakelar), edit mode, backup/restore lokal,
+galeri/pencarian lokal, hapus akun, sinkron LAN lokal, menempel isi
+langganan, dan menguji alamat proxy/pool yang diisi.
 
 Mode yang pengaturannya belum benar tidak diam-diam jatuh ke koneksi
 langsung. Bukti jalurnya benar-benar jalan: baris 🌐 IP di kartu akun
-setelah **🩺 Cek kesehatan**.
+jalur valid setelah **🩺 Cek kesehatan**. Batas jujur: aplikasi tidak
+bisa memutus/mendeteksi VPN sistem pihak ketiga (mis. Avira), jadi
+akun Langsung tetap terblokir walau VPN sistem menyala.
 
 > ⚠️ **Peringatan:** config WireGuard berisi `PrivateKey` — itu rahasia.
 > Jangan dibagikan ke siapa pun, dan jangan dikirim ke layanan mana pun.
@@ -184,7 +199,7 @@ Detail perubahan tiap versi ada di `CATATAN-PERUBAHAN-ID.md`.
 
 <div align="center">
 
-**DL Akun Manager v0.7.14-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
+**DL Akun Manager v0.7.15-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
 
 📄 Lisensi [Apache-2.0](LICENSE)
 

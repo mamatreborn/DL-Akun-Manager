@@ -89,6 +89,14 @@ class BrowserActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
+    // v0.7.15: browser ringan memakai jaringan sistem tanpa jalur
+    // Proxy/WireGuard — selama kill switch aktif tidak boleh dibuka,
+    // termasuk dipulihkan sistem.
+    if (KillSwitchGate.isEnabled(this)) {
+      finish()
+      return
+    }
+
     backButton = navButton("‹").apply { setOnClickListener { if (webView.canGoBack()) webView.goBack() } }
     forwardButton = navButton("›").apply { setOnClickListener { if (webView.canGoForward()) webView.goForward() } }
     val reloadButton = navButton("↻").apply { setOnClickListener { webView.reload() } }
@@ -285,6 +293,10 @@ class BrowserActivity : AppCompatActivity() {
 
   override fun onResume() {
     super.onResume()
+    if (KillSwitchGate.isEnabled(this)) {
+      finish()
+      return
+    }
     if (!isFinishing && ::webView.isInitialized) webView.visibility = View.VISIBLE
   }
 

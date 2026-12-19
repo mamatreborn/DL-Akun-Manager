@@ -390,3 +390,35 @@ object AppLockGate {
         }
     }
 }
+
+// v0.7.15: gerbang 🛡️ Wajib VPN/Proxy (kill switch) untuk activity
+// native. Backend mencerminkan status + daftar uuid akun terblokir lewat
+// setKillSwitchState; disimpan di SharedPreferences agar tetap terbaca
+// saat proses dibuat ulang (recents / don't-keep-activities). Activity
+// akun terblokir menutup diri sebelum isinya dimuat, dan browser ringan
+// (jaringan sistem, tanpa jalur Proxy/WireGuard) tidak boleh tampil
+// selama sakelar aktif.
+object KillSwitchGate {
+    private const val PREFS = "dl_kill_switch_gate"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_BLOCKED_UUIDS = "blocked_uuids"
+
+    fun update(context: Context, enabled: Boolean, blockedUuids: Collection<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ENABLED, enabled)
+            .putStringSet(KEY_BLOCKED_UUIDS, if (enabled) blockedUuids.toSet() else emptySet())
+            .apply()
+    }
+
+    fun isEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ENABLED, false)
+
+    fun isBlocked(context: Context, uuid: String): Boolean {
+        if (!isEnabled(context)) return false
+        val blocked = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_BLOCKED_UUIDS, emptySet()) ?: emptySet()
+        return blocked.contains(uuid)
+    }
+}

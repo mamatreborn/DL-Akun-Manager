@@ -201,3 +201,88 @@ export function killSwitchDraftBlockReason(
   }
   return validateConnectionModeDraft(mode, draft);
 }
+
+// v0.7.15: kill switch ditutup sampai benar-benar tertutup. Sakelar kini
+// persisten di backend (settings.killSwitchEnabled) dan gerbangnya di
+// Rust; helper murni di bawah dipakai frontend untuk keputusan yang sama
+// (menutup WebView yang terbuka, menolak aksi jaringan akun, dan menolak
+// jaringan aplikasi yang tidak punya jalur aman) supaya UI jujur sebelum
+// perintah dikirim. Backend tetap penentu akhir.
+
+/** Aksi jaringan satu akun yang wajib ditolak saat akun terblokir. */
+export type KillSwitchAccountAction =
+  | "open-webview"
+  | "group-send"
+  | "direct-chat"
+  | "health-check"
+  | "ip-probe"
+  | "rotate-ip"
+  | "login";
+
+/**
+ * Alasan aksi jaringan akun ini ditolak kill switch, atau null bila
+ * boleh. Semua aksi di atas adalah akses internet akun itu (termasuk cek
+ * kesehatan/IP — sejak 0.7.15 ikut ditolak untuk akun terblokir).
+ */
+export function killSwitchActionBlockReason(
+  _action: KillSwitchAccountAction,
+  acc: ConnectionModeAccountLike,
+  enabled: boolean,
+  options?: KillSwitchOptions
+): string | null {
+  return killSwitchBlockReason(acc, enabled, options);
+}
+
+export interface KillSwitchAccountKeyLike {
+  providerId: string;
+  uuid: string;
+}
+
+/**
+ * Kunci akun yang WebView-nya yang sedang terbuka/hangat harus SEGERA
+ * ditutup: akun terblokir yang ada di daftar terbuka. Dipakai saat
+ * sakelar dinyalakan, mode diganti jadi tidak valid, dan saat aplikasi
+ * dibuka kembali. Sakelar mati / akun jalur valid = tidak ada yang
+ * ditutup.
+ */
+export function killSwitchCloseKeys<T extends KillSwitchAccountKeyLike>(
+  accounts: readonly (ConnectionModeAccountLike & T)[],
+  openKeys: readonly T[],
+  enabled: boolean,
+  poolExistsFor?: (acc: ConnectionModeAccountLike & T) => boolean | undefined
+): T[] {
+  if (!enabled) return [];
+  const open = new Set(openKeys.map((k) => `${k.providerId}:${k.uuid}`));
+  return accounts
+    .filter((acc) => open.has(`${acc.providerId}:${acc.uuid}`))
+    .filter(
+      (acc) =>
+        killSwitchBlockReason(acc, true, {
+          poolExists: poolExistsFor?.(acc),
+        }) !== null
+    )
+    .map((acc) => ({ providerId: acc.providerId, uuid: acc.uuid }) as T);
+}
+
+/**
+ * Jaringan aplikasi yang tidak punya jalur Proxy/WireGuard akun mana pun
+ * (cek/unduh pembaruan, buka tautan/browser ringan/situs resmi, sinkron
+ * cloud/WebDAV/relay, ambil node langganan): saat kill switch aktif
+ * semuanya ditolak, karena tidak ada jalur aman untuknya dan aplikasi
+ * tidak boleh diam-diam memakai jaringan sistem.
+ */
+export function killSwitchAppNetworkBlockReason(
+  enabled: boolean
+): string | null {
+  return enabled
+    ? "🛡️ Wajib VPN/Proxy (kill switch) aktif — akses internet aplikasi ini ditolak karena tidak ada jalur Proxy/WireGuard untuknya. Matikan sakelarnya di Saya bila memang ingin memakai jaringan sistem."
+    : null;
+}
+
+/** URL jarak jauh (http/https) tidak boleh dimuat UI utama saat aktif. */
+export function killSwitchRemoteUrlBlocked(
+  url: string | null | undefined,
+  enabled: boolean
+): boolean {
+  return enabled && typeof url === "string" && /^https?:\/\//i.test(url.trim());
+}

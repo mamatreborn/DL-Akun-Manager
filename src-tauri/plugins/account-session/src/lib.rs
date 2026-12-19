@@ -349,6 +349,30 @@ pub async fn set_app_lock_state(
     .map_err(|e| e.to_string())
 }
 
+// v0.7.15: cermin 🛡️ Wajib VPN/Proxy ke lapisan native Android.
+// Activity akun yang uuid-nya terblokir menutup diri dan halaman
+// parkirnya dibuang; status disimpan di SharedPreferences agar tetap
+// berlaku saat proses dibuat ulang. iOS tidak mengimplementasikan
+// metode ini (tidak ada activity terpisah) — pemanggil mengabaikan
+// errornya dan gerbang Rust/frontend tetap berlaku di sana.
+#[cfg(mobile)]
+pub async fn set_kill_switch_state(
+  app: &AppHandle,
+  enabled: bool,
+  blocked_uuids: &[String],
+) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "setKillSwitchState",
+      serde_json::json!({ "enabled": enabled, "blockedUuids": blocked_uuids }),
+    )
+    .with_timeout(plugin_timeout_secs("setKillSwitchState"), "setKillSwitchState").await?
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(mobile)]
 pub async fn delete_profile(app: &AppHandle, uuid: &str) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
