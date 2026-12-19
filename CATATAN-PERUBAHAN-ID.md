@@ -1,3 +1,12 @@
+# Catatan Perubahan — DL Akun Manager v0.7.14-ID
+
+## v0.7.14-ID — unduhan SDK/NDK Android tahan gangguan jaringan (retry otomatis)
+
+- **Build Android tidak lagi langsung merah karena unduhan rusak** (bukti Build installers #37: Windows, macOS, dan iOS hijau, Android merah di langkah "Install Android SDK and NDK" — unduhan NDK r28c rusak di tengah jalan, `Error on ZipFile unknown archive` pada 33%; bukan error kode aplikasi). Langkah instalasi SDK/NDK di workflow sekarang mencoba `sdkmanager` sampai **3 kali** dengan jeda bertambah (30 lalu 60 detik), membersihkan sisa unduhan (`.temp`) dan folder paket setengah jadi di antara percobaan agar arsip rusak tidak terbawa ke percobaan berikutnya, dan hanya meminta paket yang belum terpasang lengkap — paket yang sudah ada di runner dengan versi persis sama tidak diunduh ulang. Bila 3 percobaan tetap gagal, job tetap merah jujur dengan baris error yang jelas di log.
+- **Tidak berubah**: semua fitur dan perilaku v0.7.13 di aplikasi (perubahan hanya di workflow build Android + nomor versi), varian build, target, nama artifact (`android-arm64-debug`/`android-universal-release`), dan job Windows/macOS/iOS.
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.13-ID
 
 ## v0.7.13-ID — perbaikan build desktop (Windows/macOS) dari Build installers #36

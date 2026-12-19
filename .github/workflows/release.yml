@@ -129,8 +129,90 @@ jobs:
           java-version: 17
       - name: Install Android SDK and NDK
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          # v0.7.14-ID: Build installers #37 Android merah di langkah
+          # ini — unduhan NDK r28c rusak di tengah jalan ("Error on
+          # ZipFile unknown archive" pada 33%), bukan error kode
+          # aplikasi. Sekarang sdkmanager dicoba sampai 3 kali dengan
+          # jeda bertambah (30 lalu 60 detik), sisa unduhan dan paket
+          # setengah jadi dibersihkan di antara percobaan agar arsip
+          # rusak tidak terbawa, dan paket yang sudah terpasang
+          # lengkap di runner dengan versi persis sama tidak diunduh
+          # ulang. Gagal 3 kali tetap menggagalkan job (exit 1).
+          sdk="$ANDROID_HOME"
+          packages=("platforms;android-36" "platforms;android-37.0" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION")
+          # Folder tujuan tiap paket di dalam SDK.
+          package_dir() {
+            case "$1" in
+              "platforms;android-36") echo "platforms/android-36" ;;
+              "platforms;android-37.0") echo "platforms/android-37.0" ;;
+              "build-tools;$BUILD_TOOLS") echo "build-tools/$BUILD_TOOLS" ;;
+              "ndk;$NDK_VERSION") echo "ndk/$NDK_VERSION" ;;
+            esac
+          }
+          # Terpasang lengkap = berkas kunci paket ada (dan untuk NDK
+          # revisinya persis versi yang diminta). Folder sisa unduhan
+          # rusak tidak punya berkas kunci ini, jadi tidak dianggap
+          # terpasang. Bila ragu, paket tetap diminta ke sdkmanager,
+          # yang melewati sendiri paket yang sudah terpasang.
+          package_installed() {
+            case "$1" in
+              "platforms;android-36")
+                [ -f "$sdk/platforms/android-36/android.jar" ] ;;
+              "platforms;android-37.0")
+                [ -f "$sdk/platforms/android-37.0/android.jar" ] || [ -f "$sdk/platforms/android-37/android.jar" ] ;;
+              "build-tools;$BUILD_TOOLS")
+                [ -x "$sdk/build-tools/$BUILD_TOOLS/apksigner" ] ;;
+              "ndk;$NDK_VERSION")
+                [ -x "$sdk/ndk/$NDK_VERSION/ndk-build" ] && grep -qF "Pkg.Revision = $NDK_VERSION" "$sdk/ndk/$NDK_VERSION/source.properties" 2>/dev/null ;;
+              *) return 1 ;;
+            esac
+          }
+          missing_packages() {
+            local pkg
+            for pkg in "${packages[@]}"; do
+              package_installed "$pkg" || echo "$pkg"
+            done
+          }
+          ok=0
+          for attempt in 1 2 3; do
+            mapfile -t missing < <(missing_packages)
+            if [ "${#missing[@]}" -eq 0 ]; then
+              echo "Semua paket SDK/NDK versi yang diminta sudah terpasang lengkap di runner; unduhan dilewati."
+              ok=1
+              break
+            fi
+            echo "Percobaan $attempt/3: memasang ${missing[*]}"
+            if "$sdk/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}"; then
+              # sdkmanager bisa keluar 0 walau ada paket yang gagal
+              # terpasang; pastikan benar-benar lengkap sebelum lanjut.
+              mapfile -t still_missing < <(missing_packages)
+              if [ "${#still_missing[@]}" -eq 0 ]; then
+                ok=1
+                break
+              fi
+              echo "::warning::sdkmanager selesai tetapi paket belum lengkap: ${still_missing[*]}" >&2
+            else
+              echo "::warning::sdkmanager gagal pada percobaan $attempt/3 (mis. unduhan rusak/ZipFile)." >&2
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              # Bersihkan sisa unduhan (.temp tempat sdkmanager
+              # mengunduh dan mengekstrak arsip) dan folder paket
+              # yang diminta workflow ini tetapi belum lengkap, agar
+              # arsip rusak tidak terbawa ke percobaan berikutnya.
+              # Paket lain bawaan runner tidak disentuh.
+              rm -rf "$sdk/.temp"
+              mapfile -t incomplete < <(missing_packages)
+              for pkg in "${incomplete[@]}"; do
+                rm -rf "$sdk/$(package_dir "$pkg")"
+              done
+              sleep $((attempt * 30))
+            fi
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::Instalasi Android SDK/NDK gagal setelah 3 percobaan; lihat log sdkmanager di atas." >&2
+            exit 1
+          fi
+          echo "NDK_HOME=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
