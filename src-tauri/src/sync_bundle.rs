@@ -2204,6 +2204,9 @@ mod tests {
         active_cue_agent_uid: None,
         label: Some("render video".to_string()),
         label_color: Some("ungu".to_string()),
+        display_name: Some("Si Render".to_string()),
+        profile_color: Some("#7c3aed".to_string()),
+        profile_avatar: Some("data:image/jpeg;base64,/9j/4AAQ".to_string()),
       }],
       account_cookies: cookies,
       dot_oauth_credentials: BTreeMap::new(),
@@ -2237,6 +2240,13 @@ mod tests {
     // Label akun ikut backup .dlam (field di AccountRecord).
     assert_eq!(dec.accounts[0].label.as_deref(), Some("render video"));
     assert_eq!(dec.accounts[0].label_color.as_deref(), Some("ungu"));
+    // Profil tampilan Agent ikut backup .dlam (field di AccountRecord).
+    assert_eq!(dec.accounts[0].display_name.as_deref(), Some("Si Render"));
+    assert_eq!(dec.accounts[0].profile_color.as_deref(), Some("#7c3aed"));
+    assert_eq!(
+      dec.accounts[0].profile_avatar.as_deref(),
+      Some("data:image/jpeg;base64,/9j/4AAQ")
+    );
     assert_eq!(dec.proxy_pools.len(), 1);
     assert_eq!(dec.proxy_pools[0].proxies, vec!["socks5://127.0.0.1:1080".to_string()]);
     assert_eq!(dec.proxy_pools[0].updated_at_ms, 1700000000000);

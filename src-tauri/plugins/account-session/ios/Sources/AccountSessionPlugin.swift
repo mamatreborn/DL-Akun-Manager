@@ -512,7 +512,12 @@ public class AccountSessionPlugin: Plugin {
           invoke.reject(AccountSessionLanguage.text( "Target profile view is still active",  "Tampilan profil target masih aktif"))
           return
         }
+        // v0.7.17-ID: cadangan vault ikut dihapus dan instance cache
+        // dilepas dulu, agar cookie akun terhapus tidak bangkit lagi dan
+        // WebKit bisa benar-benar menghapus store-nya.
+        LegacyCookieVault.shared.deleteProfile(uuid: normUuid)
         if #available(iOS 17.0, *) {
+          AccountDataStoreCache.shared.evict(parsedUuid)
           WKWebsiteDataStore.fetchAllDataStoreIdentifiers { uuids in
             guard uuids.contains(parsedUuid) else {
               invoke.resolve()
@@ -551,6 +556,22 @@ public class AccountSessionPlugin: Plugin {
       }
     }
     return pairs.isEmpty ? nil : pairs.joined(separator: "; ")
+  }
+
+  // v0.7.17-ID: gabung cookie store hidup (utama, paling baru) dengan
+  // cadangan vault hasil sinkron WebView; kunci nama+domain+path, nilai
+  // store menang. Cadangan menutup kasus store kosong padahal login Web
+  // hidup (instance dataStore berbeda / aplikasi dimulai ulang).
+  private static func mergeCookies(primary: [HTTPCookie], fallback: [HTTPCookie]) -> [HTTPCookie] {
+    var seen = Set<String>()
+    var merged: [HTTPCookie] = []
+    for cookie in primary + fallback {
+      let key = "\(cookie.name)\u{1}\(cookie.domain.lowercased())\u{1}\(cookie.path)"
+      if seen.insert(key).inserted {
+        merged.append(cookie)
+      }
+    }
+    return merged
   }
 
   private static func buildExportCookieItems(from cookies: [HTTPCookie], allowed: [String]) -> [ExportedCookieItem] {
@@ -719,8 +740,14 @@ public class AccountSessionPlugin: Plugin {
 
       DispatchQueue.main.async {
         if #available(iOS 17.0, *) {
-          let store = WKWebsiteDataStore(forIdentifier: parsedUuid)
-          store.httpCookieStore.getAllCookies(finishCopy)
+          // v0.7.17-ID: instance bersama WebView + cadangan vault.
+          let store = AccountDataStoreCache.shared.store(for: parsedUuid)
+          store.httpCookieStore.getAllCookies { cookies in
+            finishCopy(Self.mergeCookies(
+              primary: cookies,
+              fallback: LegacyCookieVault.shared.loadCookies(uuid: normUuid)
+            ))
+          }
         } else if let activeWv = AccountSessionCoordinator.shared.activeWebViewIfMatching(uuid: normUuid) {
           activeWv.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
             LegacyCookieVault.shared.saveCookies(uuid: normUuid, cookies: cookies)
@@ -755,7 +782,14 @@ public class AccountSessionPlugin: Plugin {
         }
 
         if #available(iOS 17.0, *) {
-          let store = WKWebsiteDataStore(forIdentifier: parsedUuid)
+          // v0.7.17-ID: instance bersama WebView, dan cookie impor juga
+          // disimpan ke vault agar export mode ringan selalu menemukannya.
+          LegacyCookieVault.shared.mergeAndSaveCookies(
+            uuid: normUuid,
+            incoming: parsedCookies,
+            replaceConflicts: replaceConflicts
+          )
+          let store = AccountDataStoreCache.shared.store(for: parsedUuid)
           Self.applyCookiesToStore(
             store.httpCookieStore,
             parsedCookies: parsedCookies,
@@ -803,10 +837,24 @@ public class AccountSessionPlugin: Plugin {
         .filter { !$0.isEmpty }
       DispatchQueue.main.async {
         if #available(iOS 17.0, *) {
-          let store = WKWebsiteDataStore(forIdentifier: parsedUuid)
+          // v0.7.17-ID: baca store yang SAMA dengan WebView akun (cache),
+          // bukan instance baru yang bisa kosong padahal login Web hidup;
+          // gabung cadangan vault hasil sinkron WebView, lalu segarkan
+          // vault dari cookie store hidup terbaru.
+          let store = AccountDataStoreCache.shared.store(for: parsedUuid)
           store.httpCookieStore.getAllCookies { cookies in
+            // Gabung DULU dengan cadangan lama, baru segarkan vault dari
+            // hasil gabungan — subset store tidak boleh menimpa cookie
+            // sesi yang hanya ada di cadangan.
+            let merged = Self.mergeCookies(
+              primary: cookies,
+              fallback: LegacyCookieVault.shared.loadCookies(uuid: normUuid)
+            )
+            if !merged.isEmpty {
+              LegacyCookieVault.shared.saveCookies(uuid: normUuid, cookies: merged)
+            }
             invoke.resolve(ExportProfileCookiesResult(
-              cookies: Self.buildExportCookieItems(from: cookies, allowed: allowed)
+              cookies: Self.buildExportCookieItems(from: merged, allowed: allowed)
             ))
           }
         } else if let activeWv = AccountSessionCoordinator.shared.activeWebViewIfMatching(uuid: normUuid) {

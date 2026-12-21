@@ -600,6 +600,19 @@ pub struct AccountRecord {
   /// Warna chip label: salah satu kunci ACCOUNT_LABEL_COLORS.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub label_color: Option<String>,
+  /// v0.7.19: profil tampilan per Agent (nama tampilan custom).
+  /// Kosong/None = nama/email asli (alias). Hanya tampilan lokal,
+  /// tidak mengubah email/login. Ikut backup .dlam (field record);
+  /// backup lama tanpa field ini tetap terbaca (default None).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub display_name: Option<String>,
+  /// Warna aksen profil "#rrggbb" untuk inisial/avatar + penanda.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile_color: Option<String>,
+  /// Foto/avatar profil: data URL gambar terkompresi maks ~256px
+  /// hasil perkecil frontend (lihat normalize_profile_fields).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile_avatar: Option<String>,
 }
 
 /// v0.7.7: nilai Mode koneksi yang sah. Harus selalu sama dengan
@@ -727,6 +740,67 @@ pub fn normalize_account_label(
   (Some(label), Some(color))
 }
 
+/// Batas panjang data URL avatar profil tersimpan (~300 KB biner);
+/// cermin PROFILE_AVATAR_MAX_CHARS di src/profileTheme.ts.
+pub const PROFILE_AVATAR_MAX_CHARS: usize = 400_000;
+
+/// Normalisasi profil tampilan Agent (v0.7.19), cermin
+/// normalizeProfileFields di src/profileTheme.ts: nama dipangkas maks
+/// 40 karakter (kosong = None, tampil nama asli); warna hanya
+/// "#rgb"/"#rrggbb" -> "#rrggbb" huruf kecil; avatar hanya data URL
+/// png/jpeg/webp base64 di bawah batas ukuran (URL jarak jauh dan
+/// data lain ditolak jadi None = kembali ke inisial berwarna).
+/// Backup lama tanpa field profil menghasilkan (None, None, None).
+pub fn normalize_profile_fields(
+  raw_name: Option<&str>,
+  raw_color: Option<&str>,
+  raw_avatar: Option<&str>,
+) -> (Option<String>, Option<String>, Option<String>) {
+  let name: String = raw_name
+    .unwrap_or_default()
+    .trim()
+    .chars()
+    .take(40)
+    .collect::<String>()
+    .trim()
+    .to_string();
+  let display_name = if name.is_empty() { None } else { Some(name) };
+  let profile_color = raw_color.and_then(|raw| {
+    let clean = raw.trim().to_ascii_lowercase();
+    let hex = clean.strip_prefix('#')?;
+    if hex.len() == 3 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+      let mut out = String::from("#");
+      for c in hex.chars() {
+        out.push(c);
+        out.push(c);
+      }
+      Some(out)
+    } else if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+      Some(clean)
+    } else {
+      None
+    }
+  });
+  let profile_avatar = raw_avatar.and_then(|raw| {
+    let clean = raw.trim();
+    if clean.len() > PROFILE_AVATAR_MAX_CHARS {
+      return None;
+    }
+    let b64 = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"]
+      .iter()
+      .find_map(|prefix| clean.strip_prefix(prefix))?;
+    if b64.is_empty()
+      || !b64
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+    {
+      return None;
+    }
+    Some(clean.to_string())
+  });
+  (display_name, profile_color, profile_avatar)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictItem {
@@ -816,6 +890,19 @@ pub struct ExternalAgentRecord {
   pub workdir: Option<String>,
   #[serde(default)]
   pub created_at_ms: u64,
+  /// v0.7.19: profil tampilan per Agent (nama tampilan custom).
+  /// Kosong/None = nama/email asli (alias). Hanya tampilan lokal,
+  /// tidak mengubah email/login. Ikut backup .dlam (field record);
+  /// backup lama tanpa field ini tetap terbaca (default None).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub display_name: Option<String>,
+  /// Warna aksen profil "#rrggbb" untuk inisial/avatar + penanda.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile_color: Option<String>,
+  /// Foto/avatar profil: data URL gambar terkompresi maks ~256px
+  /// hasil perkecil frontend (lihat normalize_profile_fields).
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile_avatar: Option<String>,
 }
 
 impl ExternalAgentRecord {
@@ -1541,6 +1628,22 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
           .or_else(|| item_obj.get("label_color"))
           .and_then(|v| v.as_str()),
       );
+      // v0.7.19: profil tampilan; store/backup lama tanpa field ini
+      // terbaca None (nama asli + inisial), bukan error.
+      let (display_name, profile_color, profile_avatar) = normalize_profile_fields(
+        item_obj
+          .get("displayName")
+          .or_else(|| item_obj.get("display_name"))
+          .and_then(|v| v.as_str()),
+        item_obj
+          .get("profileColor")
+          .or_else(|| item_obj.get("profile_color"))
+          .and_then(|v| v.as_str()),
+        item_obj
+          .get("profileAvatar")
+          .or_else(|| item_obj.get("profile_avatar"))
+          .and_then(|v| v.as_str()),
+      );
       let auth_updated_at_ms = item_obj
         .get("authUpdatedAtMs")
         .or_else(|| item_obj.get("auth_updated_at_ms"))
@@ -1574,6 +1677,9 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         active_cue_agent_uid,
         label,
         label_color,
+        display_name,
+        profile_color,
+        profile_avatar,
       });
     }
   }
@@ -2036,6 +2142,21 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .or_else(|| ext_obj.get("created_at_ms"))
         .and_then(|v| v.as_u64())
         .unwrap_or_else(now_ms);
+      let (ext_display_name, ext_profile_color, ext_profile_avatar) =
+        normalize_profile_fields(
+          ext_obj
+            .get("displayName")
+            .or_else(|| ext_obj.get("display_name"))
+            .and_then(|v| v.as_str()),
+          ext_obj
+            .get("profileColor")
+            .or_else(|| ext_obj.get("profile_color"))
+            .and_then(|v| v.as_str()),
+          ext_obj
+            .get("profileAvatar")
+            .or_else(|| ext_obj.get("profile_avatar"))
+            .and_then(|v| v.as_str()),
+        );
       external_agents.push(ExternalAgentRecord {
         id: ext_id,
         kind,
@@ -2047,6 +2168,9 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         args,
         workdir,
         created_at_ms: ext_created,
+        display_name: ext_display_name,
+        profile_color: ext_profile_color,
+        profile_avatar: ext_profile_avatar,
       });
     }
   }
@@ -2874,6 +2998,47 @@ mod tests {
     assert_eq!(store.accounts[2].label_color.as_deref(), Some("biru"));
     assert_eq!(store.accounts[3].label, None);
     assert_eq!(store.accounts[3].label_color, None);
+  }
+
+  #[test]
+  fn migrate_account_profile_optional_and_validated() {
+    // v0.7.19: backup/store lama tanpa field profil tetap terbaca
+    // (nama asli + inisial); profil sah dipertahankan; warna/avatar
+    // tidak sah dibuang jadi None, bukan error impor.
+    let raw = json!({
+      "version": 2,
+      "accounts": [
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000021", "alias": "lama" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000022", "alias": "vivi@mail.com",
+          "displayName": " Si Render ", "profileColor": "#7C3AED",
+          "profileAvatar": "data:image/jpeg;base64,/9j/4AAQ" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000023", "alias": "aneh",
+          "displayName": "   ", "profileColor": "ungu",
+          "profileAvatar": "https://example.com/a.png" }
+      ]
+    });
+    let (store, _) = migrate_from_value(raw).expect("migrate profile");
+    assert_eq!(store.accounts.len(), 3);
+    assert_eq!(store.accounts[0].display_name, None);
+    assert_eq!(store.accounts[0].profile_color, None);
+    assert_eq!(store.accounts[0].profile_avatar, None);
+    assert_eq!(store.accounts[1].display_name.as_deref(), Some("Si Render"));
+    assert_eq!(store.accounts[1].profile_color.as_deref(), Some("#7c3aed"));
+    assert_eq!(
+      store.accounts[1].profile_avatar.as_deref(),
+      Some("data:image/jpeg;base64,/9j/4AAQ")
+    );
+    assert_eq!(store.accounts[2].display_name, None);
+    assert_eq!(store.accounts[2].profile_color, None);
+    assert_eq!(store.accounts[2].profile_avatar, None);
+    // Normalisasi langsung: #rgb diperluas, avatar raksasa ditolak.
+    let (name, color, avatar) =
+      normalize_profile_fields(Some("A"), Some("#abc"), Some("data:image/png;base64,iVBORw=="));
+    assert_eq!(name.as_deref(), Some("A"));
+    assert_eq!(color.as_deref(), Some("#aabbcc"));
+    assert!(avatar.is_some());
+    let huge = format!("data:image/jpeg;base64,{}", "A".repeat(PROFILE_AVATAR_MAX_CHARS));
+    assert_eq!(normalize_profile_fields(None, None, Some(&huge)).2, None);
   }
 
   #[test]

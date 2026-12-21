@@ -12,9 +12,11 @@
   --text-main: #111827;
   --text-sub: #64748b;
   --text-muted: #94a3b8;
-  --primary: #0064e0;
-  --primary-hover: #0054bd;
-  --primary-soft: rgba(0, 100, 224, 0.11);
+  /* v0.7.19: --dl-accent diisi JS bila pengguna memilih warna aksen
+     sendiri (Saya -> Warna aksen); tanpa pilihan, bawaan tetap. */
+  --primary: var(--dl-accent, #0064e0);
+  --primary-hover: var(--dl-accent-hover, #0054bd);
+  --primary-soft: var(--dl-accent-soft, rgba(0, 100, 224, 0.11));
   --online: #10b981;
   --danger: #ef4444;
   --danger-hover: #dc2626;
@@ -400,7 +402,7 @@ body,
 .icon-btn.primary {
   background: var(--primary);
   border-color: var(--primary);
-  color: #ffffff;
+  color: var(--on-accent, #ffffff);
   box-shadow: 0 2px 5px rgba(0, 100, 224, 0.18);
 }
 
@@ -1573,7 +1575,7 @@ body,
 .btn.primary {
   background: var(--primary);
   border-color: var(--primary);
-  color: #ffffff;
+  color: var(--on-accent, #ffffff);
   box-shadow: 0 2px 5px rgba(0, 100, 224, 0.18);
 }
 
@@ -2693,9 +2695,9 @@ body,
   --text-main: #f1f5f9;
   --text-sub: #94a3b8;
   --text-muted: #64748b;
-  --primary: #3b82f6;
-  --primary-hover: #2563eb;
-  --primary-soft: rgba(59, 130, 246, 0.22);
+  --primary: var(--dl-accent, #3b82f6);
+  --primary-hover: var(--dl-accent-hover, #2563eb);
+  --primary-soft: var(--dl-accent-soft, rgba(59, 130, 246, 0.22));
   --online: #10b981;
   --danger: #f87171;
   --danger-hover: #ef4444;
@@ -5623,7 +5625,7 @@ body,
 }
 
 :root[data-theme="dark"] .target-auto-chip.active {
-  background: #059669;
+  background: var(--dl-accent-hover, #059669);
   border-color: #10b981;
   color: #ffffff;
 }
@@ -6940,7 +6942,7 @@ body,
   --wx-rail-icon: #5c5c5c;
   --wx-rail-hover: rgba(0, 0, 0, 0.055);
   --wx-rail-hover-text: #111111;
-  --wx-rail-active: #07c160;
+  --wx-rail-active: var(--dl-accent, #07c160);
   --wx-rail-divider: #e0e0e0;
   --wx-list-bg: #f7f7f7;
   --wx-list-hover: #eaeaea;
@@ -6955,8 +6957,8 @@ body,
   --wx-bubble-user: #95ec69;
   --wx-bubble-user-text: #111111;
   --wx-bubble-ai: #ffffff;
-  --wx-accent: #07c160;
-  --wx-accent-hover: #06ad56;
+  --wx-accent: var(--dl-accent, #07c160);
+  --wx-accent-hover: var(--dl-accent-hover, #06ad56);
   --wx-text: #111111;
   --wx-text-sub: #6b6b6b;
   --wx-text-muted: #999999;
@@ -6974,7 +6976,7 @@ body,
   --wx-rail-icon: #8f8f8f;
   --wx-rail-hover: rgba(255, 255, 255, 0.07);
   --wx-rail-hover-text: #ffffff;
-  --wx-rail-active: #07c160;
+  --wx-rail-active: var(--dl-accent, #07c160);
   --wx-rail-divider: rgba(255, 255, 255, 0.08);
   --wx-list-bg: #1e1e1e;
   --wx-list-hover: #282828;
@@ -6989,8 +6991,8 @@ body,
   --wx-bubble-user: #2b6e3f;
   --wx-bubble-user-text: #f3f4f6;
   --wx-bubble-ai: #262626;
-  --wx-accent: #07c160;
-  --wx-accent-hover: #09d169;
+  --wx-accent: var(--dl-accent, #07c160);
+  --wx-accent-hover: var(--dl-accent-hover, #09d169);
   --wx-text: #e8e8e8;
   --wx-text-sub: #9ca3af;
   --wx-text-muted: #6b7280;
@@ -7106,7 +7108,7 @@ body,
 
 .wx-rail-btn.active {
   color: var(--wx-rail-active);
-  background: rgba(7, 193, 96, 0.12);
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 12%, transparent);
 }
 
 .wx-rail-icon {
@@ -7177,7 +7179,7 @@ body,
   height: 14px;
   padding: 0 3px;
   border-radius: 999px;
-  background: rgba(7, 193, 96, 0.9);
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 90%, transparent);
   color: #ffffff;
   font-size: 9px;
   font-weight: 600;
@@ -7433,7 +7435,7 @@ body,
 }
 
 .wx-chat-row.pinned {
-  background: rgba(7, 193, 96, 0.04);
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 4%, transparent);
 }
 
 .wx-chat-row:hover {
@@ -7468,7 +7470,7 @@ body,
 }
 
 .wx-group-avatar {
-  background: linear-gradient(135deg, #07c160, #059669);
+  background: linear-gradient(135deg, var(--dl-accent, #07c160), var(--dl-accent-hover, #059669));
 }
 
 .wx-ext-avatar {
@@ -7514,7 +7516,7 @@ body,
 }
 
 .wx-online-pip {
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 
 .wx-warn-pip {
@@ -7570,8 +7572,8 @@ body,
 }
 
 .wx-brand-tag.group {
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-brand-tag.ext {
@@ -7621,8 +7623,8 @@ body,
 }
 
 .wx-brand-tag.proto {
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-brand-tag.web {
@@ -7649,7 +7651,7 @@ body,
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 
 .wx-mini-quota.low > i,
@@ -7685,7 +7687,7 @@ body,
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 
 .wx-quota-bar.low > i {
@@ -7919,7 +7921,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #07c160, #059669);
+  background: linear-gradient(135deg, var(--dl-accent, #07c160), var(--dl-accent-hover, #059669));
   color: #ffffff;
   border-radius: 4px;
   font-weight: 600;
@@ -7977,7 +7979,7 @@ body,
 }
 
 .wx-presence-dot.online {
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 
 .wx-presence-dot.low {
@@ -8023,7 +8025,7 @@ body,
 }
 
 .wx-pin-btn.pinned {
-  color: #07c160;
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-contacts-toolbar {
@@ -8119,7 +8121,7 @@ body,
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 
 .wx-group-icon-pill.ext {
@@ -8457,8 +8459,8 @@ body,
 }
 
 .wx-stage-mode-pill.webview {
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-stage-actions {
@@ -8889,7 +8891,7 @@ body,
 }
 
 .wx-hdr-presence.online {
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 
 .wx-hdr-presence.low {
@@ -8928,15 +8930,15 @@ body,
 
 .wx-mode-opt.active {
   background: var(--wx-card-bg);
-  color: #07c160;
+  color: var(--dl-accent, #07c160);
   font-weight: 600;
   cursor: default;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .wx-stage-mode-pill.proto {
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-stage-quota-pill.critical {
@@ -9165,14 +9167,14 @@ body,
 }
 
 .wx-desktop .chat-user-avatar {
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
   border-radius: 6px;
 }
 
 .wx-desktop .group-send-btn {
   background: var(--wx-accent);
   border-color: var(--wx-accent);
-  color: #ffffff;
+  color: var(--on-accent, #ffffff);
 }
 
 .wx-desktop .group-send-btn:hover:not(:disabled) {
@@ -9181,9 +9183,9 @@ body,
 
 .wx-desktop .group-workflow-btn.active,
 .wx-desktop .group-target-chip.active {
-  background: rgba(7, 193, 96, 0.14);
-  border-color: rgba(7, 193, 96, 0.45);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  border-color: color-mix(in srgb, var(--dl-accent, #07c160) 45%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-desktop > .inline-modal {
@@ -9282,7 +9284,7 @@ body,
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
   flex-shrink: 0;
 }
 
@@ -9358,7 +9360,7 @@ body,
   --wx-mob-text: #111111;
   --wx-mob-sub: #7f7f7f;
   --wx-mob-muted: #b2b2b2;
-  --wx-mob-accent: #07c160;
+  --wx-mob-accent: var(--dl-accent, #07c160);
   --wx-mob-bubble-user: #95ec69;
   --wx-mob-bubble-user-text: #111111;
   --wx-mob-bubble-ai: #ffffff;
@@ -9441,7 +9443,7 @@ body,
   --wx-mob-text: #e6e6e6;
   --wx-mob-sub: #8e8e93;
   --wx-mob-muted: #636366;
-  --wx-mob-accent: #07c160;
+  --wx-mob-accent: var(--dl-accent, #07c160);
   --wx-mob-bubble-user: #2b7a4b;
   --wx-mob-bubble-user-text: #e9f9ef;
   --wx-mob-bubble-ai: #262626;
@@ -9841,7 +9843,7 @@ body,
 .wx-mobile .btn.primary {
   background: var(--wx-mob-accent);
   border-color: var(--wx-mob-accent);
-  color: #ffffff;
+  color: var(--on-accent, #ffffff);
 }
 
 .wx-mobile > .wx-top-toast {
@@ -9989,8 +9991,8 @@ body,
 }
 
 .wx-pane-toggle-btn.active {
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .wx-pane-toggle-floating {
@@ -10302,8 +10304,8 @@ body.wx-col-resizing * {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
   font-weight: 600;
 }
 
@@ -10364,7 +10366,7 @@ body.wx-col-resizing * {
 }
 
 .dash-kpi-card.ok .dash-kpi-val {
-  color: #07c160;
+  color: var(--dl-accent, #07c160);
 }
 
 .dash-kpi-card.warn .dash-kpi-val {
@@ -10510,8 +10512,8 @@ body.wx-col-resizing * {
 }
 
 .dash-status-pill.ok {
-  background: rgba(7, 193, 96, 0.14);
-  color: #07c160;
+  background: color-mix(in srgb, var(--dl-accent, #07c160) 14%, transparent);
+  color: var(--dl-accent, #07c160);
 }
 
 .dash-status-pill.warn,
@@ -11961,7 +11963,7 @@ body.wx-col-resizing * {
   background: #9ca3af;
 }
 .account-health-dot.tone-ok {
-  background: #07c160;
+  background: var(--dl-accent, #07c160);
 }
 .account-health-dot.tone-warn {
   background: #f59e0b;
@@ -11978,7 +11980,7 @@ body.wx-col-resizing * {
   flex-shrink: 0;
   border-radius: 50%;
   border: 2px solid rgba(148, 163, 184, 0.35);
-  border-top-color: var(--primary, #07c160);
+  border-top-color: var(--primary, var(--dl-accent, #07c160));
   animation: dlam-spin 0.8s linear infinite;
 }
 .account-health-detail-line {
@@ -12182,7 +12184,7 @@ body.wx-col-resizing * {
   flex-shrink: 0;
   font-size: 11px;
   line-height: 1;
-  color: #07c160;
+  color: var(--dl-accent, #07c160);
 }
 
 /* v0.7.2: modal isi variabel templat {{nama}} */
@@ -12551,4 +12553,920 @@ body.wx-col-resizing * {
   background: var(--stage-bg);
   font-family: inherit;
   font-size: 13px;
+}
+
+/* =====================================================================
+   v0.7.16-ID: tata letak iOS responsif di semua skala zoom UI 70-150%,
+   potret + lanskap (foto iPhone Vivi 0.7.15: lanskap Kontak/Saya
+   menyisakan ruang kosong besar, filter terjepit, modal Pengaturan
+   menempel di kiri). Zoom iOS memakai pageZoom WKWebView, jadi lebar
+   CSS efektif = lebar pt / skala: potret 390pt menjadi 557px (70%)
+   sampai 260px (150%), lanskap 844pt menjadi 1206px (70%) sampai
+   563px (150%), tinggi lanskap 390pt menjadi 557px sampai 260px.
+   Breakpoint di bawah memakai lebar/tinggi CSS efektif itu.
+   Semua aturan dibatasi :root[data-platform="ios"] .wx-mobile
+   (shell seluler iOS saja) — Android dan desktop tidak berubah.
+   ===================================================================== */
+
+/* --- Umum iOS: tidak ada anak yang memaksa lebar melebihi layar --- */
+:root[data-platform="ios"] .wx-mobile .modal-card > *,
+:root[data-platform="ios"] .wx-mobile .me-cell-main,
+:root[data-platform="ios"] .wx-mobile .qq-section,
+:root[data-platform="ios"] .wx-mobile .wx-chat-body {
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile input,
+:root[data-platform="ios"] .wx-mobile select,
+:root[data-platform="ios"] .wx-mobile textarea {
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .modal-desc,
+:root[data-platform="ios"] .wx-mobile .modal-hint,
+:root[data-platform="ios"] .wx-mobile .setting-label,
+:root[data-platform="ios"] .wx-mobile .me-cell-label,
+:root[data-platform="ios"] .wx-mobile .me-cell-sub,
+:root[data-platform="ios"] .wx-mobile .kill-switch-banner {
+  overflow-wrap: break-word;
+}
+:root[data-platform="ios"] .wx-mobile .qq-section-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile .qq-head-add-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+:root[data-platform="ios"] .wx-mobile .account-alias-row {
+  flex-wrap: wrap;
+}
+:root[data-platform="ios"] .wx-mobile .account-sub {
+  flex-wrap: wrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* --- Modal iOS: lebar wajar, selalu terpusat, safe-area dihormati ---
+   Overlay lama inset 56px dari atas dan kartu melebar mengikuti isi;
+   di lanskap kartu tampak menempel separuh kiri. Sekarang overlay
+   sepenuh layar dengan bantalan safe-area (notch/home indicator),
+   kartu lebar eksplisit + margin auto (terpusat, dan tetap bisa
+   digulir bila lebih tinggi dari layar lanskap yang pendek).
+   Overlay obrolan langsung layar-penuh tidak ikut aturan ini. */
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) {
+  inset: 0;
+  align-items: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px)
+    calc(env(safe-area-inset-right, 0px) + 12px)
+    calc(env(safe-area-inset-bottom, 0px) + 12px)
+    calc(env(safe-area-inset-left, 0px) + 12px);
+}
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .modal-card {
+  width: min(560px, 100%);
+  max-height: 100%;
+  margin: auto;
+  flex: 0 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .settings-modal-card {
+  width: min(680px, 100%);
+  height: min(640px, 100%);
+  overflow: hidden;
+}
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .account-modal-card,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .group-modal-card,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .sync-modal-card,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .group-knowledge-modal-card,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .proxy-pool-modal,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .ext-agents-card,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .dashboard-modal-card,
+:root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .note-editor-card {
+  width: min(640px, 100%);
+}
+:root[data-platform="ios"] .wx-mobile .settings-tabs {
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .setting-row {
+  flex-wrap: wrap;
+}
+:root[data-platform="ios"] .wx-mobile .setting-row .setting-select {
+  flex: 1 1 160px;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .modal-footer .btn {
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+}
+
+/* --- Bilah filter/pindah cepat: di lebar lanskap dan di potret skala
+   besar semua pill membungkus terlihat penuh (tidak terjepit); di
+   potret normal strip pill tetap satu baris bisa digulir seperti
+   sebelumnya, tombol ringkas selalu utuh di ujung kanan. --- */
+:root[data-platform="ios"] .wx-mobile .dl-compact-toggle {
+  margin-left: auto;
+}
+:root[data-platform="ios"] .wx-mobile .dl-quick-name {
+  max-width: 180px;
+}
+
+/* --- Lebar >= 600px CSS: lanskap 70-125% (675-1206px) ---
+   Daftar satu kolom selebar layar menyisakan ruang kosong besar di
+   kanan tiap baris. Kontak/Pesan/Saya menjadi kolom-kolom seimbang
+   yang mengisi ruang; modal tetap lebar wajar terpusat di atas. */
+@media (min-width: 600px) {
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-search-bar {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-quick-switch,
+  :root[data-platform="ios"] .wx-mobile .dl-account-tools,
+  :root[data-platform="ios"] .wx-mobile .account-label-filter-bar {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  :root[data-platform="ios"] .wx-mobile .kill-switch-banner {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-account-tools {
+    flex-wrap: wrap;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-filter-pills {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  /* Kontak: kategori berdampingan dua kolom seimbang. */
+  :root[data-platform="ios"] .wx-mobile .qq-group-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 10px;
+    padding: 12px 16px 18px;
+  }
+  :root[data-platform="ios"] .wx-mobile .qq-section {
+    border: 1px solid var(--wx-mob-divider);
+    border-radius: 12px;
+  }
+
+  /* Pesan: daftar obrolan dua kolom. */
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-row:nth-child(odd) {
+    border-right: 1px solid var(--wx-mob-divider);
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-row + .wx-mob-chat-row::after {
+    left: 16px;
+  }
+  :root[data-platform="ios"] .wx-mobile .empty-list {
+    grid-column: 1 / -1;
+  }
+
+  /* Saya: profil sepenuh lebar, dua kelompok menu berdampingan
+     (anak: 1 profil, 2 judul, 3 seksi, 4 judul, 5 seksi). */
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px 14px;
+    padding: 12px 16px 24px;
+    max-width: 1080px;
+    margin-inline: auto;
+    width: 100%;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-profile-card {
+    grid-column: 1 / -1;
+    border: 1px solid var(--wx-mob-divider);
+    border-radius: 12px;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-section-title:nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-section:nth-child(3) {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-section-title:nth-child(4) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-section:nth-child(5) {
+    grid-column: 2;
+    grid-row: 3;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-section {
+    border: 1px solid var(--wx-mob-divider);
+    border-radius: 12px;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-scroll-content > .me-section-title {
+    padding-left: 4px;
+  }
+
+  /* Browser: isi terpusat selebar wajar, tidak melebar kosong. */
+  :root[data-platform="ios"] .wx-mobile .mobile-im-scroll > .browser-url-row,
+  :root[data-platform="ios"] .wx-mobile .mobile-im-scroll > .browser-hint,
+  :root[data-platform="ios"] .wx-mobile .mobile-im-scroll > .browser-clear-row,
+  :root[data-platform="ios"] .wx-mobile .mobile-im-scroll > .me-section,
+  :root[data-platform="ios"] .wx-mobile .mobile-im-scroll > .me-section-title {
+    width: min(760px, calc(100% - 32px));
+    margin-inline: auto;
+  }
+  :root[data-platform="ios"] .wx-mobile .mobile-im-scroll > .me-section {
+    border: 1px solid var(--wx-mob-divider);
+    border-radius: 12px;
+  }
+
+  /* Obrolan grup/lanskap: gelembung tidak melebar sepenuh layar. */
+  :root[data-platform="ios"] .wx-mobile .group-msg,
+  :root[data-platform="ios"] .wx-mobile .group-msg.user {
+    max-width: min(680px, 82%);
+  }
+  :root[data-platform="ios"] .wx-mobile .group-composer {
+    padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
+    padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
+  }
+}
+
+/* --- Lebar >= 1024px CSS: lanskap skala kecil 70-80% (1055-1206px) --- */
+@media (min-width: 1024px) {
+  :root[data-platform="ios"] .wx-mobile .qq-group-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-row {
+    border-right: 1px solid var(--wx-mob-divider);
+  }
+  :root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) .settings-modal-card {
+    width: min(720px, 100%);
+  }
+}
+
+/* --- Lebar <= 360px CSS: potret skala besar 125-150% (312/260px) ---
+   Semua baris boleh membungkus; tidak ada teks/tombol terjepit. */
+@media (max-width: 360px) {
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header .mobile-im-title {
+    font-size: 16px;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-search-bar {
+    margin-left: 8px;
+    margin-right: 8px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-quick-switch {
+    gap: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-quick-label {
+    font-size: 11px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-quick-name {
+    max-width: 96px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-account-tools {
+    padding-left: 8px;
+    padding-right: 8px;
+    flex-wrap: wrap;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-filter-pills {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  :root[data-platform="ios"] .wx-mobile .qq-section-head {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  :root[data-platform="ios"] .wx-mobile .account-row {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-cell {
+    padding: 12px;
+    gap: 9px;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-cell-val {
+    max-width: 32%;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-row {
+    padding-left: 12px;
+    padding-right: 12px;
+    gap: 10px;
+  }
+  :root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) {
+    padding: calc(env(safe-area-inset-top, 0px) + 8px)
+      calc(env(safe-area-inset-right, 0px) + 8px)
+      calc(env(safe-area-inset-bottom, 0px) + 8px)
+      calc(env(safe-area-inset-left, 0px) + 8px);
+  }
+  :root[data-platform="ios"] .wx-mobile .modal-card {
+    padding: 14px 12px;
+  }
+  :root[data-platform="ios"] .wx-mobile .modal-footer .btn {
+    flex: 1 1 110px;
+    min-height: 42px;
+  }
+  :root[data-platform="ios"] .wx-mobile .settings-tab-btn {
+    flex: 0 0 auto;
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+  :root[data-platform="ios"] .wx-mobile .notify-sound-controls,
+  :root[data-platform="ios"] .wx-mobile .notify-sound-presets {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+  :root[data-platform="ios"] .wx-mobile .notify-volume-slider {
+    flex: 1 1 auto;
+    max-width: none;
+    min-width: 0;
+  }
+  :root[data-platform="ios"] .wx-mobile .proxy-input-row {
+    flex-wrap: wrap;
+  }
+  :root[data-platform="ios"] .wx-mobile .proxy-input-row .modal-input {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+  :root[data-platform="ios"] .wx-mobile .mobile-nav-item {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  :root[data-platform="ios"] .wx-mobile .mobile-nav-label {
+    font-size: 10px;
+  }
+}
+
+/* --- Tinggi <= 500px CSS: lanskap semua skala (260-433px, 70% 557px
+   tetap longgar) — kepala/nav/modal dipadatkan, isi tetap terjangkau,
+   nav bawah di atas home indicator. --- */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header {
+    height: 40px;
+    min-height: 40px;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-search-bar {
+    height: 32px;
+    margin-bottom: 6px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-quick-switch {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  :root[data-platform="ios"] .wx-mobile .dl-account-tools {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+  :root[data-platform="ios"] .wx-mobile .mobile-bottom-nav {
+    padding-top: 2px;
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 4px);
+  }
+  :root[data-platform="ios"] .wx-mobile .mobile-nav-icon {
+    height: 20px;
+  }
+  :root[data-platform="ios"] .wx-mobile > .inline-modal:not(.direct-fullscreen-overlay) {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  }
+  :root[data-platform="ios"] .wx-mobile .me-profile-card {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  :root[data-platform="ios"] .wx-mobile .me-profile-logo {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* =====================================================================
+   v0.7.17-ID: bilah atas iOS tidak overflow/terjepit di semua skala
+   zoom UI 70-150%, potret + lanskap. Pasangan frontend dari perbaikan
+   bilah native AccountWebViewController (Ganti Akun sebenarnya sudah
+   ada sejak v0.6.2/v0.6.4, hanya terjepit). Lebar CSS efektif sama
+   seperti v0.7.16: potret 557px (70%) sampai 260px (150%), lanskap
+   1206px sampai 563px. Semua aturan dibatasi
+   :root[data-platform="ios"] .wx-mobile — Android/desktop tidak berubah.
+   Prinsip: identitas/judul yang menyusut (min-width:0 + ellipsis),
+   tombol operasi membungkus rapi (bukan geser keluar layar), target
+   sentuh >= 40px, bantalan safe-area kiri/kanan (notch lanskap).
+   ===================================================================== */
+
+/* --- Header daftar/Browser (.wx-mob-header): judul ellipsis, tombol +
+   utuh 40px, safe-area kiri/kanan --- */
+:root[data-platform="ios"] .wx-mobile .wx-mob-header {
+  box-sizing: border-box;
+  gap: 8px;
+  height: auto;
+  min-height: 46px;
+  padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-header .mobile-im-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-header .mobile-im-header-actions {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-header .mobile-plus-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  flex: 0 0 auto;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-header .mobile-quick-menu {
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  max-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px);
+  box-sizing: border-box;
+}
+
+/* --- Header obrolan ringan + grup: safe-area kiri/kanan, tidak ada
+   anak yang memaksa lebar melebihi layar --- */
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-header,
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-header {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding-left: calc(env(safe-area-inset-left, 0px) + 10px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 10px);
+}
+
+/* Identitas obrolan ringan: nama yang menyusut ellipsis, lencana mode
+   membungkus ke baris berikut di lebar sempit alih-alih terjepit. */
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .cue-direct-title-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .cue-direct-title-row {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .cue-direct-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .wx-mode-seg,
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .wx-stage-mode-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .wx-mode-opt {
+  min-height: 40px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .cue-direct-sub {
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident .wx-stage-quota-pill {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-header .mobile-chat-back-btn,
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-header .mobile-chat-back-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  flex: 0 0 auto;
+}
+
+/* Operasi obrolan ringan (⇄ Ganti Akun, cari, Topik, Obrolan baru, …):
+   membungkus rapi terlihat penuh, bukan nowrap geser keluar layar.
+   Popover Ganti Akun menempel kiri tombolnya (tombol pertama di baris)
+   agar tidak keluar layar kiri; lebar popover dibatasi viewport. */
+:root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  overflow: visible;
+  justify-content: flex-start;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops .wx-hdr-btn,
+:root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops .btn,
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-right .wx-hdr-btn {
+  min-width: 40px;
+  min-height: 40px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops .dl-chat-switch-popover {
+  left: 0;
+  right: auto;
+  max-width: min(320px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px));
+  box-sizing: border-box;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops .direct-topics-popover {
+  max-width: min(280px, calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px));
+  box-sizing: border-box;
+}
+
+/* Header grup: judul ellipsis, hitungan + tombol kanan utuh 40px;
+   operasi di laci alat membungkus dengan target sentuh 40px. */
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-top-row {
+  min-width: 0;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-left {
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-right {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-ops .btn {
+  min-height: 40px;
+  height: auto;
+  max-width: 100%;
+  padding: 8px 10px;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+}
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-tools-drawer {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* --- Lebar >= 600px CSS: lanskap skala 70-125% — header obrolan
+   ringan satu baris (identitas kiri menyusut, operasi kanan
+   membungkus bila perlu), header daftar bantalan lebih lega --- */
+@media (min-width: 600px) {
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header {
+    padding-left: calc(env(safe-area-inset-left, 0px) + 20px);
+    padding-right: calc(env(safe-area-inset-right, 0px) + 20px);
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-header {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-direct-ident {
+    flex: 1 1 0%;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops {
+    justify-content: flex-end;
+  }
+}
+
+/* --- Lebar <= 360px CSS: potret skala besar 125-150% (312/260px) ---
+   bantalan dipadatkan, celah operasi mengecil, semua tetap utuh --- */
+@media (max-width: 360px) {
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header {
+    padding-left: calc(env(safe-area-inset-left, 0px) + 12px);
+    padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-chat-header,
+  :root[data-platform="ios"] .wx-mobile .wx-mob-group-header {
+    padding-left: calc(env(safe-area-inset-left, 0px) + 8px);
+    padding-right: calc(env(safe-area-inset-right, 0px) + 8px);
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops {
+    gap: 4px;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops .wx-hdr-btn,
+  :root[data-platform="ios"] .wx-mobile .wx-mob-hdr-ops .btn {
+    padding: 0 9px;
+  }
+  :root[data-platform="ios"] .wx-mobile .wx-mob-group-right {
+    gap: 2px;
+  }
+}
+
+/* --- Tinggi <= 500px CSS: lanskap pendek — header daftar tetap
+   menampung tombol 40px tanpa memakan tinggi isi --- */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root[data-platform="ios"] .wx-mobile .wx-mob-header {
+    min-height: 44px;
+  }
+}
+
+/* v0.7.17: gelembung error/status grup + obrolan ringan tidak pecah per
+   suku kata (bukti iPhone lanskap: teks error terjepit sempit di samping
+   tombol Coba lagi/Sinkronkan balasan/Lihat). Akar: kotak error flex
+   sebaris dengan deret tombol flex-shrink:0 merebut lebar, span teks
+   menyusut sampai selebar suku kata. Perbaikan umum (mekanismenya sama
+   di Android/iOS/desktop sempit): teks boleh menyusut wajar tapi kata
+   tidak dipecah, tombol membungkus; di seluler kotak error bertumpuk
+   (teks utuh di atas, tombol di bawah) dan gelembung error/status
+   punya lebar minimum wajar. */
+.group-auth-card,
+.group-error-box {
+  flex-wrap: wrap;
+}
+.group-auth-card > span,
+.group-error-box > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.group-error-ops {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.group-error-ops .mini-btn {
+  white-space: normal;
+  text-align: center;
+}
+.direct-error-inline-actions {
+  flex-wrap: wrap;
+}
+.wx-mobile .group-auth-card,
+.wx-mobile .group-error-box,
+.mobile-shell .group-auth-card,
+.mobile-shell .group-error-box {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.wx-mobile .group-auth-card > span,
+.wx-mobile .group-error-box > span,
+.mobile-shell .group-auth-card > span,
+.mobile-shell .group-error-box > span {
+  flex: none;
+}
+.wx-mobile .group-error-ops,
+.mobile-shell .group-error-ops {
+  justify-content: flex-start;
+}
+.wx-mobile .group-bubble.assistant.has-error,
+.wx-mobile .group-bubble.assistant.needs-auth,
+.mobile-shell .group-bubble.assistant.has-error,
+.mobile-shell .group-bubble.assistant.needs-auth {
+  min-width: min(300px, calc(100vw - 92px));
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* v0.7.18-ID: kolom ketik Android rapi saat standby (grup + obrolan
+   ringan). Akar masalah: tinggi standby 38px (border-box) lebih kecil dari
+   isi satu barisnya (font 16px x line-height 1.45 + padding 16px + border
+   2px = ±41px), jadi placeholder panjang membungkus dua baris dan baris
+   kedua tertutup tepi bawah kolom. Sekarang tinggi standby memuat satu
+   baris utuh, placeholder dipersingkat + satu baris (ellipsis bila nama
+   penerima sangat panjang), dan kolom tumbuh mengikuti isi (auto-grow di
+   main.ts, khusus Android) sampai max-height lalu menggulir di dalam.
+   Khusus Android — iOS/desktop tidak berubah. */
+:root[data-platform="android"] .mobile-shell .group-input-row {
+  gap: 6px;
+}
+:root[data-platform="android"] .mobile-shell .group-chat-input {
+  min-height: 42px;
+  padding: 9px 12px;
+  line-height: 1.35;
+}
+:root[data-platform="android"] .mobile-shell .group-chat-input::placeholder {
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-platform="android"] .mobile-shell .direct-attach-btn {
+  width: 38px;
+  height: 38px;
+}
+:root[data-platform="android"] .mobile-shell .group-send-btn {
+  height: 38px;
+  padding: 0 14px;
+}
+/* Layar sempit / skala zoom besar (HP 360dp, atau 412dp pada zoom
+   >=110%): lebar CSS efektif menyempit sampai kolom sebaris tombol tidak
+   lagi muat placeholder utuh, jadi kolom ketik mengambil satu baris penuh
+   di atas deret tombol (+/⚡/catatan kiri, Kirim kanan) — tetap rapi,
+   placeholder utuh satu baris. */
+@media (max-width: 380px) {
+  :root[data-platform="android"] .mobile-shell .group-input-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  :root[data-platform="android"] .mobile-shell .group-chat-input {
+    order: -1;
+    flex: 1 1 100%;
+    padding: 9px 10px;
+  }
+  :root[data-platform="android"] .mobile-shell .group-chat-input::placeholder {
+    font-size: 12.5px;
+  }
+  :root[data-platform="android"] .mobile-shell .direct-attach-btn {
+    width: 34px;
+    height: 34px;
+  }
+  :root[data-platform="android"] .mobile-shell .group-send-btn {
+    height: 34px;
+    margin-left: auto;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+}
+
+/* === v0.7.19: warna aksen sendiri + profil tampilan Agent === */
+.me-accent-cell {
+  align-items: flex-start;
+  cursor: default;
+}
+.me-accent-cell:active {
+  background: transparent;
+}
+.me-accent-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid var(--border-strong);
+}
+.me-accent-cell .me-cell-main {
+  min-width: 0;
+  flex: 1;
+}
+.accent-picker {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.accent-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.accent-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--stage-bg);
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  max-width: 100%;
+}
+.accent-swatch.selected {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  font-weight: 700;
+}
+.accent-swatch:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.accent-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+.accent-swatch-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.accent-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.accent-custom-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-main);
+  cursor: pointer;
+  min-width: 0;
+}
+.accent-custom-input {
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.accent-current-hex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-sub);
+}
+.profile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.profile-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.profile-preview-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 22px;
+  font-weight: 700;
+  overflow: hidden;
+}
+.profile-preview-avatar.has-photo {
+  background: transparent;
+}
+.profile-preview-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.profile-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.profile-preview-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-preview-sub {
+  font-size: 11.5px;
+  color: var(--text-sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-preview-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
 }

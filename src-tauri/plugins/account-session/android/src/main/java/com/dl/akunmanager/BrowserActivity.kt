@@ -23,6 +23,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.appcompat.app.AppCompatActivity
 
 // v0.6.7-ID: browser ringan yang tetap di dalam aplikasi — WebView milik
@@ -73,11 +76,11 @@ class BrowserActivity : AppCompatActivity() {
   // v0.6.7-ID-fix1: tombol bilah atas memakai TextView, bukan Button — Button
   // bawaan punya lebar minimum dan latar abu-abu sehingga bilah terlihat
   // berantakan dan bilah alamat jadi sempit. TextView mengukur selebar isi.
-  private fun navButton(label: String): TextView {
+  private fun navButton(label: String, palette: AppThemeBars.Palette): TextView {
     return TextView(this).apply {
       text = label
       textSize = 22f
-      setTextColor(android.graphics.Color.BLACK)
+      setTextColor(palette.text)
       setPadding(dp(10), dp(2), dp(10), dp(2))
       gravity = Gravity.CENTER
       isClickable = true
@@ -87,7 +90,15 @@ class BrowserActivity : AppCompatActivity() {
 
   @SuppressLint("SetJavaScriptEnabled")
   override fun onCreate(savedInstanceState: Bundle?) {
+    // v0.7.18-ID: edge-to-edge eksplisit + inset sistem dihormati (di bawah),
+    // latar bilah/ikon status bar mengikuti tema aplikasi (gelap/terang),
+    // supaya ada pembatas jelas antara status bar sistem dan bilah alamat
+    // dan footer halaman tidak tertutup navigasi sistem.
+    enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    val dark = AppThemeBars.isDark(this)
+    val palette = AppThemeBars.palette(dark)
+    AppThemeBars.applyToWindow(this, dark)
 
     // v0.7.15: browser ringan memakai jaringan sistem tanpa jalur
     // Proxy/WireGuard — selama kill switch aktif tidak boleh dibuka,
@@ -97,20 +108,23 @@ class BrowserActivity : AppCompatActivity() {
       return
     }
 
-    backButton = navButton("‹").apply { setOnClickListener { if (webView.canGoBack()) webView.goBack() } }
-    forwardButton = navButton("›").apply { setOnClickListener { if (webView.canGoForward()) webView.goForward() } }
-    val reloadButton = navButton("↻").apply { setOnClickListener { webView.reload() } }
-    val closeButton = navButton("✕").apply { setOnClickListener { finish() } }
+    backButton = navButton("‹", palette).apply { setOnClickListener { if (webView.canGoBack()) webView.goBack() } }
+    forwardButton = navButton("›", palette).apply { setOnClickListener { if (webView.canGoForward()) webView.goForward() } }
+    val reloadButton = navButton("↻", palette).apply { setOnClickListener { webView.reload() } }
+    val closeButton = navButton("✕", palette).apply { setOnClickListener { finish() } }
     urlBar = EditText(this).apply {
       setSingleLine()
       imeOptions = EditorInfo.IME_ACTION_GO
       inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
       hint = "Alamat web"
+      setTextColor(palette.text)
+      setHintTextColor(palette.hint)
       textSize = 14f
       // v0.6.7-ID-fix1: bilah alamat berbentuk kapsul abu-abu muda (seperti
       // browser biasa), bukan garis bawah default yang sempit dan terpotong.
       background = android.graphics.drawable.GradientDrawable().apply {
-        setColor(0xFFF1F1F1.toInt())
+        setColor(palette.capsuleBg)
+        setStroke(dp(1), palette.divider)
         cornerRadius = dp(18).toFloat()
       }
       setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -130,21 +144,17 @@ class BrowserActivity : AppCompatActivity() {
       }
     }
 
-    // v0.6.7-ID-fix3: bilah atas menempel/menutupi status bar sistem HP — beri
-    // jarak atas setinggi status bar supaya bilah alat duduk tepat di
-    // bawahnya, tidak lagi bertumpuk dengan jam dan ikon sistem.
-    val statusBarHeight = run {
-      val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-      if (id > 0) resources.getDimensionPixelSize(id) else dp(24)
-    }
+    // v0.7.18-ID: jarak atas bilah alat = inset status bar/cutout yang
+    // sebenarnya (listener inset di bawah), bukan lagi tebakan dimen
+    // status_bar_height yang bisa kurang dari inset asli sehingga bilah
+    // alamat menyatu dengan jam/ikon sistem. Latar bilah mengikuti tema
+    // aplikasi dan berbeda dari latar halaman + ada garis pemisah di
+    // bawahnya, jadi pembatasnya jelas di tema hitam maupun putih.
     val toolbar = LinearLayout(this).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      // v0.6.7-ID-fix4: bilah atas diberi latar abu-abu muda supaya ada batas
-      // yang jelas dengan status bar sistem (keduanya sebelumnya sama-sama
-      // putih sehingga terlihat menyatu).
-      setBackgroundColor(0xFFF5F5F5.toInt())
-      setPadding(dp(4), statusBarHeight + dp(4), dp(4), dp(4))
+      setBackgroundColor(palette.barBg)
+      setPadding(dp(4), dp(4), dp(4), dp(4))
       addView(backButton)
       addView(forwardButton)
       addView(reloadButton)
@@ -224,11 +234,14 @@ class BrowserActivity : AppCompatActivity() {
 
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
+      // Latar root = latar bilah: strip inset atas/bawah (di belakang status
+      // bar + navigasi sistem) sewarna bilah, bukan putih halaman.
+      setBackgroundColor(palette.barBg)
       addView(toolbar)
       // v0.6.7-ID-fix1: garis pemisah tipis di bawah bilah atas.
       addView(
         android.view.View(this@BrowserActivity).apply {
-          setBackgroundColor(0xFFE0E0E0.toInt())
+          setBackgroundColor(palette.divider)
           layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(1),
@@ -246,6 +259,19 @@ class BrowserActivity : AppCompatActivity() {
       )
     }
     setContentView(root)
+    // v0.7.18-ID: hormati inset sistem — bilah alamat mulai di bawah status
+    // bar/cutout, isi WebView berhenti di atas navigasi sistem (footer tidak
+    // tertutup) dan naik di atas keyboard saat mengetik alamat.
+    ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+      val sysBars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      toolbar.setPadding(dp(4), sysBars.top + dp(4), dp(4), dp(4))
+      root.setPadding(sysBars.left, 0, sysBars.right, maxOf(sysBars.bottom, ime.bottom))
+      WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.requestApplyInsets(root)
 
     onBackPressedDispatcher.addCallback(
       this,

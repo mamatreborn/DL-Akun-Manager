@@ -269,6 +269,9 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setStatusBarAppearance(invoke: Invoke) {
         val args = invoke.parseArgs(StatusBarAppearanceArgs::class.java)
+        // v0.7.18-ID: cerminkan tema efektif supaya BrowserActivity +
+        // AccountWebActivity memakai bilah/ikon status bar setema aplikasi.
+        AppThemeBars.saveEffectiveDark(activity, args.dark)
         activity.runOnUiThread {
             try {
                 val window = activity.window

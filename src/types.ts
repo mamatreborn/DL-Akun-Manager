@@ -288,6 +288,12 @@ export interface AccountRecord {
   activeCueAgentUid?: string | null;
   label?: string | null;
   labelColor?: string | null;
+  // v0.7.19: profil tampilan per Agent (opsional; data/backup lama
+  // tanpa field ini tetap terbaca). Hanya tampilan lokal, tidak
+  // mengubah email/login. Ikut backup .dlam.
+  displayName?: string | null;
+  profileColor?: string | null;
+  profileAvatar?: string | null;
 }
 
 export interface ConflictItem {
@@ -339,6 +345,10 @@ export interface ExternalAgentRecord {
   args: string[];
   workdir: string | null;
   createdAtMs: number;
+  // v0.7.19: profil tampilan agent API/CLI (sama seperti akun).
+  displayName?: string | null;
+  profileColor?: string | null;
+  profileAvatar?: string | null;
 }
 
 export interface SiteAdapterConfig {

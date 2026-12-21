@@ -32,6 +32,18 @@ import {
   type ConnectionMode,
 } from "./connectionMode";
 import {
+  ACCENT_PRESETS,
+  DEFAULT_ACCENT_HEX,
+  PROFILE_AVATAR_MAX_PX,
+  PROFILE_COLOR_PRESETS,
+  accentVars,
+  contrastTextOn,
+  normalizeHexColor,
+  normalizeProfileAvatar,
+  profileInitial,
+  resolveDisplayName,
+} from "./profileTheme";
+import {
   checkWireguardImportFileSize,
   decodeWireguardImportBytes,
 } from "./wireguardImport";
@@ -139,6 +151,11 @@ type AccountDraft = {
   networkAdvancedOpen?: boolean;
   labelDraft?: string;
   labelColorDraft?: string;
+  // v0.7.19: draft profil tampilan (nama custom, warna, foto data URL).
+  displayNameDraft?: string;
+  profileColorDraft?: string;
+  profileAvatarDraft?: string;
+  profileAvatarError?: string;
 };
 
 const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
@@ -510,7 +527,7 @@ async function checkOneAccountHealth(acc: AccountRecord): Promise<void> {
       showInlineNotice(
         t(
           "🛡️ Wajib VPN/Proxy aktif — cek kesehatan/IP akun \"{0}\" ditolak: {1}.",
-          localizeAccountAlias(acc.alias),
+          accountDisplayName(acc),
           t(reason)
         )
       );
@@ -728,6 +745,10 @@ type ModalMode =
       commandDraft: string;
       argsDraft: string;
       workdirDraft: string;
+      displayNameDraft?: string;
+      profileColorDraft?: string;
+      profileAvatarDraft?: string;
+      profileAvatarError?: string;
       error?: string;
       saving?: boolean;
     }
@@ -2426,6 +2447,7 @@ function effectiveTheme(): "light" | "dark" {
 function applyTheme(): void {
   const effective = effectiveTheme();
   document.documentElement.dataset.theme = effective;
+  applyAccentColor();
   void invoke("set_app_theme", {
     mode: themeMode,
     effectiveDark: effective === "dark",
@@ -2453,6 +2475,82 @@ function cycleThemeMode(): void {
   }
   applyTheme();
   rerenderPreservingScroll();
+}
+
+// v0.7.19-ID: tema aksen warna sendiri. Tersimpan per perangkat di
+// localStorage (pola tema gelap/terang di atas); kosong = bawaan
+// (hijau #07c160 di permukaan wx, biru --primary generik). Warna
+// pilihan diarahkan ke variabel CSS yang sudah ada (--primary,
+// --wx-accent, --wx-mob-accent lewat --dl-accent di styles.css),
+// bukan hardcode ulang. Teks di atas aksen dipilih dari luminansi
+// WCAG (contrastTextOn) supaya tetap terbaca di semua warna bebas.
+const ACCENT_STORAGE_KEY = "dl.akunmanager_accent_color";
+let accentColor: string | null = loadSavedAccentColor();
+
+function loadSavedAccentColor(): string | null {
+  try {
+    return normalizeHexColor(localStorage.getItem(ACCENT_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function applyAccentColor(): void {
+  const rootEl = document.documentElement;
+  if (!accentColor) {
+    rootEl.style.removeProperty("--dl-accent");
+    rootEl.style.removeProperty("--dl-accent-hover");
+    rootEl.style.removeProperty("--dl-accent-soft");
+    rootEl.style.removeProperty("--on-accent");
+    return;
+  }
+  const vars = accentVars(accentColor, effectiveTheme() === "dark");
+  rootEl.style.setProperty("--dl-accent", vars.accent);
+  rootEl.style.setProperty("--dl-accent-hover", vars.accentHover);
+  rootEl.style.setProperty("--dl-accent-soft", vars.accentSoft);
+  rootEl.style.setProperty("--on-accent", vars.onAccent);
+}
+
+function setAccentColor(hex: string | null): void {
+  accentColor = normalizeHexColor(hex);
+  try {
+    if (accentColor) localStorage.setItem(ACCENT_STORAGE_KEY, accentColor);
+    else localStorage.removeItem(ACCENT_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  applyAccentColor();
+  rerenderPreservingScroll();
+}
+
+/** Warna aksen yang sedang tampil (bawaan hijau bila belum dipilih). */
+function currentAccentHex(): string {
+  return accentColor ?? DEFAULT_ACCENT_HEX;
+}
+
+// v0.7.19-ID: profil tampilan per Agent. Nama custom menggantikan
+// nama akun di tampilan; kosong = nama/email asli (alias). Ini hanya
+// tampilan lokal di aplikasi ini, tidak mengubah email/login.
+function accountDisplayName(
+  acc: Pick<AccountRecord, "alias" | "displayName"> | null | undefined
+): string {
+  if (!acc) return "";
+  return resolveDisplayName(acc.displayName, accountDisplayName(acc));
+}
+
+function externalDisplayName(
+  ext: Pick<ExternalAgentRecord, "name" | "displayName"> | null | undefined
+): string {
+  if (!ext) return "";
+  return resolveDisplayName(ext.displayName, ext.name);
+}
+
+/** Style inisial/avatar berwarna profil (kosong = warna bawaan). */
+function profileAvatarStyleAttr(color: string | null | undefined): string {
+  const clean = normalizeHexColor(color);
+  return clean
+    ? ` style="background:${clean};color:${contrastTextOn(clean)}"`
+    : "";
 }
 
 applyTheme();
@@ -2803,6 +2901,17 @@ function clampUiZoomPercent(v?: number | null): number {
   return Math.max(UI_ZOOM_MIN, Math.min(UI_ZOOM_MAX, Math.round(raw)));
 }
 
+// v0.7.18-ID: kolom ketik Android tumbuh mengikuti isi (grup + obrolan
+// ringan) sampai max-height CSS, lalu menggulir di dalam kolom. Saat
+// standby tingginya tepat satu baris (min-height CSS), placeholder utuh.
+function autoGrowComposerTextarea(el: HTMLTextAreaElement | null): void {
+  if (!el || document.documentElement.dataset.platform !== "android") return;
+  el.style.height = "auto";
+  const needed = el.scrollHeight + 2; // + border atas/bawah (border-box)
+  el.style.height = `${needed}px`;
+  el.style.overflowY = needed > 112 ? "auto" : "hidden";
+}
+
 function syncAndroidDocumentZoom(zoomPercent: number): void {
   if (snapshot?.platform !== "android") return;
   const clamped = clampUiZoomPercent(zoomPercent);
@@ -3055,6 +3164,141 @@ function renderLabelChipHtml(label: string, colorId: string | null | undefined):
 function renderAccountLabelChipHtml(acc: AccountRecord): string {
   return renderLabelChipHtml(acc.label ?? "", acc.labelColor);
 }
+// v0.7.19-ID: pemilih warna aksen aplikasi (Saya -> Warna aksen, dan
+// Pengaturan -> Umum). Preset + warna bebas; pilihan langsung berlaku
+// dan tersimpan per perangkat. Tombol bawaan mengembalikan hijau.
+function renderAccentPickerHtml(): string {
+  const current = currentAccentHex();
+  const swatches = ACCENT_PRESETS.map((preset) => {
+    const selected = current === preset.hex;
+    return `<button class="accent-swatch ${selected ? "selected" : ""}" data-accent-preset="${preset.hex}" type="button" title="${escapeHtml(t(preset.name))}" aria-label="${escapeHtml(t("Warna aksen {0}", t(preset.name)))}" aria-pressed="${selected ? "true" : "false"}"><span class="accent-swatch-dot" style="background:${preset.hex};color:${contrastTextOn(preset.hex)}">${selected ? "✓" : ""}</span><span class="accent-swatch-name">${escapeHtml(t(preset.name))}</span></button>`;
+  }).join("");
+  return `
+    <div class="accent-picker">
+      <div class="accent-swatches" role="group" aria-label="${tHtml("Warna aksen aplikasi")}">${swatches}</div>
+      <div class="accent-picker-row">
+        <label class="accent-custom-label">
+          <input class="accent-custom-input" data-accent-custom-input type="color" value="${current}" aria-label="${tHtml("Warna aksen bebas")}" />
+          <span>${tHtml("Warna bebas")}</span>
+          <span class="accent-current-hex">${escapeHtml(current.toUpperCase())}</span>
+        </label>
+        <button class="btn mini-test-btn" data-accent-reset type="button" ${accentColor ? "" : "disabled"}>${tHtml("Kembali ke bawaan (hijau)")}</button>
+      </div>
+      <div class="modal-hint">${tHtml("Mengubah warna utama aplikasi: tombol Kirim, chip aktif, ikon tab Saya, tautan, dan indikator aktif — tema gelap maupun terang. Tersimpan di perangkat ini saja.")}</div>
+    </div>`;
+}
+
+// v0.7.19-ID: bagian "Profil tampilan" di Edit akun / Ubah agen API-CLI.
+// Pratinjau + nama tampilan + foto + warna profil. target membedakan
+// draft modal akun vs modal agen eksternal pada handler bersama.
+function renderProfileSectionHtml(opts: {
+  target: "account" | "ext";
+  fallbackName: string;
+  displayNameDraft: string;
+  profileColorDraft: string;
+  profileAvatarDraft: string;
+  error?: string;
+  saving: boolean;
+}): string {
+  const prefix = opts.target === "account" ? "modal-profile" : "ext-profile";
+  const previewName = resolveDisplayName(opts.displayNameDraft, opts.fallbackName);
+  const photo = normalizeProfileAvatar(opts.profileAvatarDraft);
+  const color = normalizeHexColor(opts.profileColorDraft);
+  const previewAvatar = photo
+    ? `<span class="profile-preview-avatar has-photo"><img src="${escapeHtml(photo)}" alt="" draggable="false" /></span>`
+    : `<span class="profile-preview-avatar"${profileAvatarStyleAttr(color)}>${escapeHtml(profileInitial(previewName))}</span>`;
+  const swatches = PROFILE_COLOR_PRESETS.map((preset) => {
+    const selected = color === preset.hex;
+    return `<button class="accent-swatch ${selected ? "selected" : ""}" data-profile-color="${preset.hex}" data-profile-target="${opts.target}" type="button" title="${escapeHtml(t(preset.name))}" aria-pressed="${selected ? "true" : "false"}" ${opts.saving ? "disabled" : ""}><span class="accent-swatch-dot" style="background:${preset.hex};color:${contrastTextOn(preset.hex)}">${selected ? "✓" : ""}</span><span class="accent-swatch-name">${escapeHtml(t(preset.name.replace(" (bawaan)", "")))}</span></button>`;
+  }).join("");
+  return `
+    <div class="profile-section">
+      <label class="modal-desc" for="${prefix}-name-input">${tHtml("👤 Profil tampilan (opsional)")}</label>
+      <div class="profile-preview-row">
+        ${previewAvatar}
+        <span class="profile-preview-meta">
+          <span class="profile-preview-name">${escapeHtml(previewName)}</span>
+          <span class="profile-preview-sub">${escapeHtml(opts.fallbackName)}</span>
+        </span>
+        <span class="profile-preview-actions">
+          <input id="${prefix}-file-input" type="file" accept="image/*" hidden ${opts.saving ? "disabled" : ""} />
+          <button class="btn mini-test-btn" data-profile-pick-photo="${opts.target}" type="button" ${opts.saving ? "disabled" : ""}>${tHtml("📷 Pilih foto")}</button>
+          ${photo ? `<button class="btn danger-outline mini-test-btn" data-profile-remove-photo="${opts.target}" type="button" ${opts.saving ? "disabled" : ""}>${tHtml("Hapus foto")}</button>` : ""}
+        </span>
+      </div>
+      <input id="${prefix}-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("Nama tampilan custom — kosongkan untuk nama/email asli")}" aria-label="${tHtml("Nama tampilan custom")}" value="${escapeHtml(opts.displayNameDraft)}" autocomplete="off" ${opts.saving ? "disabled" : ""} />
+      <div class="accent-swatches" role="group" aria-label="${tHtml("Warna profil")}">${swatches}</div>
+      <div class="accent-picker-row">
+        <label class="accent-custom-label">
+          <input class="accent-custom-input" data-profile-custom-color="${opts.target}" type="color" value="${color ?? DEFAULT_ACCENT_HEX}" aria-label="${tHtml("Warna profil bebas")}" ${opts.saving ? "disabled" : ""} />
+          <span>${tHtml("Warna bebas")}</span>
+          ${color ? `<span class="accent-current-hex">${escapeHtml(color.toUpperCase())}</span>` : ""}
+        </label>
+        ${color ? `<button class="btn mini-test-btn" data-profile-clear-color="${opts.target}" type="button" ${opts.saving ? "disabled" : ""}>${tHtml("Tanpa warna profil")}</button>` : ""}
+      </div>
+      ${opts.error ? `<div class="update-error-box" role="alert">${escapeHtml(opts.error)}</div>` : ""}
+      <div class="modal-hint">${tHtml("Profil tampilan saja — tidak mengubah email/login. Nama, foto, dan warna tampil di Kontak, Pesan, Pindah Cepat/Ganti Akun, grup, dan Detail, dan ikut backup .dlam. Foto dipotong persegi dan diperkecil maks {0}px, disimpan lokal di aplikasi ini. Hapus foto untuk kembali ke inisial berwarna.", PROFILE_AVATAR_MAX_PX)}</div>
+    </div>`;
+}
+
+/**
+ * Baca file gambar pilihan pengguna, potong persegi di tengah,
+ * perkecil maks PROFILE_AVATAR_MAX_PX, kompres JPEG sampai data URL
+ * di bawah batas simpan. Semua lokal, tidak diunggah ke mana pun.
+ */
+async function processProfileAvatarFile(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error(t("File itu bukan gambar. Pilih file foto (JPG/PNG/WebP)."));
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    throw new Error(t("Foto terlalu besar (maks 20 MB). Pilih foto lain."));
+  }
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  let width = 0;
+  let height = 0;
+  let source: CanvasImageSource;
+  if (bitmap) {
+    width = bitmap.width;
+    height = bitmap.height;
+    source = bitmap;
+  } else {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error(t("Foto tidak bisa dibaca. Coba foto lain.")));
+        el.src = url;
+      });
+      width = img.naturalWidth;
+      height = img.naturalHeight;
+      source = img;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  if (!width || !height) {
+    throw new Error(t("Foto tidak bisa dibaca. Coba foto lain."));
+  }
+  const side = Math.min(width, height);
+  const sx = Math.floor((width - side) / 2);
+  const sy = Math.floor((height - side) / 2);
+  for (const target of [PROFILE_AVATAR_MAX_PX, 192, 128]) {
+    const size = Math.min(target, side);
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) break;
+    ctx.drawImage(source, sx, sy, side, side, 0, 0, size, size);
+    for (const quality of [0.85, 0.7, 0.55]) {
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (normalizeProfileAvatar(dataUrl)) return dataUrl;
+    }
+  }
+  throw new Error(t("Foto gagal diperkecil. Coba foto lain."));
+}
+
 // v0.7.7: chip Mode koneksi di kartu Kontak saja (bukan Pesan/pemilih
 // grup), menyatu menggantikan chip WireGuard 0.7.4 — satu chip, tidak
 // dobel. Mode Langsung tanpa chip agar kartu bersih. Ketuk chip membuka
@@ -3215,12 +3459,12 @@ function renderDlQuickSwitchHtml(state: ManagerSnapshot): string {
             const avatarHtml = avatarUrl
               ? `<img src="${escapeHtml(avatarUrl)}" alt="" draggable="false" />`
               : escapeHtml(computeAvatarText(acc));
-            const title = [localizeAccountAlias(acc.alias), presence.label, presence.resetText]
+            const title = [accountDisplayName(acc), presence.label, presence.resetText]
               .filter(Boolean)
               .join(" · ");
             return `<div class="dl-quick-chip ${active ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" title="${escapeHtml(title)}" role="button" tabindex="0">
-              <span class="dl-quick-avatar">${avatarHtml}</span>
-              <span class="dl-quick-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              <span class="dl-quick-avatar"${avatarUrl ? "" : profileAvatarStyleAttr(acc.profileColor)}>${avatarHtml}</span>
+              <span class="dl-quick-name">${escapeHtml(accountDisplayName(acc))}</span>
               <span class="dl-quick-dot ${dotClass}"></span>
             </div>`;
           })
@@ -3410,7 +3654,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.15";
+const DL_APP_VERSION = "0.7.19";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -3768,7 +4012,7 @@ function showQuotaHoverPopover(stripEl: HTMLElement, fromRerender = false): void
   const nextHtml = `
     <div class="wx-quota-popover-head">
       <div class="wx-quota-popover-title-wrap">
-        <span class="wx-quota-popover-title">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+        <span class="wx-quota-popover-title">${escapeHtml(accountDisplayName(acc))}</span>
         <span class="wx-quota-popover-sub">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
       </div>
       <span class="wx-quota-popover-badge ${badgeTone}"><i></i>${escapeHtml(badgeText)}</span>
@@ -4170,6 +4414,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     if (
       q &&
       !acc.alias.toLowerCase().includes(q) &&
+      !(acc.displayName ?? "").toLowerCase().includes(q) &&
       !(acc.label ?? "").toLowerCase().includes(q) &&
       !prov.name.toLowerCase().includes(q) &&
       !prov.shortName.toLowerCase().includes(q) &&
@@ -4211,7 +4456,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       timeMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
-          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(acc.profileColor)}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -4221,7 +4466,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           </div>
           <div class="wx-chat-body">
             <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              <span class="wx-chat-name">${escapeHtml(accountDisplayName(acc))}</span>
               ${renderAccountLabelChipHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Langsung") : t(" · Web")}</span>
               ${hasDirectDraft(`${acc.providerId}:${acc.uuid}`) ? renderComposerDraftIndicatorHtml() : ""}
@@ -4248,6 +4493,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     if (
       q &&
       !ext.name.toLowerCase().includes(q) &&
+      !(ext.displayName ?? "").toLowerCase().includes(q) &&
       !(ext.model || "").toLowerCase().includes(q) &&
       !(ext.command || "").toLowerCase().includes(q)
     ) {
@@ -4277,13 +4523,13 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       timeMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-desktop-ext-id="${escapeHtml(ext.id)}">
-          <div class="wx-chat-avatar wx-ext-avatar">
-            <span>${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
+          <div class="wx-chat-avatar wx-ext-avatar"${profileAvatarStyleAttr(ext.profileColor)}>
+            ${normalizeProfileAvatar(ext.profileAvatar) ? `<img src="${escapeHtml(normalizeProfileAvatar(ext.profileAvatar)!)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(profileInitial(externalDisplayName(ext)))}</span>`}
             ${active ? `<span class="wx-online-pip"></span>` : ""}
           </div>
           <div class="wx-chat-body">
             <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
+              <span class="wx-chat-name">${escapeHtml(externalDisplayName(ext))}</span>
               <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
@@ -4378,6 +4624,7 @@ function renderDesktopContactsTab(
         ? pAccounts.filter(
             (a) =>
               a.alias.toLowerCase().includes(q) ||
+              (a.displayName ?? "").toLowerCase().includes(q) ||
               (a.label ?? "").toLowerCase().includes(q) ||
               p.name.toLowerCase().includes(q) ||
               p.shortName.toLowerCase().includes(q) ||
@@ -4443,7 +4690,7 @@ function renderDesktopContactsTab(
                             ].filter(Boolean);
                             return `
                               <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${isSelectedProv && canReorder ? `draggable="true"` : ""}>
-                                <div class="wx-contact-avatar ${isAlertSub ? "warn" : ""}">
+                                <div class="wx-contact-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(acc.profileColor)}>
                                   ${(() => {
                                     const av = resolveAccountAvatarUrl(acc);
                                     return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -4452,7 +4699,7 @@ function renderDesktopContactsTab(
                                 </div>
                                 <div class="wx-contact-meta">
                                   <div class="wx-contact-name-row">
-                                    <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                                    <span class="wx-contact-name">${escapeHtml(accountDisplayName(acc))}</span>
                                     ${renderAccountLabelChipHtml(acc)}
                                     ${renderConnectionModeChipHtml(state, acc)}
                                   </div>
@@ -4511,13 +4758,13 @@ function renderDesktopContactsTab(
                           state.activeAccount?.uuid === e.id;
                         return `
                           <div class="wx-contact-row ${active ? "active" : ""}" data-desktop-ext-id="${escapeHtml(e.id)}">
-                            <div class="wx-contact-avatar wx-ext-avatar">
-                              <span>${escapeHtml(Array.from(e.name.trim())[0] || "A")}</span>
+                            <div class="wx-contact-avatar wx-ext-avatar"${profileAvatarStyleAttr(e.profileColor)}>
+                              ${normalizeProfileAvatar(e.profileAvatar) ? `<img src="${escapeHtml(normalizeProfileAvatar(e.profileAvatar)!)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(profileInitial(externalDisplayName(e)))}</span>`}
                               ${active ? `<span class="wx-online-pip"></span>` : ""}
                             </div>
                             <div class="wx-contact-meta">
                               <div class="wx-contact-name-row">
-                                <span class="wx-contact-name">${escapeHtml(e.name)}</span>
+                                <span class="wx-contact-name">${escapeHtml(externalDisplayName(e))}</span>
                                 <span class="wx-brand-tag ext">${e.kind === "openai_api" ? "API" : "CLI"}</span>
                               </div>
                               <div class="wx-contact-sub">${escapeHtml(e.kind === "openai_api" ? e.model || e.baseUrl : [e.command, ...e.args].join(" "))}</div>
@@ -4622,6 +4869,7 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
       a.proxyUrl &&
       (!q ||
         a.alias.toLowerCase().includes(q) ||
+              (a.displayName ?? "").toLowerCase().includes(q) ||
         a.proxyUrl.toLowerCase().includes(q))
   );
 
@@ -4660,7 +4908,7 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
                         bound.length > 0
                           ? `<div class="wx-pool-accounts">${bound
                               .slice(0, 4)
-                              .map((a) => `<span class="wx-pool-acc-chip">${escapeHtml(a.alias)}</span>`)
+                              .map((a) => `<span class="wx-pool-acc-chip">${escapeHtml(accountDisplayName(a))}</span>`)
                               .join("")}${bound.length > 4 ? `<span class="wx-pool-acc-chip">+${bound.length - 4}</span>` : ""}</div>`
                           : ""
                       }
@@ -4678,9 +4926,9 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
                  .map(
                    (a) => `
                  <div class="wx-contact-row" data-provider-id="${escapeHtml(a.providerId)}" data-switch-uuid="${escapeHtml(a.uuid)}">
-                   <div class="wx-contact-avatar"><span>${escapeHtml(computeAvatarText(a))}</span></div>
+                   <div class="wx-contact-avatar"${profileAvatarStyleAttr(a.profileColor)}><span>${escapeHtml(computeAvatarText(a))}</span></div>
                    <div class="wx-contact-meta">
-                     <div class="wx-contact-name">${escapeHtml(a.alias)}</div>
+                     <div class="wx-contact-name">${escapeHtml(accountDisplayName(a))}</div>
                      <div class="wx-contact-sub">${escapeHtml(a.proxyUrl || "")}</div>
                    </div>
                  </div>
@@ -4852,9 +5100,9 @@ function renderDesktopDetailDrawer(
                 const mPresence = accRec ? resolveAccountPresence(state, accRec) : null;
                 return `
                   <button class="wx-drawer-grid-item" ${memberAttr} title="${escapeHtml(`${meta.alias} (${meta.providerShort})${role ? ` · ${role}` : ""}`)}" type="button">
-                    <span class="wx-drawer-grid-avatar">
+                    <span class="wx-drawer-grid-avatar"${profileAvatarStyleAttr(meta.acc?.profileColor ?? meta.ext?.profileColor)}>
                       ${(() => {
-                        const av = resolveAccountAvatarUrl(accRec);
+                        const av = resolveAccountAvatarUrl(accRec) ?? normalizeProfileAvatar(meta.ext?.profileAvatar);
                         return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(ch.toUpperCase())}</span>`;
                       })()}
                       ${mPresence ? renderPresencePip(mPresence) : ""}
@@ -4901,9 +5149,11 @@ function renderDesktopDetailDrawer(
         <div class="wx-drawer-body">
           <div class="wx-drawer-card">
             <div class="wx-drawer-title-row">
-              <span class="wx-drawer-name">${escapeHtml(ext.name)}</span>
+              ${renderMemberAvatarNode(state, undefined, externalDisplayName(ext), "mini", ext.kind, ext)}
+              <span class="wx-drawer-name">${escapeHtml(externalDisplayName(ext))}</span>
               <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "OpenAI API" : t("CLI lokal")}</span>
             </div>
+            ${ext.displayName?.trim() ? `<div class="wx-drawer-kv"><span>${tHtml("Nama asli")}</span><strong>${escapeHtml(ext.name)}</strong></div>` : ""}
             ${
               ext.kind === "openai_api"
                 ? `<div class="wx-drawer-kv"><span>${tHtml("Model")}</span><strong>${escapeHtml(ext.model || "-")}</strong></div>
@@ -4955,9 +5205,11 @@ function renderDesktopDetailDrawer(
       <div class="wx-drawer-body">
         <div class="wx-drawer-card">
           <div class="wx-drawer-title-row">
-            <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            ${renderMemberAvatarNode(state, acc, accountDisplayName(acc), "mini")}
+            <span class="wx-drawer-name" title="${escapeHtml(accountDisplayName(acc))}">${escapeHtml(accountDisplayName(acc))}</span>
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
+          ${acc.displayName?.trim() ? `<div class="wx-drawer-kv"><span>${tHtml("Nama/email asli")}</span><strong>${escapeHtml(localizeAccountAlias(acc.alias))}</strong></div>` : ""}
           <div class="wx-drawer-kv"><span>${tHtml("Mode")}</span><strong>${acc.providerId === "cue" || acc.providerId === "xiaodou" || acc.providerId === "dot" ? t("⚡ Protokol langsung") : lightweight ? t("⚡ Obrolan ringan (2)") : t("Mode web terisolasi")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("Status akun")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
@@ -5088,7 +5340,7 @@ function renderDesktopStageArea(
           <div class="wx-stage-title-wrap" data-wx-drag="1">
             ${renderDesktopPaneToggleGroup()}
             <span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>
-            <span class="wx-stage-title">${escapeHtml(localizeAccountAlias(activeAcc.alias))}</span>
+            <span class="wx-stage-title">${escapeHtml(accountDisplayName(activeAcc))}</span>
             <span class="wx-brand-tag">${escapeHtml(localizeProviderShortName(prov))}</span>
             ${modeHtml}
             ${
@@ -5339,7 +5591,7 @@ function resolveMemberMeta(
       key,
       isExternal: true,
       ext,
-      alias: ext?.name ?? key.uuid.slice(0, 6),
+      alias: ext ? externalDisplayName(ext) : key.uuid.slice(0, 6),
       providerShort: key.providerId === "api" ? "API" : "CLI",
       loggedOut: !ext,
       pageError: null,
@@ -5351,7 +5603,7 @@ function resolveMemberMeta(
   const loggedOut = !acc || acc.authState === "logged_out";
   const { roleUid } = key.providerId === "cue" ? parseCueRoleUuid(key.uuid) : { roleUid: null };
   const cueRole = roleUid ? (acc?.cueAgents ?? []).find((p) => p.agentUid === roleUid) : undefined;
-  const baseAlias = acc?.alias ?? key.uuid.slice(0, 6);
+  const baseAlias = acc ? accountDisplayName(acc) : key.uuid.slice(0, 6);
   const displayAlias = cueRole?.name ? `${cueRole.name}·${baseAlias}` : baseAlias;
   return {
     key,
@@ -5419,7 +5671,8 @@ function groupByMemberCategory<T extends { key: AccountKey }>(
 
 function resolveGroupMessageSenderName(state: ManagerSnapshot, msg: GroupChatMessage): string {
   if (msg.sender && isExternalProviderId(msg.sender.providerId)) {
-    return findExternalAgent(state, msg.sender)?.name || msg.senderName;
+    const extSender = findExternalAgent(state, msg.sender);
+    return (extSender ? externalDisplayName(extSender) : "") || msg.senderName;
   }
   if (msg.sender) {
     const meta = resolveMemberMeta(state, msg.sender);
@@ -5434,8 +5687,16 @@ function ksSafeRemoteSrc(url: string | null | undefined): string {
 }
 
 function resolveAccountAvatarUrl(
-  acc?: { providerId?: string; avatarUrl?: string | null } | null
+  acc?: {
+    providerId?: string;
+    avatarUrl?: string | null;
+    profileAvatar?: string | null;
+  } | null
 ): string | undefined {
+  // v0.7.19: foto profil custom (data URL lokal) menang atas avatar
+  // provider; lokal jadi tetap tampil saat kill switch aktif.
+  const profileAvatar = normalizeProfileAvatar(acc?.profileAvatar);
+  if (profileAvatar) return profileAvatar;
   if (acc?.avatarUrl && !killSwitchRemoteUrlBlocked(acc.avatarUrl, killSwitchEnabled)) {
     return acc.avatarUrl;
   }
@@ -5448,20 +5709,30 @@ function renderMemberAvatarNode(
   acc: AccountRecord | undefined,
   fallbackName: string,
   extraClass = "",
-  externalKind?: ExternalAgentKind
+  externalKind?: ExternalAgentKind,
+  ext?: ExternalAgentRecord
 ): string {
   if (externalKind) {
+    // v0.7.19: profil agent API/CLI — foto custom, lalu inisial
+    // berwarna profil, terakhir lencana API/CLI bawaan.
+    const extPhoto = normalizeProfileAvatar(ext?.profileAvatar);
+    if (extPhoto) {
+      return `<div class="avatar has-photo ${escapeHtml(extraClass)}"><img src="${escapeHtml(extPhoto)}" class="avatar-photo" alt="" draggable="false" /></div>`;
+    }
+    if (ext && (ext.profileColor || ext.displayName)) {
+      return `<div class="avatar custom ${escapeHtml(extraClass)}"${profileAvatarStyleAttr(ext.profileColor)}>${escapeHtml(profileInitial(externalDisplayName(ext)))}</div>`;
+    }
     const extCls = externalKind === "openai_api" ? "ext-api" : "ext-cli";
     const badge = externalKind === "openai_api" ? "API" : "CLI";
-    return `<div class="avatar ${extCls} ${escapeHtml(extraClass)}">${badge}</div>`;
+    return `<div class="avatar ${extCls} ${escapeHtml(extraClass)}"${profileAvatarStyleAttr(ext?.profileColor)}>${badge}</div>`;
   }
   const avUrl = resolveAccountAvatarUrl(acc);
   if (avUrl) {
     return `<div class="avatar has-photo ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`;
   }
   const cls = acc ? acc.providerId : "custom";
-  const initial = Array.from((acc?.alias || fallbackName).trim())[0]?.toUpperCase() || "#";
-  return `<div class="avatar ${cls} ${escapeHtml(extraClass)}">${escapeHtml(initial)}</div>`;
+  const initial = profileInitial(acc ? accountDisplayName(acc) : fallbackName);
+  return `<div class="avatar ${cls} ${escapeHtml(extraClass)}"${profileAvatarStyleAttr(acc?.profileColor)}>${escapeHtml(initial)}</div>`;
 }
 
 function effectiveSwitchingKey(state: ManagerSnapshot): AccountKey | null {
@@ -5499,6 +5770,10 @@ function renderCategoryIcon(
 }
 
 function computeAvatarText(acc: AccountRecord): string {
+  // v0.7.19: inisial mengikuti nama tampilan profil bila diisi.
+  if (acc.displayName?.trim()) {
+    return profileInitial(acc.displayName);
+  }
   if (acc.autoAlias) {
     return "@";
   }
@@ -6710,7 +6985,7 @@ async function sendScheduledPrompt(item: ScheduledPrompt): Promise<void> {
         throw new Error(
           t(
             "🛡️ Wajib VPN/Proxy aktif — prompt terjadwal tidak dikirim. Akun \"{0}\" terblokir: {1}.",
-            localizeAccountAlias(acc.alias),
+            accountDisplayName(acc),
             t(reason)
           )
         );
@@ -7740,7 +8015,7 @@ function killSwitchGroupBlocked(
 /** "Nama" (alasan); "Nama2" (alasan2) — untuk pesan penolakan grup. */
 function killSwitchBlockedListText(blocked: KillSwitchBlockedAccount[]): string {
   return blocked
-    .map((b) => `"${localizeAccountAlias(b.acc.alias)}" (${t(b.reason)})`)
+    .map((b) => `"${accountDisplayName(b.acc)}" (${t(b.reason)})`)
     .join("; ");
 }
 
@@ -7786,7 +8061,7 @@ function showKillSwitchBlockedAccount(acc: AccountRecord, reason: string): void 
     showInlineNotice(
       t(
         "🛡️ Wajib VPN/Proxy aktif — akun \"{0}\" terblokir: {1}.",
-        localizeAccountAlias(acc.alias),
+        accountDisplayName(acc),
         t(reason)
       )
     );
@@ -7810,7 +8085,7 @@ function killSwitchDirectBlockText(
   if (!reason) return null;
   return t(
     "🛡️ Wajib VPN/Proxy aktif — akun \"{0}\" terblokir: {1}.",
-    localizeAccountAlias(acc.alias),
+    accountDisplayName(acc),
     t(reason)
   );
 }
@@ -7848,7 +8123,7 @@ function killSwitchGateCommand(cmd: string, args: Record<string, unknown>): bool
     if (cmd === "import_account_cookies" && modal.kind === "rename") {
       modal.error = t(
         "🛡️ Wajib VPN/Proxy aktif — impor Cookie ditolak untuk akun \"{0}\": {1}.",
-        localizeAccountAlias(acc.alias),
+        accountDisplayName(acc),
         t(reason)
       );
       render();
@@ -8696,7 +8971,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       <label class="sync-account-pick-item">
                         <input class="sync-account-pick-cb" type="checkbox" data-account-key="${escapeHtml(key)}" ${checked ? "checked" : ""} ${busyAny ? "disabled" : ""} />
                         <span class="sync-account-pick-tag">${escapeHtml(providerLabel)}</span>
-                        <span class="sync-account-pick-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                        <span class="sync-account-pick-name">${escapeHtml(accountDisplayName(acc))}</span>
                         <span class="sync-account-pick-auth ${acc.authState === "authenticated" ? "ok" : ""}">${authLabel}</span>
                       </label>
                     `;
@@ -9062,6 +9337,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         <div class="modal-hint">${isMobile ? tHtml("Ubah skala teks dan ukuran antarmuka di seluruh aplikasi.") : tHtml("Skala teks dan UI bersama halaman web tertanam. Juga mendukung Cmd/Ctrl + +/-/0 di desktop dan Ctrl + gulir di dalam halaman.")}</div>
       </div>
+      <div class="notify-sound-panel">
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("Tampilan — tema")}</span>
+          <div class="notify-sound-controls">
+            <button id="settings-theme-toggle-btn" class="btn mini-test-btn" type="button">${themeIcon(themeMode)} ${themeLabel(themeMode)}</button>
+          </div>
+        </div>
+        <div class="notify-sound-row">
+          <span class="notify-sound-label">${tHtml("Warna aksen")}</span>
+        </div>
+        ${renderAccentPickerHtml()}
+      </div>
       ${!isMobile ? `
       <label class="setting-row" for="modal-tray-checkbox">
         <span class="setting-label">${tHtml("Minimalkan ke baki sistem saat jendela utama ditutup")}</span>
@@ -9096,6 +9383,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <span class="setting-label">${tHtml("Gunakan koneksi langsung untuk Hark, Muse, Cue, dan Xiaodou, dengan cadangan WebView")}</span>
         <input id="modal-protocol-transport-checkbox" class="setting-checkbox" type="checkbox" ${modal.enableProtocolTransport ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
+      ${isMobile ? `<div class="modal-hint">${tHtml("Di HP/tablet koneksi langsung adalah satu-satunya jalur balasan grup Muse/Hark, jadi grup tetap memakainya walau sakelar ini mati; sakelar ini mengatur cadangan WebView di desktop. Obrolan ringan per akun tetap diatur terpisah.")}</div>` : ""}
       <label class="setting-row" for="modal-ai-note-access-checkbox">
         <span class="setting-label">${tHtml("Izinkan AI membaca/menulis Buku Catatan Global (obrolan langsung & grup)")}</span>
         <input id="modal-ai-note-access-checkbox" class="setting-checkbox" type="checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -9500,6 +9788,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               ).join("")}
             </div>
             <div class="modal-hint">${tHtml("Chip label tampil di kartu Kontak, daftar Pesan, dan pemilih anggota grup, dan ikut tersimpan di backup .dlam. Kosongkan teksnya untuk menghapus label.")}</div>
+            ${renderProfileSectionHtml({
+              target: "account",
+              fallbackName: currentAcc ? localizeAccountAlias(currentAcc.alias) : "",
+              displayNameDraft: accountModal.displayNameDraft ?? "",
+              profileColorDraft: accountModal.profileColorDraft ?? "",
+              profileAvatarDraft: accountModal.profileAvatarDraft ?? "",
+              error: accountModal.profileAvatarError,
+              saving,
+            })}
           ` : ""}
           <details id="modal-network-advanced" class="network-advanced" ${networkAdvancedOpen ? "open" : ""}>
             <summary>${tHtml("🌐 Jaringan lanjutan (Mode koneksi)")}${escapeHtml(networkSummaryStatus)}</summary>
@@ -9690,7 +9987,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         <span class="group-check-box">${checked ? "✓" : ""}</span>
                         ${renderMemberAvatarNode(state, acc, acc.alias, "mini")}
                         <span class="group-option-meta">
-                          <span class="group-option-name-row"><span class="group-option-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>${renderAccountLabelChipHtml(acc)}</span>
+                          <span class="group-option-name-row"><span class="group-option-name">${escapeHtml(accountDisplayName(acc))}</span>${renderAccountLabelChipHtml(acc)}</span>
                           ${cookieHint ? `<span class="group-option-sub">${escapeHtml(cookieHint.shortText)}</span>` : ""}
                         </span>
                       </button>
@@ -9737,9 +10034,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       ${saving ? "disabled" : ""}
                     >
                       <span class="group-check-box">${checked ? "✓" : ""}</span>
-                      ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind)}
+                      ${renderMemberAvatarNode(state, undefined, externalDisplayName(ext), "mini", ext.kind, ext)}
                       <span class="group-option-meta">
-                        <span class="group-option-name">${escapeHtml(ext.name)}</span>
+                        <span class="group-option-name">${escapeHtml(externalDisplayName(ext))}</span>
                         <span class="group-option-sub">${escapeHtml(sub)}</span>
                       </span>
                     </button>
@@ -9903,7 +10200,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           return `
             <div class="role-row">
               <div class="role-member-meta">
-                ${renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext?.kind)}
+                ${renderMemberAvatarNode(state, meta.acc, meta.alias, "mini", meta.ext?.kind, meta.ext)}
                 <span class="role-member-name">${escapeHtml(meta.alias)}</span>
                 <span class="group-provider-tag">${escapeHtml(meta.providerShort)}</span>
               </div>
@@ -9997,9 +10294,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               return `
                 <div class="ext-agent-card">
                   <div class="ext-agent-main">
-                    ${renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind)}
+                    ${renderMemberAvatarNode(state, undefined, externalDisplayName(ext), "mini", ext.kind, ext)}
                     <div class="ext-agent-meta">
-                      <div class="ext-agent-name">${escapeHtml(ext.name)}</div>
+                      <div class="ext-agent-name">${escapeHtml(externalDisplayName(ext))}</div>
                       <div class="ext-agent-sub">${escapeHtml(desc)}</div>
                     </div>
                   </div>
@@ -10046,6 +10343,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
             <input id="ext-agent-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("Nama tampilan di obrolan (mis. Claude Code atau DeepSeek)")}" value="${escapeHtml(eModal.nameDraft)}" ${saving ? "disabled" : ""} />
             ${fieldsHtml}
+            ${renderProfileSectionHtml({
+              target: "ext",
+              fallbackName: eModal.nameDraft.trim() || t("Agen API / CLI"),
+              displayNameDraft: eModal.displayNameDraft ?? "",
+              profileColorDraft: eModal.profileColorDraft ?? "",
+              profileAvatarDraft: eModal.profileAvatarDraft ?? "",
+              error: eModal.profileAvatarError,
+              saving,
+            })}
             <div class="skill-editor-actions">
               ${eModal.editingId ? `<button id="ext-agent-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Batalkan pengeditan")}</button>` : ""}
               <button id="ext-agent-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${saving ? t("Menyimpan...") : eModal.editingId ? t("Perbarui agen") : t("+ Simpan agen")}</button>
@@ -10359,7 +10665,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                             <label class="pool-account-item ${checked ? "checked" : ""}">
                               <input type="checkbox" data-pool-account-provider="${escapeHtml(acc.providerId)}" data-pool-account-uuid="${escapeHtml(acc.uuid)}" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
                               <span class="pool-acc-tag">${escapeHtml(pShort)}</span>
-                              <span class="pool-acc-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                              <span class="pool-acc-name">${escapeHtml(accountDisplayName(acc))}</span>
                               ${badge}
                             </label>
                           `;
@@ -10537,7 +10843,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const directOptions = state.accounts
       .map((acc) => {
         const value = `direct:${acc.providerId}:${acc.uuid}`;
-        const label = `${localizeAccountAlias(acc.alias) || acc.uuid} (${acc.providerId})`;
+        const label = `${accountDisplayName(acc) || acc.uuid} (${acc.providerId})`;
         return `<option value="${escapeHtml(value)}" ${sp.targetDraft === value ? "selected" : ""}>${escapeHtml(t("Akun: {0}", label))}</option>`;
       })
       .join("");
@@ -10701,7 +11007,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${killSwitchEnabled ? (blockedNow.length > 0 ? `
           <div class="modal-hint">${tHtml("Akun yang sedang terblokir ({0}):", blockedNow.length)}</div>
           <div class="kill-switch-blocked-list">
-            ${blockedNow.map((b) => `<div class="kill-switch-blocked-item">⚠️ <strong>${escapeHtml(localizeAccountAlias(b.acc.alias))}</strong> — ${escapeHtml(t(b.reason))}</div>`).join("")}
+            ${blockedNow.map((b) => `<div class="kill-switch-blocked-item">⚠️ <strong>${escapeHtml(accountDisplayName(b.acc))}</strong> — ${escapeHtml(t(b.reason))}</div>`).join("")}
           </div>` : `<div class="modal-hint">${tHtml("Tidak ada akun terblokir: semua akun sudah lewat Proxy/Pool/WireGuard.")}</div>`) : ""}
           <div class="modal-hint">${tHtml("Yang tetap boleh saat aktif (lokal): membuka aplikasi, kunci PIN, pengaturan (termasuk mematikan sakelar ini), mengedit akun/mode, backup/restore lokal, galeri dan pencarian lokal, menghapus akun/bersihkan data lokal, sinkron LAN lokal, menempel isi langganan, dan menguji alamat proxy/pool yang diisi (trafiknya lewat proxy itu sendiri). Cek kesehatan/IP akun terblokir TIDAK boleh — itu akses internet juga. Prompt Terjadwal ke akun/grup terblokir tidak jalan dan alasannya tercatat di jadwal itu; sesi Kontrol Desktop tidak mulai (dan yang sedang jalan dihentikan) bila pelaksana/grupnya terblokir. Cek/unduh pembaruan, tautan luar, browser ringan, situs resmi, sinkron cloud/WebDAV/relay, dan mengambil node langganan dari URL ikut ditolak karena tidak ada jalur Proxy/WireGuard untuknya.")}</div>
           <div class="modal-hint">${tHtml("Jujur soal batasnya: aplikasi tidak bisa memutus atau mendeteksi VPN sistem pihak ketiga (mis. Avira) — VPN itu berjalan di tingkat sistem di luar aplikasi ini, jadi akun mode Langsung tetap terblokir walau VPN sistem menyala; ganti mode akunnya ke Proxy/Pool/WireGuard, atau matikan sakelar ini. Akun jalur sah tetap internet lewat proxy/WireGuard-nya sendiri. Aplikasi juga tidak bisa membuktikan server VPN/proxy benar-benar meneruskan trafik sebelum koneksi pertama — cek kesehatan/IP akun jalur valid adalah buktinya. Pengaturan ini tersimpan lokal di perangkat ini dan berlaku sejak aplikasi dibuka.")}</div>
@@ -10723,7 +11029,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="ext-form-head">
             <div class="modal-title"><span class="dl-inline-icon">${ICON_SHIELD}</span>${tHtml("Terblokir Wajib VPN/Proxy")}</div>
           </div>
-          <div class="modal-hint">${tHtml("Akun \"{0}\" tidak dibuka: {1}.", escapeHtml(acc ? localizeAccountAlias(acc.alias) : kb.uuid), escapeHtml(t(kb.reason)))}</div>
+          <div class="modal-hint">${tHtml("Akun \"{0}\" tidak dibuka: {1}.", escapeHtml(acc ? accountDisplayName(acc) : kb.uuid), escapeHtml(t(kb.reason)))}</div>
           <div class="modal-hint">${tHtml("Ganti mode koneksi akun ini ke Proxy, Proxy Pool, atau WireGuard (VPN) di Jaringan lanjutan, atau matikan sakelar Wajib VPN/Proxy di Saya.")}</div>
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Tutup")}</button>
@@ -11055,13 +11361,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       <div class="dash-alert-item">
                         <div class="dash-alert-info">
                           <span class="wx-brand-tag">${escapeHtml(al.providerName)}</span>
-                          <span class="dash-alert-alias">${escapeHtml(localizeAccountAlias(al.acc.alias))}</span>
+                          <span class="dash-alert-alias">${escapeHtml(accountDisplayName(al.acc))}</span>
                           <span class="dash-alert-msg">${escapeHtml(al.issueText)}</span>
                         </div>
                         <div class="dash-alert-ops">
                           ${
                             al.replacement
-                              ? `<button class="btn mini-test-btn primary" data-dash-switch-provider="${escapeHtml(al.replacement.providerId)}" data-dash-switch-uuid="${escapeHtml(al.replacement.uuid)}" type="button">${tHtml("Beralih ke “{0}”", escapeHtml(localizeAccountAlias(al.replacement.alias)))}</button>`
+                              ? `<button class="btn mini-test-btn primary" data-dash-switch-provider="${escapeHtml(al.replacement.providerId)}" data-dash-switch-uuid="${escapeHtml(al.replacement.uuid)}" type="button">${tHtml("Beralih ke “{0}”", escapeHtml(accountDisplayName(al.replacement)))}</button>`
                               : `<button class="btn mini-test-btn" data-dash-switch-provider="${escapeHtml(al.acc.providerId)}" data-dash-switch-uuid="${escapeHtml(al.acc.uuid)}" type="button">${tHtml("Tinjau")}</button>`
                           }
                           <button class="btn mini-test-btn danger-outline" data-provider-id="${escapeHtml(al.acc.providerId)}" data-remove-uuid="${escapeHtml(al.acc.uuid)}" type="button">${tHtml("Hapus")}</button>
@@ -11131,7 +11437,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               <td>
                                 <div class="dash-acc-cell">
                                   <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
-                                  <span>${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                                  <span>${escapeHtml(accountDisplayName(acc))}</span>
                                 </div>
                               </td>
                               <td><span class="dash-status-pill ${statusCls}">${escapeHtml(statusTxt)}</span></td>
@@ -11406,7 +11712,7 @@ function renderAccountRowHtml(
   const resolvedAvatarUrl = resolveAccountAvatarUrl(acc);
   const avatarNodeHtml = resolvedAvatarUrl
     ? `<div class="avatar has-photo"><img src="${escapeHtml(resolvedAvatarUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`
-    : `<div class="${avatarClass}">${escapeHtml(avatarText)}</div>`;
+    : `<div class="${avatarClass}"${profileAvatarStyleAttr(acc.profileColor)}>${escapeHtml(avatarText)}</div>`;
 
   const showManualAliasHint =
     !isLoggedOut &&
@@ -11425,7 +11731,7 @@ function renderAccountRowHtml(
         </div>
         <div class="account-meta">
           <div class="account-alias-row">
-            <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+            <span class="account-alias" title="${escapeHtml(accountDisplayName(acc))}">${escapeHtml(accountDisplayName(acc))}</span>
             ${renderAccountLabelChipHtml(acc)}
             ${renderConnectionModeChipHtml(state, acc)}
             ${proxyBadgeHtml}
@@ -11594,6 +11900,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     if (
       q &&
       !acc.alias.toLowerCase().includes(q) &&
+      !(acc.displayName ?? "").toLowerCase().includes(q) &&
       !(acc.label ?? "").toLowerCase().includes(q) &&
       !prov.name.toLowerCase().includes(q) &&
       !prov.shortName.toLowerCase().includes(q) &&
@@ -11640,7 +11947,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       rank: lastMsg ? 0 : 2,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
-          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(acc.profileColor)}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -11650,7 +11957,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           </div>
           <div class="wx-chat-body">
             <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              <span class="wx-chat-name">${escapeHtml(accountDisplayName(acc))}</span>
               ${renderAccountLabelChipHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡ Langsung") : t(" · Web")}</span>
               ${hasDirectDraft(`${acc.providerId}:${acc.uuid}`) ? renderComposerDraftIndicatorHtml() : ""}
@@ -11677,6 +11984,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     if (
       q &&
       !ext.name.toLowerCase().includes(q) &&
+      !(ext.displayName ?? "").toLowerCase().includes(q) &&
       !(ext.model ?? "").toLowerCase().includes(q) &&
       !(ext.command ?? "").toLowerCase().includes(q)
     ) {
@@ -11699,12 +12007,12 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       rank: lastMsg ? 0 : 3,
       html: `
         <div class="wx-chat-row wx-mob-chat-row" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
-          <div class="wx-chat-avatar wx-ext-avatar">
-            <span>${escapeHtml(Array.from(ext.name.trim())[0] || "A")}</span>
+          <div class="wx-chat-avatar wx-ext-avatar"${profileAvatarStyleAttr(ext.profileColor)}>
+            ${normalizeProfileAvatar(ext.profileAvatar) ? `<img src="${escapeHtml(normalizeProfileAvatar(ext.profileAvatar)!)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(profileInitial(externalDisplayName(ext)))}</span>`}
           </div>
           <div class="wx-chat-body">
             <div class="wx-chat-top">
-              <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
+              <span class="wx-chat-name">${escapeHtml(externalDisplayName(ext))}</span>
               <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
@@ -11845,7 +12153,8 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                               meta.acc,
                               meta.alias || t("Anggota (2)"),
                               "group-mini-avatar",
-                              meta.ext?.kind
+                              meta.ext?.kind,
+                              meta.ext
                             );
                           })
                           .join("");
@@ -11884,6 +12193,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
         ? allProviderAccs.filter(
             (a) =>
               a.alias.toLowerCase().includes(query) ||
+              (a.displayName ?? "").toLowerCase().includes(query) ||
               (a.label ?? "").toLowerCase().includes(query) ||
               (a.quotaText ?? "").toLowerCase().includes(query)
           )
@@ -11967,10 +12277,10 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                           .map(
                             (ext) => `
                             <div class="im-chat-row qq-ext-item" data-mobile-ext-chat-id="${escapeHtml(ext.id)}">
-                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, ext.name, "", ext.kind)}</div>
+                              <div class="avatar-wrap">${renderMemberAvatarNode(state, undefined, externalDisplayName(ext), "", ext.kind, ext)}</div>
                               <div class="im-chat-main">
                                 <div class="im-chat-top">
-                                  <span class="im-chat-name">${escapeHtml(ext.name)}</span>
+                                  <span class="im-chat-name">${escapeHtml(externalDisplayName(ext))}</span>
                                   <span class="group-count-pill">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
                                 </div>
                                 <div class="im-chat-preview">${escapeHtml(ext.kind === "openai_api" ? `${ext.model} · ${ext.baseUrl}` : `${ext.command} ${ext.args.join(" ")}`.trim())}</div>
@@ -12246,10 +12556,19 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-icon">${themeIcon(themeMode)}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Tampilan")}</span>
+              <span class="me-cell-sub">${tHtml("Tema gelap / terang / sistem — ketuk untuk mengganti")}</span>
             </span>
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
           </button>
+          <div class="me-cell me-accent-cell">
+            <span class="me-cell-icon"><span class="me-accent-dot" style="background:${currentAccentHex()}"></span></span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Warna aksen")}</span>
+              <span class="me-cell-sub">${tHtml("Warna utama aplikasi pilihanmu sendiri")}</span>
+              ${renderAccentPickerHtml()}
+            </span>
+          </div>
           <button id="check-update-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_UPDATE}</span>
             <span class="me-cell-main">
@@ -12507,8 +12826,8 @@ function renderDlChatSwitchPopover(state: ManagerSnapshot): string {
                     ? "low"
                     : "online";
             return `<button class="dl-chat-switch-item ${active ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-dl-chat-switch-pick type="button">
-              <span class="dl-quick-avatar">${escapeHtml(computeAvatarText(acc))}</span>
-              <span class="dl-quick-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+              <span class="dl-quick-avatar"${profileAvatarStyleAttr(acc.profileColor)}>${escapeHtml(computeAvatarText(acc))}</span>
+              <span class="dl-quick-name">${escapeHtml(accountDisplayName(acc))}</span>
               <span class="dl-quick-dot ${dotClass}"></span>
             </button>`;
           })
@@ -12848,11 +13167,11 @@ function renderExternalDirectStageCard(
     ext.kind === "openai_api"
       ? `${ext.model} · ${ext.baseUrl}`
       : `${ext.command} ${ext.args.join(" ")}`.trim();
-  const avatarHtml = renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind);
+  const avatarHtml = renderMemberAvatarNode(state, undefined, externalDisplayName(ext), "mini", ext.kind, ext);
   return renderDirectChatShell(state, {
     providerId: pid,
     uuid: ext.id,
-    displayName: ext.name,
+    displayName: externalDisplayName(ext),
     avatarHtml,
     badgeHtml,
     subHtml: `<span>${escapeHtml(subLabel)}</span>`,
@@ -13087,7 +13406,7 @@ function renderNativeDirectStageCard(
     return renderDirectChatShell(state, {
       providerId: acc.providerId,
       uuid: acc.uuid,
-      displayName: localizeAccountAlias(acc.alias),
+      displayName: accountDisplayName(acc),
       avatarHtml: headerAvatar,
       badgeHtml: authBadge,
       subHtml,
@@ -13138,7 +13457,7 @@ function renderNativeDirectStageCard(
             : avatarHtml
         }
         <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          <div class="placeholder-title">${escapeHtml(accountDisplayName(acc))}</div>
           ${authBadge}
         </div>
         <div class="placeholder-desc">
@@ -13238,7 +13557,7 @@ function renderNativeDirectStageCard(
         ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("Akun Xiaodou")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("Tutup")}">✕</button></div>` : ""}
         ${avatarHtml}
         <div class="cue-stage-heading">
-          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          <div class="placeholder-title">${escapeHtml(accountDisplayName(acc))}</div>
           ${authBadge}
         </div>
         <div class="placeholder-desc">
@@ -13277,7 +13596,7 @@ function renderNativeDirectStageCard(
       ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("Akun Cue")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("Tutup")}">✕</button></div>` : ""}
       ${avatarHtml}
       <div class="cue-stage-heading">
-        <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+        <div class="placeholder-title">${escapeHtml(accountDisplayName(acc))}</div>
         ${authBadge}
       </div>
       <div class="placeholder-desc">
@@ -13311,7 +13630,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
 
   if (switchingKey) {
     const targetName = switchingAcc
-      ? localizeAccountAlias(switchingAcc.alias)
+      ? accountDisplayName(switchingAcc)
       : localizeProviderShortName(provider);
     return `
       <main class="right-placeholder">
@@ -14307,7 +14626,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       : msg.status === "needs_auth"
                         ? `<span class="group-status-pill warn">${tHtml("Masuk ulang (4)")}</span>`
                         : msg.status === "error"
-                          ? `<span class="group-status-pill err">${tHtml("Terblokir")}</span>`
+                          ? `<span class="group-status-pill err">${tHtml("Gagal terkirim")}</span>`
                           : "";
             const stagePill = msg.stageLabel
               ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}</span>`
@@ -14434,7 +14753,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${timeDividerHtml}
               <div class="group-msg assistant" data-msg-id="${escapeHtml(msg.id)}">
                 <button class="group-msg-avatar-btn" type="button" title="${meta?.isExternal ? t("Ubah pengaturan “{0}”", escapeHtml(senderDisplayName)) : t("Buka sesi untuk “{0}”", escapeHtml(senderDisplayName))}" ${jumpAttrs}>
-                  ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind)}
+                  ${renderMemberAvatarNode(state, meta?.acc, senderDisplayName, "", meta?.ext?.kind, meta?.ext)}
                 </button>
                 <div class="group-msg-col">
                   <div class="group-msg-head">
@@ -14826,7 +15145,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               class="group-chat-input"
               rows="${isMobilePlatform(state.platform) ? 1 : 2}"
               maxlength="4000"
-              placeholder="${isMobilePlatform(state.platform) ? t("Kirim pesan ke grup. Gunakan @ untuk anggota atau / untuk prompt…") : t("Masukkan pesan. Gunakan @ untuk anggota, / untuk prompt, Enter untuk kirim, dan Shift+Enter untuk baris baru.")}"
+              placeholder="${isMobilePlatform(state.platform) ? (clampUiZoomPercent(state.settings.uiZoomPercent) >= 125 ? t("Pesan grup — @ anggota, / prompt") : t("Pesan grup — @ / prompt")) : t("Masukkan pesan. Gunakan @ untuk anggota, / untuk prompt, Enter untuk kirim, dan Shift+Enter untuk baris baru.")}"
             >${escapeHtml(draftVal)}</textarea>
             <button id="group-send-btn" class="btn primary group-send-btn" type="button" ${groupSending ? "disabled" : ""}>${groupSending ? t("Mengirim…") : t("Kirim")}</button>
           </div>
@@ -17219,7 +17538,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       }
     );
 
+    autoGrowComposerTextarea(groupInputEl);
     groupInputEl.addEventListener("input", () => {
+      autoGrowComposerTextarea(groupInputEl);
       setGroupDraft(activeGid, groupInputEl.value);
       syncInlineMentionAutoExclusion();
       updateComposerHint();
@@ -17291,6 +17612,92 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
   document.querySelector("#theme-toggle-btn")?.addEventListener("click", () => {
     cycleThemeMode();
   });
+  document.querySelector("#settings-theme-toggle-btn")?.addEventListener("click", () => {
+    cycleThemeMode();
+  });
+
+  // v0.7.19: warna aksen sendiri (Saya + Pengaturan -> Umum).
+  document.querySelectorAll<HTMLButtonElement>("[data-accent-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => setAccentColor(btn.dataset.accentPreset ?? null));
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-accent-custom-input]").forEach((input) => {
+    input.addEventListener("input", () => {
+      // Pratinjau langsung tanpa render ulang (pemilih warna tetap terbuka).
+      accentColor = normalizeHexColor(input.value);
+      applyAccentColor();
+    });
+    input.addEventListener("change", () => setAccentColor(input.value));
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-accent-reset]").forEach((btn) => {
+    btn.addEventListener("click", () => setAccentColor(null));
+  });
+
+  // v0.7.19: profil tampilan (Edit akun + Ubah agen API/CLI).
+  const profileDraftTarget = (target: string | undefined) => {
+    if (target === "account" && modal.kind === "rename") return modal;
+    if (target === "ext" && modal.kind === "external-agents") return modal;
+    return null;
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-profile-color]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const draft = profileDraftTarget(btn.dataset.profileTarget);
+      if (!draft || draft.saving) return;
+      draft.profileColorDraft = btn.dataset.profileColor ?? "";
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-profile-clear-color]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const draft = profileDraftTarget(btn.dataset.profileClearColor);
+      if (!draft || draft.saving) return;
+      draft.profileColorDraft = "";
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-profile-custom-color]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const draft = profileDraftTarget(input.dataset.profileCustomColor);
+      if (!draft || draft.saving) return;
+      draft.profileColorDraft = normalizeHexColor(input.value) ?? "";
+      render();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-profile-pick-photo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prefix = btn.dataset.profilePickPhoto === "ext" ? "ext-profile" : "modal-profile";
+      document.querySelector<HTMLInputElement>(`#${prefix}-file-input`)?.click();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-profile-remove-photo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const draft = profileDraftTarget(btn.dataset.profileRemovePhoto);
+      if (!draft || draft.saving) return;
+      draft.profileAvatarDraft = "";
+      draft.profileAvatarError = undefined;
+      render();
+    });
+  });
+  document
+    .querySelectorAll<HTMLInputElement>("#modal-profile-file-input, #ext-profile-file-input")
+    .forEach((input) => {
+      input.addEventListener("change", async () => {
+        const file = input.files?.[0];
+        input.value = "";
+        if (!file) return;
+        const draft = profileDraftTarget(
+          input.id === "ext-profile-file-input" ? "ext" : "account"
+        );
+        if (!draft || draft.saving) return;
+        try {
+          draft.profileAvatarDraft = await processProfileAvatarFile(file);
+          draft.profileAvatarError = undefined;
+        } catch (err) {
+          draft.profileAvatarError =
+            err instanceof Error ? err.message : t("Foto tidak bisa dibaca. Coba foto lain.");
+        }
+        render();
+      });
+    });
 
   const openSettingsModal = async (initialTab: SettingsTab = "general") => {
     if (modal.kind !== "none") return;
@@ -19001,7 +19408,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
           ? {
               providerId: pid as ProviderId,
               uuid: ext.id,
-              displayName: ext.name,
+              displayName: externalDisplayName(ext),
               isExternal: true,
               externalAgent: ext,
             }
@@ -19012,7 +19419,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         ? {
             providerId: acc.providerId,
             uuid: acc.uuid,
-            displayName: acc.alias,
+            displayName: accountDisplayName(acc),
             isExternal: false,
             account: acc,
           }
@@ -19025,7 +19432,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         ? {
             providerId: state.activeAccount.providerId,
             uuid: ext.id,
-            displayName: ext.name,
+            displayName: externalDisplayName(ext),
             isExternal: true,
             externalAgent: ext,
           }
@@ -19741,7 +20148,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       }
     };
 
+    autoGrowComposerTextarea(cueDirectInput);
     cueDirectInput?.addEventListener("input", () => {
+      autoGrowComposerTextarea(cueDirectInput);
       setDirectDraft(activeDraftKey, cueDirectInput.value);
     });
     cueDirectInput?.addEventListener("dragover", (e) => {
@@ -20138,6 +20547,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       cookieDraft: "",
       labelDraft: acc.label ?? "",
       labelColorDraft: normalizeLabelColorId(acc.labelColor),
+      displayNameDraft: acc.displayName ?? "",
+      profileColorDraft: normalizeHexColor(acc.profileColor) ?? "",
+      profileAvatarDraft: normalizeProfileAvatar(acc.profileAvatar) ?? "",
       wireguardDraft: acc.wireguardConfig ?? "",
       // Akun lama tanpa field mode terbaca mode turunannya di pemilih.
       connectionModeDraft: effectiveConnectionMode(acc),
@@ -21621,6 +22033,10 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       modal.commandDraft = ext.command;
       modal.argsDraft = ext.args.join(" ");
       modal.workdirDraft = ext.workdir ?? "";
+      modal.displayNameDraft = ext.displayName ?? "";
+      modal.profileColorDraft = normalizeHexColor(ext.profileColor) ?? "";
+      modal.profileAvatarDraft = normalizeProfileAvatar(ext.profileAvatar) ?? "";
+      modal.profileAvatarError = undefined;
       modal.error = undefined;
       render();
     });
@@ -21646,6 +22062,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
           currentModal.commandDraft = "";
           currentModal.argsDraft = "";
           currentModal.workdirDraft = "";
+          currentModal.displayNameDraft = "";
+          currentModal.profileColorDraft = "";
+          currentModal.profileAvatarDraft = "";
         }
       } finally {
         currentModal.saving = false;
@@ -21664,6 +22083,10 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     modal.commandDraft = "";
     modal.argsDraft = "";
     modal.workdirDraft = "";
+    modal.displayNameDraft = "";
+    modal.profileColorDraft = "";
+    modal.profileAvatarDraft = "";
+    modal.profileAvatarError = undefined;
     modal.error = undefined;
     render();
   });
@@ -21677,12 +22100,13 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
 
   document
     .querySelectorAll<HTMLInputElement>(
-      "#ext-agent-name-input, #ext-agent-url-input, #ext-agent-key-input, #ext-agent-model-input, #ext-agent-cmd-input, #ext-agent-args-input, #ext-agent-workdir-input"
+      "#ext-agent-name-input, #ext-profile-name-input, #ext-agent-url-input, #ext-agent-key-input, #ext-agent-model-input, #ext-agent-cmd-input, #ext-agent-args-input, #ext-agent-workdir-input"
     )
     .forEach((input) => {
       input.addEventListener("input", () => {
         if (modal.kind !== "external-agents") return;
         if (input.id === "ext-agent-name-input") modal.nameDraft = input.value;
+        else if (input.id === "ext-profile-name-input") modal.displayNameDraft = input.value;
         else if (input.id === "ext-agent-url-input") modal.baseUrlDraft = input.value;
         else if (input.id === "ext-agent-key-input") modal.apiKeyDraft = input.value;
         else if (input.id === "ext-agent-model-input") modal.modelDraft = input.value;
@@ -21716,6 +22140,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         command: currentModal.commandDraft.trim(),
         args,
         workdir: currentModal.workdirDraft.trim() || null,
+        displayName: (currentModal.displayNameDraft ?? "").trim(),
+        profileColor: normalizeHexColor(currentModal.profileColorDraft) ?? "",
+        profileAvatar: normalizeProfileAvatar(currentModal.profileAvatarDraft) ?? "",
       });
       if (saved && modal === currentModal) {
         currentModal.editingId = null;
@@ -21726,6 +22153,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         currentModal.commandDraft = "";
         currentModal.argsDraft = "";
         currentModal.workdirDraft = "";
+        currentModal.displayNameDraft = "";
+        currentModal.profileColorDraft = "";
+        currentModal.profileAvatarDraft = "";
       }
     } finally {
       currentModal.saving = false;
@@ -21735,7 +22165,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
 
   document
     .querySelectorAll<HTMLInputElement>(
-      "#modal-alias-input, #modal-label-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
+      "#modal-alias-input, #modal-label-input, #modal-profile-name-input, #modal-proxy-input, #modal-timezone-input, #modal-shortcut-input, #modal-group-name-input"
     )
     .forEach((input) => {
       input.addEventListener("input", () => {
@@ -21746,6 +22176,8 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
             document.querySelector("#proxy-test-result")?.remove();
           } else if (input.id === "modal-timezone-input") {
             modal.timezoneDraft = input.value;
+          } else if (input.id === "modal-profile-name-input") {
+            modal.displayNameDraft = input.value;
           } else if (input.id === "modal-label-input") {
             modal.labelDraft = input.value;
             const preview = document.querySelector("#modal-label-preview");
@@ -21954,6 +22386,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
             label: (currentModal.labelDraft ?? "").trim(),
             labelColor: normalizeLabelColorId(currentModal.labelColorDraft),
             connectionMode,
+            displayName: (currentModal.displayNameDraft ?? "").trim(),
+            profileColor: normalizeHexColor(currentModal.profileColorDraft) ?? "",
+            profileAvatar: normalizeProfileAvatar(currentModal.profileAvatarDraft) ?? "",
           });
           // Pindah mode = pindah jalur: cek kesehatan sekali supaya
           // baris IP/jalur di kartu langsung menyebut mode baru.
@@ -22500,7 +22935,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         targetType: "direct",
         providerId,
         uuid,
-        targetLabel: `${localizeAccountAlias(acc.alias) || acc.uuid} (${acc.providerId})`,
+        targetLabel: `${accountDisplayName(acc) || acc.uuid} (${acc.providerId})`,
         time,
         repeat: modal.repeatDraft,
         weekday: modal.weekdayDraft,
@@ -23940,14 +24375,14 @@ function renderImChannelsSettingsCard(
     const pname = prov ? localizeProviderShortName(prov) : acc.providerId;
     directOptions.push({
       val: `${acc.providerId}::${acc.uuid}`,
-      label: `${pname} · ${localizeAccountAlias(acc.alias)}`,
+      label: `${pname} · ${accountDisplayName(acc)}`,
     });
   }
   for (const ext of state.externalAgents) {
     const pid = ext.kind === "openai_api" ? "api" : "cli";
     directOptions.push({
       val: `${pid}::${ext.id}`,
-      label: `${ext.kind === "openai_api" ? "API" : "CLI"} · ${ext.name}`,
+      label: `${ext.kind === "openai_api" ? "API" : "CLI"} · ${externalDisplayName(ext)}`,
     });
   }
 

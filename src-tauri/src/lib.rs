@@ -121,6 +121,9 @@ async fn rename_account(
   label: Option<String>,
   label_color: Option<String>,
   connection_mode: Option<String>,
+  display_name: Option<String>,
+  profile_color: Option<String>,
+  profile_avatar: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   mgr
     .update_account_settings(
@@ -136,6 +139,9 @@ async fn rename_account(
       label.as_deref(),
       label_color.as_deref(),
       connection_mode.as_deref(),
+      display_name.as_deref(),
+      profile_color.as_deref(),
+      profile_avatar.as_deref(),
     )
     .await
 }
@@ -2201,12 +2207,28 @@ async fn upsert_external_agent(
   command: String,
   args: Vec<String>,
   workdir: Option<String>,
+  display_name: Option<String>,
+  profile_color: Option<String>,
+  profile_avatar: Option<String>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("Hanya halaman pengelola akun yang dapat mengelola anggota API / CLI".to_string());
   }
   mgr
-    .upsert_external_agent(id, kind, name, base_url, api_key, model, command, args, workdir)
+    .upsert_external_agent(
+      id,
+      kind,
+      name,
+      base_url,
+      api_key,
+      model,
+      command,
+      args,
+      workdir,
+      display_name,
+      profile_color,
+      profile_avatar,
+    )
     .await
 }
 

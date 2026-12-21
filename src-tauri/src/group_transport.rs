@@ -75,6 +75,9 @@ pub fn normalize_external_agent_input(
         args: Vec::new(),
         workdir: None,
         created_at_ms: created_at_ms.unwrap_or_else(now_ms),
+        display_name: None,
+        profile_color: None,
+        profile_avatar: None,
       })
     }
     ExternalAgentKind::LocalCli => {
@@ -109,6 +112,9 @@ pub fn normalize_external_agent_input(
         args: clean_args,
         workdir: clean_workdir,
         created_at_ms: created_at_ms.unwrap_or_else(now_ms),
+        display_name: None,
+        profile_color: None,
+        profile_avatar: None,
       })
     }
   }

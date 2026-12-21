@@ -19,7 +19,8 @@ use crate::storage::{
   base_account_key, cue_role_uid_from_key, detect_conflicts, format_cue_role_uuid,
   load_or_migrate_store, normalize_idle_reclaim_mins, normalize_max_warm_desktop_views,
   normalize_reply_sound_preset, normalize_ui_zoom_percent, normalize_uuid, now_ms,
-  normalize_account_label, normalize_connection_mode, parse_cue_role_uuid, save_store_atomic,
+  normalize_account_label, normalize_connection_mode, normalize_profile_fields,
+  parse_cue_role_uuid, save_store_atomic,
   AccountKey, AccountRecord,
   AccountsStoreFile,
   AiNoteActionKind, AiNoteActionRecord, AiNoteActionStatus, AppSettings, AuthState,
@@ -7674,6 +7675,9 @@ impl SessionManager {
         active_cue_agent_uid: None,
         label: None,
         label_color: None,
+        display_name: None,
+        profile_color: None,
+        profile_avatar: None,
       };
       // Jalur efektif mode terpilih untuk impor Cookie/login pertama.
       if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
@@ -7956,6 +7960,9 @@ impl SessionManager {
     raw_label: Option<&str>,
     raw_label_color: Option<&str>,
     raw_connection_mode: Option<&str>,
+    raw_display_name: Option<&str>,
+    raw_profile_color: Option<&str>,
+    raw_profile_avatar: Option<&str>,
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "Identifikasi layanan tidak valid".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "UUID akun tidak valid".to_string())?;
@@ -8062,6 +8069,20 @@ impl SessionManager {
       let (label, label_color) = normalize_account_label(raw_label, raw_label_color);
       updated.label = label;
       updated.label_color = label_color;
+    }
+    // v0.7.19: profil tampilan hanya diubah bila pemanggil mengirim
+    // salah satu fieldnya (Some("") = hapus/kembali ke nama asli &
+    // inisial; None semua = pertahankan profil lama). Hanya tampilan
+    // lokal — email/login tidak berubah.
+    if raw_display_name.is_some() || raw_profile_color.is_some() || raw_profile_avatar.is_some() {
+      let (display_name, profile_color, profile_avatar) = normalize_profile_fields(
+        raw_display_name.or(updated.display_name.as_deref()),
+        raw_profile_color.or(updated.profile_color.as_deref()),
+        raw_profile_avatar.or(updated.profile_avatar.as_deref()),
+      );
+      updated.display_name = display_name;
+      updated.profile_color = profile_color;
+      updated.profile_avatar = profile_avatar;
     }
     let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
       || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
@@ -18736,6 +18757,22 @@ impl SessionManager {
             existing.label = label;
             existing.label_color = label_color;
           }
+          // Profil tampilan dari backup hanya menimpa field yang
+          // memang dibawa backup; backup lama tanpa field profil
+          // tidak menghapus profil lokal.
+          if incoming.display_name.is_some()
+            || incoming.profile_color.is_some()
+            || incoming.profile_avatar.is_some()
+          {
+            let (display_name, profile_color, profile_avatar) = normalize_profile_fields(
+              incoming.display_name.as_deref().or(existing.display_name.as_deref()),
+              incoming.profile_color.as_deref().or(existing.profile_color.as_deref()),
+              incoming.profile_avatar.as_deref().or(existing.profile_avatar.as_deref()),
+            );
+            existing.display_name = display_name;
+            existing.profile_color = profile_color;
+            existing.profile_avatar = profile_avatar;
+          }
           updated_accounts += 1;
         } else {
           let mut rec = incoming;
@@ -18785,6 +18822,14 @@ impl SessionManager {
             normalize_account_label(rec.label.as_deref(), rec.label_color.as_deref());
           rec.label = label;
           rec.label_color = label_color;
+          let (display_name, profile_color, profile_avatar) = normalize_profile_fields(
+            rec.display_name.as_deref(),
+            rec.profile_color.as_deref(),
+            rec.profile_avatar.as_deref(),
+          );
+          rec.display_name = display_name;
+          rec.profile_color = profile_color;
+          rec.profile_avatar = profile_avatar;
           rec.auth_state = AuthState::Unknown;
           rec.cookie_expires_at_ms = None;
           rec.cookie_session_only = false;
@@ -18805,7 +18850,7 @@ impl SessionManager {
           // Demi keamanan, impor perintah eksekusi CLI lokal langsung dari paket sinkronisasi eksternal dilarang
           continue;
         }
-        let Ok(validated) = group_transport::normalize_external_agent_input(
+        let Ok(mut validated) = group_transport::normalize_external_agent_input(
           Some(ext.id.as_str()),
           ext.kind,
           &ext.name,
@@ -18819,6 +18864,14 @@ impl SessionManager {
         ) else {
           continue;
         };
+        let (disp, pcolor, pavatar) = normalize_profile_fields(
+          ext.display_name.as_deref(),
+          ext.profile_color.as_deref(),
+          ext.profile_avatar.as_deref(),
+        );
+        validated.display_name = disp;
+        validated.profile_color = pcolor;
+        validated.profile_avatar = pavatar;
         if !crate::protocol_client::is_safe_public_url(&validated.base_url, true) {
           continue;
         }
@@ -26010,6 +26063,9 @@ impl SessionManager {
     command: String,
     args: Vec<String>,
     workdir: Option<String>,
+    display_name: Option<String>,
+    profile_color: Option<String>,
+    profile_avatar: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let mut locked = self.inner.lock().await;
     let existing_pos = id
@@ -26018,7 +26074,7 @@ impl SessionManager {
       .and_then(|norm_id| locked.store.external_agents.iter().position(|e| e.id == norm_id));
     let created_at = existing_pos.map(|pos| locked.store.external_agents[pos].created_at_ms);
 
-    let record = group_transport::normalize_external_agent_input(
+    let mut record = group_transport::normalize_external_agent_input(
       id.as_deref(),
       kind,
       &name,
@@ -26030,6 +26086,15 @@ impl SessionManager {
       workdir.as_deref(),
       created_at,
     )?;
+    // v0.7.19: profil tampilan agent API/CLI (Some("") = hapus).
+    let (disp, pcolor, pavatar) = normalize_profile_fields(
+      display_name.as_deref(),
+      profile_color.as_deref(),
+      profile_avatar.as_deref(),
+    );
+    record.display_name = disp;
+    record.profile_color = pcolor;
+    record.profile_avatar = pavatar;
 
     let prev_agents = locked.store.external_agents.clone();
     let prev_groups = locked.store.group_chats.clone();
@@ -29301,11 +29366,55 @@ impl SessionManager {
     hop_depth: u8,
   ) -> Option<Option<String>> {
     let base_key = base_account_key(member_key);
+    // v0.7.17: di seluler (Android/iOS) koneksi langsung protokol adalah
+    // SATU-SATUNYA jalur balasan grup Muse/Hark/Cue/Xiaodou/Dot — tidak ada
+    // cadangan WebView seperti desktop. Jadi gerbang sakelar
+    // enable_protocol_transport / obrolan ringan per akun TIDAK berlaku di
+    // seluler: sakelar itu semantiknya "pakai protokol, cadangan WebView"
+    // (bawaan aktif); mematikannya di desktop (atau tersinkron dari desktop)
+    // tidak boleh membuat grup seluler mati total tanpa jalur. Di desktop
+    // sakelar tetap dihormati persis seperti sebelumnya (mati = WebView).
+    // Kill switch Wajib VPN/Proxy tidak terpengaruh: gerbangnya di
+    // send_group_message_inner sebelum pesan tersimpan/terkirim, dan jalur
+    // protokol ini tetap memakai proxy efektif akun.
+    // Akun/spec anggota tidak ditemukan: di seluler itu error terminal yang
+    // spesifik (bukan pesan generik); di desktop tetap None agar cadangan
+    // WebView yang memutuskan.
+    {
+      let missing: Option<&'static str> = {
+        let locked = self.inner.lock().await;
+        if Self::find_group_member_account_locked(&locked, member_key).is_none() {
+          Some("Akun anggota grup ini tidak ditemukan — mungkin sudah dihapus. Keluarkan anggota itu dari grup atau tambahkan akunnya lagi, lalu coba lagi")
+        } else if resolve_provider(&member_key.provider_id).is_none() {
+          Some("Penyedia anggota grup ini tidak dikenali aplikasi — keluarkan anggota itu dari grup, lalu coba lagi")
+        } else {
+          None
+        }
+      };
+      if let Some(msg) = missing {
+        if cfg!(not(desktop)) {
+          self
+            .update_group_message_state(
+              app,
+              group_id,
+              msg_id,
+              GroupReplyStatus::Error,
+              None,
+              Some(Some(msg.to_string())),
+              true,
+            )
+            .await;
+          return Some(None);
+        }
+        return None;
+      }
+    }
     let (enabled, proxy_url, timezone, entry_url, bound_thread_url) = {
       let locked = self.inner.lock().await;
       let Some(acc) = Self::find_group_member_account_locked(&locked, member_key) else {
         return None;
       };
+      #[cfg(desktop)]
       if !locked.store.settings.enable_protocol_transport
         && !acc.lightweight_chat
         && !member_key.provider_id.is_cue()
@@ -29423,16 +29532,23 @@ impl SessionManager {
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
     };
     if missing_member_auth {
+      // v0.7.17: Muse/Hark ikut terminal NeedsAuth di seluler (seperti
+      // Cue/Xiaodou/Dot dan mode obrolan ringan langsung) dengan pesan
+      // cookie yang spesifik. Di desktop Muse/Hark tetap None agar
+      // cadangan WebView bisa menjawab / memicu login ulang di sana.
       if member_key.provider_id.is_cue()
         || member_key.provider_id.is_xiaodou()
         || member_key.provider_id.is_dot()
+        || cfg!(not(desktop))
       {
         let msg = if member_key.provider_id.is_cue() {
           "Kredensial login Cue tidak terbaca, silakan otorisasi ulang"
         } else if member_key.provider_id.is_dot() {
           "Selesaikan otorisasi OpenAI browser sistem di halaman akun Dot terlebih dahulu"
-        } else {
+        } else if member_key.provider_id.is_xiaodou() {
           "Cookie login Xiaodou tidak terbaca, silakan login kembali atau impor Cookie"
+        } else {
+          "Cookie login tidak terbaca — buka akun ini di Web, pastikan sudah login, lalu kembali dan coba lagi"
         };
         self
           .update_group_message_state(
@@ -30124,7 +30240,7 @@ impl SessionManager {
                 msg_id,
                 GroupReplyStatus::Error,
                 None,
-                Some(Some("Perangkat seluler hanya mendukung koneksi langsung protokol Hark / Muse atau anggota OpenAI API, pastikan akun sudah login dan koneksi langsung protokol telah diaktifkan".to_string())),
+                Some(Some("Jalur koneksi langsung anggota ini tidak bisa dimulai di perangkat seluler — periksa akun anggota (sudah login di Web dan mode koneksinya valid), lalu coba lagi".to_string())),
                 true,
               )
               .await;
@@ -33069,6 +33185,9 @@ mod tests {
       active_cue_agent_uid: None,
       label: None,
       label_color: None,
+      display_name: None,
+      profile_color: None,
+      profile_avatar: None,
     }
   }
 
@@ -33622,6 +33741,9 @@ mod tests {
         String::new(),
         vec![],
         None,
+        None,
+        None,
+        None,
       )
       .await
       .expect("create api agent");
@@ -33638,6 +33760,9 @@ mod tests {
         String::new(),
         "claude".to_string(),
         vec!["-p".to_string()],
+        None,
+        None,
+        None,
         None,
       )
       .await

@@ -183,6 +183,44 @@ final class LegacyCookieVault {
   }
 }
 
+// v0.7.17-ID: SATU instance WKWebsiteDataStore per akun, dipakai bersama
+// oleh WebView akun dan jalur export/import/copy cookie plugin.
+// WKWebsiteDataStore(forIdentifier:) membuat objek BARU setiap dipanggil;
+// objek-objek itu menunjuk data disk yang sama tetapi proses jaringan/
+// cookie store dalam memorinya berbeda, sehingga cookie sesi yang baru
+// terbentuk di WebView (login Web) bisa tidak terlihat oleh instance baru
+// yang dibuat exportProfileCookies — mode obrolan ringan lalu melaporkan
+// "Cookie login tidak terbaca" padahal sesi Web hidup. Cache ini membuat
+// semua jalur membaca cookie store yang persis sama dengan WebView.
+@available(iOS 17.0, *)
+final class AccountDataStoreCache {
+  static let shared = AccountDataStoreCache()
+
+  private let lock = NSLock()
+  private var stores: [UUID: WKWebsiteDataStore] = [:]
+
+  private init() {}
+
+  func store(for uuid: UUID) -> WKWebsiteDataStore {
+    lock.lock()
+    defer { lock.unlock() }
+    if let existing = stores[uuid] {
+      return existing
+    }
+    let created = WKWebsiteDataStore(forIdentifier: uuid)
+    stores[uuid] = created
+    return created
+  }
+
+  // Wajib sebelum WKWebsiteDataStore.remove(forIdentifier:): store yang
+  // masih dipegang cache tidak bisa dihapus WebKit.
+  func evict(_ uuid: UUID) {
+    lock.lock()
+    stores.removeValue(forKey: uuid)
+    lock.unlock()
+  }
+}
+
 final class AccountSessionCoordinator {
   static let shared = AccountSessionCoordinator()
 
@@ -422,6 +460,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var probeTimer: Timer?
   private var staleResetDone = false
   private var hasConfirmedAuth = false
+  private var lastCookieSyncAt: Date?
 
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
@@ -437,6 +476,19 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private let popupDomainLabel = UILabel()
   private let popupCloseButton = UIButton(type: .system)
   private let popupWebSlot = UIView()
+
+  // v0.7.17-ID: bilah atas adaptif. Mode ditentukan dari lebar aman yang
+  // benar-benar tersedia (dikurangi safe-area notch) dan lebar teks tombol
+  // terukur, bukan dari orientasi saja: teks penuh bila muat dengan judul
+  // yang masih terbaca, ikon saja (⇄/↻, dan ← bila perlu) di layar sempit.
+  private enum HeaderLayoutMode: Equatable {
+    case fullText
+    case compactIcons
+    case iconOnly
+  }
+  private var headerHeightConstraint: NSLayoutConstraint?
+  private var appliedHeaderMode: HeaderLayoutMode?
+  private var appliedHeaderLanguage: String?
 
   private var mainWebView: WKWebView?
   private var popupWebView: WKWebView?
@@ -462,6 +514,23 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     bindSessionSpec(currentSpec)
   }
 
+  // v0.7.17-ID: rotasi/resize/safe-area berubah hanya menyesuaikan bilah
+  // atas; sesi WebView tidak diikat ulang.
+  override func viewWillLayoutSubviews() {
+    super.viewWillLayoutSubviews()
+    updateHeaderLayout()
+  }
+
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    updateHeaderLayout()
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    updateHeaderLayout()
+  }
+
   deinit {
     probeTimer?.invalidate()
     AccountSessionCoordinator.shared.detachController(self)
@@ -479,6 +548,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     separator.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(separator)
 
+    // v0.7.17-ID: tombol tidak boleh terjepit/terpotong — prioritas kompresi
+    // dan hugging tertinggi, target sentuh minimal 44x44pt. Judul yang
+    // menyusut (prioritas rendah, truncatingMiddle), bukan tombol.
+    for button in [backButton, switchAccountButton, reloadButton, popupCloseButton] {
+      button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+      button.titleLabel?.lineBreakMode = .byClipping
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      button.setContentHuggingPriority(.required, for: .horizontal)
+      button.setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
     backButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
     backButton.addTarget(self, action: #selector(handleBackTapped), for: .touchUpInside)
     backButton.translatesAutoresizingMaskIntoConstraints = false
@@ -487,11 +567,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
     titleLabel.textColor = .label
     titleLabel.textAlignment = .center
+    titleLabel.numberOfLines = 1
     titleLabel.lineBreakMode = .byTruncatingMiddle
+    titleLabel.setContentCompressionResistancePriority(UILayoutPriority(100), for: .horizontal)
+    titleLabel.setContentHuggingPriority(UILayoutPriority(100), for: .horizontal)
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(titleLabel)
 
     spinner.hidesWhenStopped = true
+    spinner.setContentCompressionResistancePriority(.required, for: .horizontal)
+    spinner.setContentHuggingPriority(.required, for: .horizontal)
     spinner.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(spinner)
 
@@ -519,7 +604,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
     popupDomainLabel.font = .systemFont(ofSize: 13, weight: .medium)
     popupDomainLabel.textColor = .secondaryLabel
+    popupDomainLabel.numberOfLines = 1
     popupDomainLabel.lineBreakMode = .byTruncatingMiddle
+    popupDomainLabel.setContentCompressionResistancePriority(UILayoutPriority(100), for: .horizontal)
+    popupDomainLabel.setContentHuggingPriority(UILayoutPriority(100), for: .horizontal)
     popupDomainLabel.translatesAutoresizingMaskIntoConstraints = false
     popupHeader.addSubview(popupDomainLabel)
 
@@ -531,32 +619,45 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     popupWebSlot.translatesAutoresizingMaskIntoConstraints = false
     popupContainer.addSubview(popupWebSlot)
 
+    // v0.7.17-ID: latar bilah tetap sepenuh lebar, tetapi semua isi
+    // dijangkar ke safeAreaLayoutGuide kiri/kanan (notch lanskap tidak lagi
+    // menelan tombol). Judul mengisi ruang di antara Kembali dan spinner
+    // tanpa centerX required yang dulu berkonflik dan memotong tombol.
+    let headerHeight = headerView.heightAnchor.constraint(equalToConstant: 52)
+    headerHeightConstraint = headerHeight
     NSLayoutConstraint.activate([
       headerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
       headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      headerView.heightAnchor.constraint(equalToConstant: 46),
+      headerHeight,
 
       separator.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
       separator.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
       separator.heightAnchor.constraint(equalToConstant: 0.5),
 
-      backButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
+      backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
       backButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      backButton.heightAnchor.constraint(equalToConstant: 44),
+      backButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
 
-      reloadButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
+      reloadButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
       reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      reloadButton.heightAnchor.constraint(equalToConstant: 44),
+      reloadButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
 
-      switchAccountButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
+      switchAccountButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -6),
       switchAccountButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      switchAccountButton.heightAnchor.constraint(equalToConstant: 44),
+      switchAccountButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
 
-      spinner.trailingAnchor.constraint(equalTo: switchAccountButton.leadingAnchor, constant: -8),
+      spinner.trailingAnchor.constraint(equalTo: switchAccountButton.leadingAnchor, constant: -6),
       spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      spinner.widthAnchor.constraint(equalToConstant: 20),
+      spinner.heightAnchor.constraint(equalToConstant: 20),
 
-      titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: spinner.leadingAnchor, constant: -8),
-      titleLabel.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
+      titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
+      titleLabel.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -8),
       titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       contentContainer.topAnchor.constraint(equalTo: headerView.bottomAnchor),
@@ -572,14 +673,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupHeader.topAnchor.constraint(equalTo: popupContainer.topAnchor),
       popupHeader.leadingAnchor.constraint(equalTo: popupContainer.leadingAnchor),
       popupHeader.trailingAnchor.constraint(equalTo: popupContainer.trailingAnchor),
-      popupHeader.heightAnchor.constraint(equalToConstant: 40),
+      popupHeader.heightAnchor.constraint(equalToConstant: 48),
 
-      popupDomainLabel.leadingAnchor.constraint(equalTo: popupHeader.leadingAnchor, constant: 12),
+      // v0.7.17-ID: kepala popup juga menghormati safe-area kiri/kanan.
+      popupDomainLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
       popupDomainLabel.centerYAnchor.constraint(equalTo: popupHeader.centerYAnchor),
-      popupDomainLabel.trailingAnchor.constraint(lessThanOrEqualTo: popupCloseButton.leadingAnchor, constant: -8),
+      popupDomainLabel.trailingAnchor.constraint(equalTo: popupCloseButton.leadingAnchor, constant: -8),
 
-      popupCloseButton.trailingAnchor.constraint(equalTo: popupHeader.trailingAnchor, constant: -12),
+      popupCloseButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
       popupCloseButton.centerYAnchor.constraint(equalTo: popupHeader.centerYAnchor),
+      popupCloseButton.heightAnchor.constraint(equalToConstant: 44),
+      popupCloseButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
 
       popupWebSlot.topAnchor.constraint(equalTo: popupHeader.bottomAnchor),
       popupWebSlot.leadingAnchor.constraint(equalTo: popupContainer.leadingAnchor),
@@ -588,9 +692,92 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     ])
   }
 
+  // v0.7.17-ID: lebar tombol teks penuh terukur (teks + bantalan isi 6+6,
+  // minimal target sentuh 44). Font tetap (bukan Dynamic Type) seperti
+  // sebelumnya, jadi ukuran ini stabil.
+  private func measuredButtonWidth(_ title: String, font: UIFont) -> CGFloat {
+    let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+    return max(44, ceil(textWidth) + 12)
+  }
+
+  private func updateHeaderLayout() {
+    guard isViewLoaded else { return }
+    let boundsWidth = view.bounds.width
+    guard boundsWidth > 0 else { return }
+
+    // Tinggi bilah: 52 potret, 48 lanskap kompak (tombol tetap 44).
+    let targetHeight: CGFloat = view.bounds.height < boundsWidth ? 48 : 52
+    if let constraint = headerHeightConstraint, constraint.constant != targetHeight {
+      constraint.constant = targetHeight
+    }
+
+    let backFull = AccountSessionLanguage.text("← Back", "← Kembali")
+    let switchFull = AccountSessionLanguage.text("⇄ Switch Account", "⇄ Ganti Akun")
+    let reloadFull = AccountSessionLanguage.text("Refresh", "Muat ulang")
+
+    // Ruang aman nyata: lebar layar dikurangi safe-area notch kiri/kanan,
+    // bantalan tepi 8+8, celah antar unsur (8+8+6+6), dan spinner 20 yang
+    // selalu dicadangkan agar judul tidak melompat saat memuat.
+    let safeWidth = boundsWidth - view.safeAreaInsets.left - view.safeAreaInsets.right
+    let chromeWidth: CGFloat = 8 + 8 + 8 + 8 + 6 + 6 + 20
+    let backWidth = measuredButtonWidth(backFull, font: .systemFont(ofSize: 15, weight: .medium))
+    let switchWidth = measuredButtonWidth(switchFull, font: .systemFont(ofSize: 14, weight: .medium))
+    let reloadWidth = measuredButtonWidth(reloadFull, font: .systemFont(ofSize: 14, weight: .medium))
+
+    // Judul minimal 72pt agar tetap terbaca ("Muse · …"); di bawah itu
+    // tombol kanan menjadi ikon saja, dan Kembali ikut ikon bila masih
+    // sempit. Contoh potret iPhone 390pt Bahasa Indonesia: teks penuh
+    // butuh ±393pt sehingga mode ikon terpilih dan judul mendapat ±160pt;
+    // lanskap ±750pt aman teks penuh utuh.
+    let minimumTitleWidth: CGFloat = 72
+    let mode: HeaderLayoutMode
+    if chromeWidth + backWidth + switchWidth + reloadWidth + minimumTitleWidth <= safeWidth {
+      mode = .fullText
+    } else if chromeWidth + backWidth + 44 + 44 + minimumTitleWidth <= safeWidth {
+      mode = .compactIcons
+    } else {
+      mode = .iconOnly
+    }
+
+    let language = AccountSessionLanguage.language
+    guard mode != appliedHeaderMode || language != appliedHeaderLanguage else { return }
+    appliedHeaderMode = mode
+    appliedHeaderLanguage = language
+
+    switch mode {
+    case .fullText:
+      backButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+      backButton.setTitle(backFull, for: .normal)
+      switchAccountButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+      switchAccountButton.setTitle(switchFull, for: .normal)
+      reloadButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+      reloadButton.setTitle(reloadFull, for: .normal)
+    case .compactIcons:
+      backButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+      backButton.setTitle(backFull, for: .normal)
+      switchAccountButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .medium)
+      switchAccountButton.setTitle("⇄", for: .normal)
+      reloadButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .medium)
+      reloadButton.setTitle("↻", for: .normal)
+    case .iconOnly:
+      backButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .medium)
+      backButton.setTitle("←", for: .normal)
+      switchAccountButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .medium)
+      switchAccountButton.setTitle("⇄", for: .normal)
+      reloadButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .medium)
+      reloadButton.setTitle("↻", for: .normal)
+    }
+
+    // Label aksesibilitas selalu nama penuh, apa pun mode tampilannya.
+    backButton.accessibilityLabel = AccountSessionLanguage.text("Back", "Kembali")
+    switchAccountButton.accessibilityLabel = AccountSessionLanguage.text("Switch Account", "Ganti Akun")
+    reloadButton.accessibilityLabel = AccountSessionLanguage.text("Refresh", "Muat ulang")
+  }
+
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
     if mainWebView != nil {
-      persistLegacyCookiesIfNeeded()
+      // Sinkron cookie akun sebelumnya sebelum WebView diganti.
+      persistLegacyCookiesIfNeeded(force: true)
     }
     currentSpec = spec
     committedSent = false
@@ -598,10 +785,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     capturedTypedIdentity = ""
     staleResetDone = false
     hasConfirmedAuth = false
-    backButton.setTitle(AccountSessionLanguage.text( "← Back",  "← Kembali"), for: .normal)
-    switchAccountButton.setTitle(AccountSessionLanguage.text( "⇄ Switch Account",  "⇄ Ganti Akun"), for: .normal)
-    reloadButton.setTitle(AccountSessionLanguage.text( "Refresh",  "Muat ulang"), for: .normal)
+    // v0.7.17-ID: judul tombol bilah atas dipilih updateHeaderLayout()
+    // (teks penuh/ikon sesuai lebar aman); paksa gambar ulang karena
+    // bahasa bisa berubah antar sesi.
+    appliedHeaderMode = nil
+    appliedHeaderLanguage = nil
+    updateHeaderLayout()
     popupCloseButton.setTitle(AccountSessionLanguage.text( "Close",  "Tutup"), for: .normal)
+    popupCloseButton.accessibilityLabel = AccountSessionLanguage.text("Close", "Tutup")
     titleLabel.text = AccountSessionLanguage.localizeTitle("\(spec.providerName) · \(spec.alias)")
 
     closePopupWebView()
@@ -620,7 +811,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
     let dataStore: WKWebsiteDataStore
     if #available(iOS 17.0, *) {
-      let persistentStore = WKWebsiteDataStore(forIdentifier: uuid)
+      // v0.7.17-ID: instance bersama dari cache, bukan objek baru —
+      // export cookie mode ringan membaca store yang sama persis.
+      let persistentStore = AccountDataStoreCache.shared.store(for: uuid)
       if let proxyRaw = spec.proxyUrl, !proxyRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         if let proxyCfg = Self.buildHttpConnectProxyConfig(raw: proxyRaw) {
           persistentStore.proxyConfigurations = [proxyCfg]
@@ -696,16 +889,28 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
   }
 
-  private func persistLegacyCookiesIfNeeded() {
-    if #available(iOS 17.0, *) {
-      return
-    }
+  // v0.7.17-ID: sinkron cookie dari WebView yang hidup ke vault aplikasi
+  // di SEMUA versi iOS (sebelumnya iOS 17+ no-op dan mengandalkan instance
+  // dataStore baru saat export, yang bisa tidak melihat cookie sesi login
+  // Web — akar error mode ringan "Cookie login tidak terbaca"). Vault
+  // menjadi cadangan export bila store kosong, mis. setelah aplikasi
+  // dimulai ulang. Probe auth berjalan tiap 1,1 detik, jadi sinkron
+  // dibatasi 5 detik kecuali dipaksa (kembali/tutup/ganti akun/selesai
+  // muat). Nilai cookie tidak pernah dicatat ke log/UI.
+  private func persistLegacyCookiesIfNeeded(force: Bool = false) {
     guard let cookieStore = mainWebView?.configuration.websiteDataStore.httpCookieStore else {
       return
     }
+    let now = Date()
+    if !force, let last = lastCookieSyncAt, now.timeIntervalSince(last) < 5 {
+      return
+    }
+    lastCookieSyncAt = now
     let uuid = currentSpec.uuid
     cookieStore.getAllCookies { cookies in
-      LegacyCookieVault.shared.saveCookies(uuid: uuid, cookies: cookies)
+      if !cookies.isEmpty {
+        LegacyCookieVault.shared.saveCookies(uuid: uuid, cookies: cookies)
+      }
     }
   }
 
@@ -717,7 +922,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func closeFromManager() {
-    persistLegacyCookiesIfNeeded()
+    persistLegacyCookiesIfNeeded(force: true)
     probeTimer?.invalidate()
     probeTimer = nil
     closePopupWebView()
@@ -732,7 +937,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       closePopupWebView()
       return
     }
-    persistLegacyCookiesIfNeeded()
+    persistLegacyCookiesIfNeeded(force: true)
     probeTimer?.invalidate()
     probeTimer = nil
     let spec = currentSpec
@@ -888,7 +1093,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if webView === mainWebView {
       spinner.stopAnimating()
-      persistLegacyCookiesIfNeeded()
+      persistLegacyCookiesIfNeeded(force: true)
       runProbeTick()
     }
     if currentSpec.providerId == "muse", AccountSessionCoordinator.shared.isGoogleOAuthHost(webView.url) {
@@ -1074,6 +1279,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       } else if loggedOut {
         self.consecutiveLoggedOutCount += 1
         if self.consecutiveLoggedOutCount >= 2 {
+          LegacyCookieVault.shared.deleteProfile(uuid: spec.uuid)
           AccountSessionCoordinator.shared.emitSessionLoggedOut(spec: spec)
           if stale && !self.staleResetDone && self.hasConfirmedAuth && self.capturedTypedIdentity.isEmpty {
             self.staleResetDone = true

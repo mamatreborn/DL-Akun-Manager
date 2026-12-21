@@ -53,7 +53,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.webkit.ProxyConfig
@@ -1107,10 +1106,10 @@ class AccountWebActivity : AppCompatActivity() {
         }
         AccountSessionCoordinator.attachActivity(this)
         buildNativeHierarchy()
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
-        }
+        // v0.7.18-ID: ikon status bar/navbar mengikuti tema aplikasi
+        // (sebelumnya dipaksa ikon gelap + bilah selalu terang, jadi di tema
+        // gelap bilah akun menyatu/bertabrakan dengan status bar sistem).
+        AppThemeBars.applyToWindow(this, AppThemeBars.isDark(this))
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -1240,8 +1239,9 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun buildNativeHierarchy() {
+        val palette = AppThemeBars.palette(AppThemeBars.isDark(this))
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F7F7F7"))
+            setBackgroundColor(palette.pageBg)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1259,7 +1259,7 @@ class AccountWebActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#EDEDED"))
+            setBackgroundColor(palette.barBg)
             setPadding(dp(10), dp(6), dp(12), dp(6))
             minimumHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(
@@ -1270,6 +1270,8 @@ class AccountWebActivity : AppCompatActivity() {
 
         backBtn = Button(this).apply {
             textSize = 13f
+            setTextColor(palette.text)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(palette.capsuleBg)
             isAllCaps = false
             setOnClickListener {
                 if (popupWebView != null) {
@@ -1281,7 +1283,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         headerTitleView = TextView(this).apply {
-            setTextColor(Color.parseColor("#191919"))
+            setTextColor(palette.text)
             textSize = 15f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1298,6 +1300,8 @@ class AccountWebActivity : AppCompatActivity() {
         // kembali ke daftar akun.
         switchAccountBtn = Button(this).apply {
             textSize = 13f
+            setTextColor(palette.text)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(palette.capsuleBg)
             isAllCaps = false
             setOnClickListener {
                 if (popupWebView != null) {
@@ -1310,6 +1314,8 @@ class AccountWebActivity : AppCompatActivity() {
 
         refreshBtn = Button(this).apply {
             textSize = 13f
+            setTextColor(palette.text)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(palette.capsuleBg)
             isAllCaps = false
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
@@ -1359,7 +1365,7 @@ class AccountWebActivity : AppCompatActivity() {
         popupOverlayRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(palette.pageBg)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1369,7 +1375,7 @@ class AccountWebActivity : AppCompatActivity() {
         val popupHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#F2F5FA"))
+            setBackgroundColor(palette.barBg)
             setPadding(dp(12), dp(6), dp(10), dp(6))
             minimumHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
@@ -1380,7 +1386,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         popupDomainLabel = TextView(this).apply {
             text = ""
-            setTextColor(Color.parseColor("#111827"))
+            setTextColor(palette.text)
             textSize = 13f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1393,6 +1399,8 @@ class AccountWebActivity : AppCompatActivity() {
 
         closePopupBtn = Button(this).apply {
             textSize = 12f
+            setTextColor(palette.text)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(palette.capsuleBg)
             isAllCaps = false
             setOnClickListener {
                 destroyPopupWebView()
@@ -1420,9 +1428,9 @@ class AccountWebActivity : AppCompatActivity() {
             setPadding(dp(12), dp(8), dp(8), dp(8))
             elevation = dp(6).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.WHITE)
+                setColor(palette.capsuleBg)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#CBD5E1"))
+                setStroke(dp(1), palette.divider)
             }
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1435,7 +1443,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         downloadBannerText = TextView(this).apply {
             text = ""
-            setTextColor(Color.parseColor("#111827"))
+            setTextColor(palette.text)
             textSize = 12.5f
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
