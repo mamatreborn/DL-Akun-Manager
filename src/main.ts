@@ -41,6 +41,7 @@ import {
   normalizeHexColor,
   normalizeProfileAvatar,
   profileInitial,
+  resolveAccountProfileName,
   resolveDisplayName,
 } from "./profileTheme";
 import {
@@ -2534,8 +2535,12 @@ function currentAccentHex(): string {
 function accountDisplayName(
   acc: Pick<AccountRecord, "alias" | "displayName"> | null | undefined
 ): string {
-  if (!acc) return "";
-  return resolveDisplayName(acc.displayName, accountDisplayName(acc));
+  // v0.7.20-ID: fallback = alias asli yang dilokalkan. v0.7.19 keliru
+  // memakai accountDisplayName(acc) sendiri sebagai fallback sehingga
+  // rekursi tak berujung (RangeError) di setiap render yang menampilkan
+  // nama akun — sesudah impor .dlam muncul toast Uncaught, lalu buka
+  // aplikasi blank putih karena render pertama gagal sebelum innerHTML.
+  return resolveAccountProfileName(acc, acc ? localizeAccountAlias(acc.alias) : "");
 }
 
 function externalDisplayName(
@@ -3164,8 +3169,8 @@ function renderLabelChipHtml(label: string, colorId: string | null | undefined):
 function renderAccountLabelChipHtml(acc: AccountRecord): string {
   return renderLabelChipHtml(acc.label ?? "", acc.labelColor);
 }
-// v0.7.19-ID: pemilih warna aksen aplikasi (Saya -> Warna aksen, dan
-// Pengaturan -> Umum). Preset + warna bebas; pilihan langsung berlaku
+// v0.7.19-ID: pemilih warna aksen aplikasi (Pengaturan aplikasi ->
+// Umum; v0.7.20-ID bagian terbuka di daftar Saya dihapus atas permintaan Vivi). Preset + warna bebas; pilihan langsung berlaku
 // dan tersimpan per perangkat. Tombol bawaan mengembalikan hijau.
 function renderAccentPickerHtml(): string {
   const current = currentAccentHex();
@@ -3594,7 +3599,7 @@ function showInlineNotice(text: string): void {
 
 function scheduleDesktopNoticeDismiss(text: string): void {
   clearDesktopNoticeTimer();
-  const isErr = /失败|错误|异常|拒绝|无法|失效|超时|failed|error|denied|invalid|expired|timeout|forbidden/i.test(text);
+  const isErr = /失败|错误|异常|拒绝|无法|失效|超时|failed|error|denied|invalid|expired|timeout|forbidden|kesalahan|something went wrong/i.test(text);
   // v0.6.3-ID: pemberitahuan pembaruan tampil lebih lama supaya sempat dibaca.
   const isUpdateNotice =
     text.startsWith("Pembaruan tersedia") || text.startsWith("Update available");
@@ -3627,7 +3632,7 @@ function renderDesktopNoticeToast(state: ManagerSnapshot): string {
   const rawText = state.notice?.trim();
   if (!rawText) return "";
   const text = tBackend(rawText);
-  const isErr = /失败|错误|异常|拒绝|无法|失效|超时|failed|error|denied|invalid|expired|timeout|forbidden/i.test(rawText);
+  const isErr = /失败|错误|异常|拒绝|无法|失效|超时|failed|error|denied|invalid|expired|timeout|forbidden|kesalahan|something went wrong/i.test(rawText);
   return `
     <div id="wx-top-toast" class="wx-top-toast ${isErr ? "is-error" : "is-info"}" role="status" aria-live="polite">
       <span class="wx-top-toast-dot" aria-hidden="true"></span>
@@ -3654,7 +3659,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.19";
+const DL_APP_VERSION = "0.7.20";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -12384,6 +12389,18 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
   const supportsPool = supportsAccountProxy(state.platform);
   const poolCount = (state.proxyPools ?? []).length;
   const extCount = (state.externalAgents ?? []).length;
+  // v0.7.20-ID: hitung sekali per render — sebelumnya collectDashboard-
+  // AlertItems jalan 2x dan accountHealthCounts 3x dalam satu template.
+  const dashboardAlertCount = collectDashboardAlertItems(state).length;
+  const healthCounts = accountHealthCounts(state);
+  const healthSummary = (() => {
+    const parts: string[] = [];
+    if (healthCounts.ok > 0) parts.push(t("{0} sehat", healthCounts.ok));
+    if (healthCounts.warn > 0) parts.push(t("{0} perhatian", healthCounts.warn));
+    if (healthCounts.bad > 0) parts.push(t("{0} bermasalah", healthCounts.bad));
+    if (healthCounts.unchecked > 0) parts.push(t("{0} belum dicek", healthCounts.unchecked));
+    return parts.length > 0 ? parts.join(" · ") : t("Uji sesi, kuota, dan jalur semua akun");
+  })();
 
   return `
     <div class="mobile-im-header wx-mob-header">
@@ -12407,16 +12424,16 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("Dasbor kuota dan status masuk (2)")}</span>
               <span class="me-cell-sub">${tHtml("Periksa kuota dan masa berlaku cookie, lalu beralih akun")}</span>
             </span>
-            ${collectDashboardAlertItems(state).length > 0 ? `<span class="me-update-badge">${tHtml("Notifikasi {0}", collectDashboardAlertItems(state).length)}</span>` : ""}
+            ${dashboardAlertCount > 0 ? `<span class="me-update-badge">${tHtml("Notifikasi {0}", dashboardAlertCount)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-account-health-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_HEALTH}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("Kesehatan akun")}</span>
-              <span class="me-cell-sub">${escapeHtml((() => { const c = accountHealthCounts(state); const parts: string[] = []; if (c.ok > 0) parts.push(t("{0} sehat", c.ok)); if (c.warn > 0) parts.push(t("{0} perhatian", c.warn)); if (c.bad > 0) parts.push(t("{0} bermasalah", c.bad)); if (c.unchecked > 0) parts.push(t("{0} belum dicek", c.unchecked)); return parts.length > 0 ? parts.join(" · ") : t("Uji sesi, kuota, dan jalur semua akun"); })())}</span>
+              <span class="me-cell-sub">${escapeHtml(healthSummary)}</span>
             </span>
-            ${accountHealthCounts(state).bad > 0 ? `<span class="me-update-badge">${accountHealthCounts(state).bad}</span>` : ""}
+            ${healthCounts.bad > 0 ? `<span class="me-update-badge">${healthCounts.bad}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
           <button id="open-custom-provider-btn" class="me-cell" type="button">
@@ -12561,14 +12578,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
           </button>
-          <div class="me-cell me-accent-cell">
-            <span class="me-cell-icon"><span class="me-accent-dot" style="background:${currentAccentHex()}"></span></span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("Warna aksen")}</span>
-              <span class="me-cell-sub">${tHtml("Warna utama aplikasi pilihanmu sendiri")}</span>
-              ${renderAccentPickerHtml()}
-            </span>
-          </div>
           <button id="check-update-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_UPDATE}</span>
             <span class="me-cell-main">
@@ -15178,7 +15187,64 @@ function reportAppVisibility(foregroundOverride?: boolean): void {
   });
 }
 
+// v0.7.20-ID: batas pengaman render. Error saat menyusun layar tidak
+// boleh memblankkan aplikasi (kasus v0.7.19: RangeError nama tampilan
+// membuat buka aplikasi blank putih total). Layar lama yang masih utuh
+// dipertahankan + pesan Bahasa Indonesia; layar kosong diganti layar
+// pemulihan dengan tombol Coba lagi / Muat ulang. Detail teknis hanya
+// ke console, tidak pernah jadi toast mentah "Uncaught ..." ke pengguna.
+let renderErrorToastTimer: number | undefined;
+function showRenderErrorToast(): void {
+  document.querySelector("#render-error-toast")?.remove();
+  const toast = document.createElement("div");
+  toast.id = "render-error-toast";
+  toast.setAttribute("role", "alert");
+  toast.style.cssText =
+    "position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top, 0px) + 12px);z-index:9999;padding:12px 14px;border-radius:12px;background:#b91c1c;color:#fff;font:500 14px/1.45 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.25);";
+  toast.textContent = t(
+    "Terjadi kesalahan saat menampilkan layar. Tampilan sebelumnya dipertahankan — coba lagi, dan bila berulang tutup lalu buka kembali aplikasi."
+  );
+  document.body.appendChild(toast);
+  window.clearTimeout(renderErrorToastTimer);
+  renderErrorToastTimer = window.setTimeout(() => toast.remove(), 6000);
+}
+
+function renderFatalFallback(root: HTMLElement): void {
+  root.innerHTML = `
+    <div data-render-fallback="1" style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:system-ui,sans-serif;">
+      <div style="font-size:18px;font-weight:700;">${tHtml("DL Akun Manager gagal menampilkan layar")}</div>
+      <div style="max-width:420px;opacity:.8;">${tHtml("Data akunmu tidak hilang. Ketuk Coba lagi; bila tetap gagal, ketuk Muat ulang aplikasi.")}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+        <button id="render-retry-btn" type="button" style="padding:10px 22px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-size:15px;">${tHtml("Coba lagi")}</button>
+        <button id="render-reload-btn" type="button" style="padding:10px 22px;border-radius:10px;border:1px solid #94a3b8;background:transparent;color:inherit;font-size:15px;">${tHtml("Muat ulang aplikasi")}</button>
+      </div>
+    </div>`;
+  document.querySelector("#render-retry-btn")?.addEventListener("click", () => render());
+  document.querySelector("#render-reload-btn")?.addEventListener("click", () => {
+    window.location.reload();
+  });
+}
+
 function render(): void {
+  try {
+    renderInner();
+  } catch (err) {
+    console.error("[render] gagal menampilkan layar:", err);
+    const root = document.querySelector<HTMLElement>("#app");
+    if (!root) return;
+    const hasUsableScreen =
+      root.childElementCount > 0 && !root.querySelector("[data-render-fallback]");
+    if (hasUsableScreen) {
+      // Template gagal disusun sebelum innerHTML diganti, jadi layar
+      // lama masih utuh dan tombolnya tetap berfungsi.
+      showRenderErrorToast();
+    } else {
+      renderFatalFallback(root);
+    }
+  }
+}
+
+function renderInner(): void {
   reportAppVisibility();
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) return;
@@ -15386,7 +15452,19 @@ function render(): void {
   }
 }
 
+// v0.7.20-ID: listener di document yang dipasang bindEvents (pemilih
+// templat ⚡) harus dicabut pada render berikutnya. Sebelumnya tiap
+// render menambah satu listener mousedown baru di document yang tidak
+// pernah dilepas — menumpuk tanpa batas, menahan DOM lama di memori,
+// dan tiap sentuhan menjalankan semua handler basi itu (freeze/RAM).
+let bindEventsDocumentAborts: AbortController[] = [];
+function resetBindEventsDocumentListeners(): void {
+  for (const controller of bindEventsDocumentAborts) controller.abort();
+  bindEventsDocumentAborts = [];
+}
+
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  resetBindEventsDocumentListeners();
   const openSyncModal = async () => {
     if (modal.kind !== "none") return;
     let savedRelay = "";
@@ -15622,7 +15700,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const mobileMsgSearchInput = document.querySelector<HTMLInputElement>("#mobile-messages-search");
   mobileMsgSearchInput?.addEventListener("input", () => {
     mobileMessagesQuery = mobileMsgSearchInput.value;
-    rerenderPreservingScroll();
+    // v0.7.20-ID: debounce — sebelumnya tiap ketikan me-render ulang
+    // seluruh aplikasi (daftar + bindEvents), terasa freeze saat mengetik.
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => rerenderPreservingScroll(), 120);
   });
 
   document.querySelector("#mobile-messages-search-clear")?.addEventListener("click", () => {
@@ -15633,7 +15714,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const mobileSearchInput = document.querySelector<HTMLInputElement>("#mobile-contact-search");
   mobileSearchInput?.addEventListener("input", () => {
     mobileContactQuery = mobileSearchInput.value;
-    rerenderPreservingScroll();
+    // v0.7.20-ID: debounce — sebelumnya tiap ketikan me-render ulang
+    // seluruh aplikasi (daftar + bindEvents), terasa freeze saat mengetik.
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => rerenderPreservingScroll(), 120);
   });
 
   document.querySelector("#mobile-contact-search-clear")?.addEventListener("click", () => {
@@ -15685,7 +15769,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   const desktopSearchInput = document.querySelector<HTMLInputElement>("#desktop-search-input");
   desktopSearchInput?.addEventListener("input", () => {
     desktopSearchQuery = desktopSearchInput.value;
-    rerenderPreservingScroll();
+    // v0.7.20-ID: debounce — sebelumnya tiap ketikan me-render ulang
+    // seluruh aplikasi (daftar + bindEvents), terasa freeze saat mengetik.
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => rerenderPreservingScroll(), 120);
   });
 
   document.querySelector("#desktop-search-clear")?.addEventListener("click", () => {
@@ -17257,12 +17344,18 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         showPicker();
       }
     });
-    document.addEventListener("mousedown", (ev) => {
-      if (!pickerOpen) return;
-      const target = ev.target as Node | null;
-      if (target && (menuEl.contains(target) || btnEl.contains(target))) return;
-      hidePicker();
-    });
+    const pickerDocAbort = new AbortController();
+    bindEventsDocumentAborts.push(pickerDocAbort);
+    document.addEventListener(
+      "mousedown",
+      (ev) => {
+        if (!pickerOpen) return;
+        const target = ev.target as Node | null;
+        if (target && (menuEl.contains(target) || btnEl.contains(target))) return;
+        hidePicker();
+      },
+      { signal: pickerDocAbort.signal }
+    );
     inputEl.addEventListener("keydown", (ev) => {
       if (pickerOpen && ev.key === "Escape") {
         ev.preventDefault();
@@ -17616,7 +17709,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     cycleThemeMode();
   });
 
-  // v0.7.19: warna aksen sendiri (Saya + Pengaturan -> Umum).
+  // v0.7.19: warna aksen sendiri (Pengaturan aplikasi -> Umum).
   document.querySelectorAll<HTMLButtonElement>("[data-accent-preset]").forEach((btn) => {
     btn.addEventListener("click", () => setAccentColor(btn.dataset.accentPreset ?? null));
   });
@@ -23749,12 +23842,18 @@ async function invokeWithTimeout<T>(
 function renderBootError(err: unknown): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root) return;
-  const msg = err instanceof Error ? err.message : String(err ?? "Kesalahan tidak diketahui");
+  console.error("[boot] gagal membuka aplikasi:", err);
+  const rawMsg = err instanceof Error ? err.message : String(err ?? "");
+  // Detail teknis mentah (Uncaught/RangeError/dll) tidak ditampilkan;
+  // pesan yang sudah jelas (mis. timeout Bahasa Indonesia) tetap tampil.
+  const msg = /uncaught|rangeerror|maximum call stack|typeerror|referenceerror/i.test(rawMsg)
+    ? t("Terjadi kesalahan di aplikasi. Coba lagi; bila berulang, tutup lalu buka kembali aplikasi.")
+    : rawMsg || t("Terjadi kesalahan di aplikasi. Coba lagi; bila berulang, tutup lalu buka kembali aplikasi.");
   root.innerHTML = `
-    <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:system-ui,sans-serif;">
-      <div style="font-size:18px;font-weight:700;">DL Akun Manager gagal dibuka</div>
+    <div data-render-fallback="1" style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:system-ui,sans-serif;">
+      <div style="font-size:18px;font-weight:700;">${tHtml("DL Akun Manager gagal dibuka")}</div>
       <div style="max-width:420px;opacity:.8;">${escapeHtml(msg)}</div>
-      <button id="boot-retry-btn" type="button" style="padding:10px 22px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-size:15px;">Coba lagi</button>
+      <button id="boot-retry-btn" type="button" style="padding:10px 22px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-size:15px;">${tHtml("Coba lagi")}</button>
     </div>`;
   document.querySelector("#boot-retry-btn")?.addEventListener("click", () => {
     window.location.reload();
@@ -23780,20 +23879,45 @@ async function bootstrap(): Promise<void> {
     render();
   }
   // v0.6.5-ID: jangan biarkan error tak tertangani membuat layar blank diam-diam.
-  window.addEventListener("unhandledrejection", (ev) => {
-    const reason = (ev as PromiseRejectionEvent).reason;
-    const msg = reason instanceof Error ? reason.message : String(reason ?? "Kesalahan tidak diketahui");
-    if (snapshot) {
-      snapshot = { ...snapshot, notice: msg };
-      render();
+  // v0.7.20-ID: pesan mentah ("Uncaught RangeError: ...") tidak lagi
+  // ditampilkan ke pengguna dan handler tidak boleh memicu render
+  // berantai — render yang gagal di dalam handler error akan memicu
+  // error baru dan handler yang sama lagi (rekursi/loop). Detail teknis
+  // hanya ke console; pengguna melihat pesan Bahasa Indonesia yang jelas.
+  let handlingGlobalError = false;
+  const reportGlobalError = (detail: unknown) => {
+    console.error("[app] error tak tertangani:", detail);
+    if (handlingGlobalError || !snapshot) return;
+    handlingGlobalError = true;
+    try {
+      const friendly = t(
+        "Terjadi kesalahan di aplikasi. Coba lagi; bila berulang, tutup lalu buka kembali aplikasi."
+      );
+      if (snapshot.notice?.trim() !== friendly) {
+        snapshot = { ...snapshot, notice: friendly };
+        scheduleSnapshotRender();
+      }
+    } finally {
+      handlingGlobalError = false;
     }
+  };
+  window.addEventListener("unhandledrejection", (ev) => {
+    reportGlobalError((ev as PromiseRejectionEvent).reason);
   });
   window.addEventListener("error", (ev) => {
-    if (snapshot && ev.message) {
-      snapshot = { ...snapshot, notice: ev.message };
-      render();
-    }
+    if (ev.message) reportGlobalError(ev.error ?? ev.message);
   });
+  // v0.7.20-ID: buka aplikasi lebih cepat — hanya listener snapshot
+  // utama yang ditunggu sebelum layar pertama; listener lain (unduhan,
+  // notifikasi, progres pembaruan, darurat desktop) didaftarkan paralel
+  // tanpa menahan boot, dan kegagalan satu listener tidak lagi
+  // menggagalkan seluruh bootstrap (layar blank).
+  const pendingBootListens: Promise<unknown>[] = [];
+  const trackBootListen = (pending: Promise<unknown>): void => {
+    pendingBootListens.push(
+      pending.catch((err) => console.warn("[boot] listener gagal didaftarkan:", err))
+    );
+  };
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
     const nextSnapshot = event.payload;
@@ -23825,20 +23949,19 @@ async function bootstrap(): Promise<void> {
     dcScanForDesktopActions();
   });
 
-  await listen<DownloadNoticeEvent>("download-event", (event) => {
+  trackBootListen(listen<DownloadNoticeEvent>("download-event", (event) => {
     downloadToast = event.payload;
     clearDownloadToastTimer();
     rerenderPreservingScroll();
     scheduleDownloadToastDismiss();
-  });
+  }));
 
-  try {
-    await listen("desktop-control-emergency-stop", () => {
+  // Platform tanpa pintasan darurat global: tombol Hentikan tetap ada.
+  trackBootListen(
+    listen("desktop-control-emergency-stop", () => {
       dcHandleEmergencyStop();
-    });
-  } catch {
-    // Platform tanpa pintasan darurat global: tombol Hentikan tetap ada.
-  }
+    })
+  );
 
   const navigateNotificationTarget = async (target: NotificationClickTarget) => {
     if (!target) return;
@@ -23882,11 +24005,11 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  await listen<NotificationClickTarget>("notification-open-target", (event) => {
+  trackBootListen(listen<NotificationClickTarget>("notification-open-target", (event) => {
     void navigateNotificationTarget(event.payload);
-  });
+  }));
 
-  await listen<AiReplyNotificationPayload>("ai-reply-notify", (event) => {
+  trackBootListen(listen<AiReplyNotificationPayload>("ai-reply-notify", (event) => {
     const p = event.payload;
     const isFocused = document.hasFocus();
     const viewingSameGroup = Boolean(
@@ -23930,9 +24053,9 @@ async function bootstrap(): Promise<void> {
     if (p.playSound) {
       playReplyNotificationSound(p.kind === "test");
     }
-  });
+  }));
 
-  await listen<UpdateProgressEvent>("update-progress", (event) => {
+  trackBootListen(listen<UpdateProgressEvent>("update-progress", (event) => {
     const evt = event.payload;
     updateState.progress = evt;
     if (evt.stage === "error") {
@@ -23958,7 +24081,7 @@ async function bootstrap(): Promise<void> {
     }
     lastRenderedUpdateStage = evt.stage;
     rerenderPreservingScroll();
-  });
+  }));
 
   document.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement | null;
@@ -24122,7 +24245,6 @@ async function bootstrap(): Promise<void> {
   document.documentElement.dataset.platform = snapshot.platform;
   syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
   applyTheme();
-  await syncNativeLanguage();
   syncViewModeFromSnapshot(snapshot);
   if (isMobilePlatform(snapshot.platform)) {
     const bootPlatform = snapshot.platform;
@@ -24176,6 +24298,9 @@ async function bootstrap(): Promise<void> {
     });
   }
   render();
+  // Bahasa native + listener non-kritis menyusul sesudah layar pertama.
+  void syncNativeLanguage();
+  void Promise.all(pendingBootListens);
   syncDesktopLeftPaneWidthToBackend(true);
   scheduleDesktopLayoutSyncAfterZoom();
   let lastDesktopDrawerEligible = canShowDesktopDrawer();
@@ -24910,4 +25035,14 @@ function bindImChannelEvents(): void {
   });
 }
 
-void bootstrap();
+// v0.7.20-ID: kegagalan bootstrap apa pun tidak boleh berakhir layar
+// putih kosong — tampilkan layar pemulihan bila belum ada layar usable.
+void bootstrap().catch((err) => {
+  console.error("[boot] bootstrap gagal:", err);
+  const root = document.querySelector<HTMLElement>("#app");
+  if (root && (root.childElementCount === 0 || root.querySelector("[data-render-fallback]"))) {
+    renderBootError(err);
+  } else {
+    showRenderErrorToast();
+  }
+});

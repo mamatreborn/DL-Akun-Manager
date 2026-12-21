@@ -13304,25 +13304,7 @@ body.wx-col-resizing * {
   }
 }
 
-/* === v0.7.19: warna aksen sendiri + profil tampilan Agent === */
-.me-accent-cell {
-  align-items: flex-start;
-  cursor: default;
-}
-.me-accent-cell:active {
-  background: transparent;
-}
-.me-accent-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: inline-block;
-  border: 1px solid var(--border-strong);
-}
-.me-accent-cell .me-cell-main {
-  min-width: 0;
-  flex: 1;
-}
+/* === v0.7.19: warna aksen sendiri (Pengaturan -> Umum) + profil Agent === */
 .accent-picker {
   margin-top: 8px;
   display: flex;

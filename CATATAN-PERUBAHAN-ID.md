@@ -1,3 +1,15 @@
+# Catatan Perubahan — DL Akun Manager v0.7.20-ID
+
+## v0.7.20-ID — 🛠️ perbaikan crash sesudah impor .dlam + layar blank putih + lebih ringan/cepat
+
+- **Crash "Uncaught RangeError: Maximum call stack size exceeded" sesudah impor .dlam diperbaiki.** Akarnya: fungsi nama tampilan akun (baru di v0.7.19) memakai dirinya sendiri sebagai nama cadangan, jadi setiap layar yang menampilkan nama akun (Kontak, Pesan, grup, Ganti Akun) berputar tanpa akhir sampai stack habis — impornya sendiri berhasil, yang gagal adalah menampilkan datanya. Sekarang nama custom profil tampil bila diisi, selain itu nama/email asli; backup lama tanpa profil tetap tampil normal. Sesudah impor .dlam data langsung tampil, tanpa toast error.
+- **Buka aplikasi tidak lagi blank putih.** Render pertama yang gagal di v0.7.19 membuat layar kosong total. Sekarang ada pengaman render: bila menyusun layar gagal, tampilan sebelumnya dipertahankan dengan pesan Bahasa Indonesia yang jelas, dan bila layar masih kosong tampil layar pemulihan dengan tombol **Coba lagi** / **Muat ulang aplikasi** — data akun tidak hilang. Pesan teknis mentah seperti "Uncaught ..." tidak lagi ditampilkan ke pengguna (detailnya hanya ke log), dan error global tidak lagi memicu render berantai.
+- **Warna aksen hanya di Pengaturan aplikasi.** Bagian Warna aksen yang terbuka di daftar **Saya** dihapus; pemilih preset + warna bebas tetap berfungsi penuh di **Saya → Pengaturan aplikasi → Umum → Warna aksen**. Baris menu Saya lain tidak berubah.
+- **Lebih ringan dan responsif:** listener pemilih templat ⚡ yang menumpuk di document setiap render (bocor memori, sentuhan makin berat) sekarang dicabut tiap render; pencarian Pesan/Kontak/desktop tidak lagi me-render ulang seluruh aplikasi tiap ketikan (debounce 120 ms, sama seperti pencarian grup); tab Saya menghitung ringkasan dasbor/kesehatan sekali per render (sebelumnya 2–3 kali); buka aplikasi lebih cepat karena listener non-kritis dan bahasa native tidak lagi menahan layar pertama; logo aplikasi/provider diperkecil ke ukuran tampil sebenarnya (bundle frontend terukur turun ±804 KB / ±20%, RAM decode logo jauh lebih kecil) sehingga APK lebih kecil.
+- **Batas jujur:** angka ukuran di atas dari bundle frontend hasil `npm run build` di komputer pengembangan (dist 4.034.469 → 3.230.056 byte), bukan APK final — ukuran APK persisnya terlihat dari artefak GitHub Actions. Rust tidak disentuh di versi ini; bukti akhir tetap build Actions + tes di HP: impor .dlam lalu data tampil tanpa error/blank, tutup-buka aplikasi, tab Browser, Saya tanpa Warna aksen di luar, Pengaturan aplikasi → Umum ada Warna aksen dan berfungsi.
+
+---
+
 # Catatan Perubahan — DL Akun Manager v0.7.19-ID
 
 ## v0.7.19-ID — 🎨 tema aksen warna sendiri + 👤 profil custom setiap Agent (nama, foto, warna)

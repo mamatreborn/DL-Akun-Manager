@@ -136,6 +136,22 @@ export function resolveDisplayName(
   return clean ? clean.slice(0, DISPLAY_NAME_MAX_CHARS) : fallback;
 }
 
+/**
+ * Nama tampilan satu akun hasil impor/tersimpan: nama custom profil
+ * bila diisi, selain itu alias asli (fallbackAlias = alias yang sudah
+ * dilokalkan pemanggil, mis. "Akun yang sudah masuk"). TIDAK boleh
+ * memanggil dirinya sendiri sebagai fallback — v0.7.19 melakukan itu
+ * di main.ts dan setiap render daftar akun meledak RangeError
+ * (Maximum call stack size exceeded) lalu layar blank putih.
+ */
+export function resolveAccountProfileName(
+  acc: { alias?: string | null; displayName?: string | null } | null | undefined,
+  fallbackAlias?: string | null
+): string {
+  if (!acc) return "";
+  return resolveDisplayName(acc.displayName, fallbackAlias ?? acc.alias ?? "");
+}
+
 /** Inisial avatar dari nama tampilan (huruf pertama, kapital). */
 export function profileInitial(name: string | null | undefined): string {
   const first = Array.from((name ?? "").trim())[0];

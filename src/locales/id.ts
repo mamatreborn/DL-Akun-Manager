@@ -1307,4 +1307,10 @@ export const indonesian = {
   "Tampilkan pesan lama ({0})": "Tampilkan pesan lama ({0})",
   "Perintah yang sama masih berjalan, tunggu sebentar.": "Perintah yang sama masih berjalan, tunggu sebentar.",
   "Perintah kehabisan waktu ({0} dtk) — periksa koneksi lalu coba lagi.": "Perintah kehabisan waktu ({0} dtk) — periksa koneksi lalu coba lagi.",
+  "Terjadi kesalahan saat menampilkan layar. Tampilan sebelumnya dipertahankan — coba lagi, dan bila berulang tutup lalu buka kembali aplikasi.": "Terjadi kesalahan saat menampilkan layar. Tampilan sebelumnya dipertahankan — coba lagi, dan bila berulang tutup lalu buka kembali aplikasi.",
+  "DL Akun Manager gagal menampilkan layar": "DL Akun Manager gagal menampilkan layar",
+  "Data akunmu tidak hilang. Ketuk Coba lagi; bila tetap gagal, ketuk Muat ulang aplikasi.": "Data akunmu tidak hilang. Ketuk Coba lagi; bila tetap gagal, ketuk Muat ulang aplikasi.",
+  "Muat ulang aplikasi": "Muat ulang aplikasi",
+  "Terjadi kesalahan di aplikasi. Coba lagi; bila berulang, tutup lalu buka kembali aplikasi.": "Terjadi kesalahan di aplikasi. Coba lagi; bila berulang, tutup lalu buka kembali aplikasi.",
+  "DL Akun Manager gagal dibuka": "DL Akun Manager gagal dibuka",
 } as const;

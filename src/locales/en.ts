@@ -1307,4 +1307,10 @@ export const english = {
   "Tampilkan pesan lama ({0})": "Show older messages ({0})",
   "Perintah yang sama masih berjalan, tunggu sebentar.": "The same command is still running, please wait.",
   "Perintah kehabisan waktu ({0} dtk) — periksa koneksi lalu coba lagi.": "Command timed out ({0}s) — check your connection and try again.",
+  "Terjadi kesalahan saat menampilkan layar. Tampilan sebelumnya dipertahankan — coba lagi, dan bila berulang tutup lalu buka kembali aplikasi.": "Something went wrong while showing the screen. The previous view was kept — try again, and if it keeps happening close and reopen the app.",
+  "DL Akun Manager gagal menampilkan layar": "DL Akun Manager could not show the screen",
+  "Data akunmu tidak hilang. Ketuk Coba lagi; bila tetap gagal, ketuk Muat ulang aplikasi.": "Your account data is not lost. Tap Try again; if it still fails, tap Reload app.",
+  "Muat ulang aplikasi": "Reload app",
+  "Terjadi kesalahan di aplikasi. Coba lagi; bila berulang, tutup lalu buka kembali aplikasi.": "Something went wrong in the app. Try again; if it keeps happening, close and reopen the app.",
+  "DL Akun Manager gagal dibuka": "DL Akun Manager could not open",
 } as const;
