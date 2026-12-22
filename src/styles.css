@@ -12210,6 +12210,7 @@ body.wx-col-resizing * {
   font-weight: 620;
   line-height: 1.2;
   padding: 1px 6px;
+  border: 1px solid transparent;
   border-radius: 999px;
 }
 .account-label-chip.label-biru, .account-label-filter-pill.label-biru { background: rgba(37, 99, 235, 0.14); color: #1d4ed8; border-color: rgba(37, 99, 235, 0.35); }
@@ -12415,40 +12416,6 @@ body.wx-col-resizing * {
   flex: 1;
   min-width: 0;
 }
-.modal-label-colors {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.modal-label-color-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px 4px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--stage-bg);
-  color: var(--text-main);
-  font-size: 11.5px;
-  font-weight: 560;
-  cursor: pointer;
-}
-.modal-label-color-btn.selected {
-  border-color: var(--primary);
-  box-shadow: inset 0 0 0 1.5px var(--primary);
-  font-weight: 700;
-}
-.modal-label-color-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.modal-label-color-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
 /* === Kontrol Desktop (🖥️) === */
 .dc-session-banner {
   display: flex;
@@ -13400,6 +13367,12 @@ body.wx-col-resizing * {
   gap: 10px;
   flex-wrap: wrap;
   min-width: 0;
+  /* v0.7.21-ID: pratinjau dalam kotak lembut persis mockup
+     (avatar/foto + nama + nama asli kecil + tombol Foto). */
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--primary-soft);
 }
 .profile-preview-avatar {
   width: 52px;

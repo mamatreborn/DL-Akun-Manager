@@ -812,6 +812,7 @@ async fn set_app_theme(
 #[tauri::command]
 async fn set_app_language(
   app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
   language: String,
 ) -> Result<(), String> {
@@ -821,6 +822,8 @@ async fn set_app_language(
   if !matches!(language.as_str(), "en" | "id") {
     return Err("Unsupported app language".to_string());
   }
+  // v0.7.22-ID: backend ikut tahu bahasa UI untuk notifikasi sistemnya.
+  mgr.set_ui_language(language == "en");
 
   #[cfg(desktop)]
   {

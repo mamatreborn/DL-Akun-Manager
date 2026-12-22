@@ -26,6 +26,68 @@ export const ACCENT_PRESETS: AccentPreset[] = [
 /** Preset warna profil Agent = preset aksen yang sama. */
 export const PROFILE_COLOR_PRESETS = ACCENT_PRESETS;
 
+/**
+ * v0.7.21-ID: satu warna per akun (avatar/inisial + chip label).
+ * Warna label lama (v0.7.2, kunci id) dipetakan ke hex titiknya yang
+ * sama seperti ACCOUNT_LABEL_COLORS lama di main.ts, supaya migrasi
+ * tidak menggeser warna yang sudah dipilih pengguna.
+ */
+export const ACCOUNT_LABEL_COLOR_HEX: Readonly<Record<string, string>> = {
+  biru: "#2563eb",
+  hijau: "#16a34a",
+  ungu: "#7c3aed",
+  oranye: "#ea580c",
+  merah: "#dc2626",
+  pink: "#db2777",
+  kuning: "#d97706",
+  abu: "#64748b",
+};
+
+/** Hex warna label lama dari kunci id; kunci kosong/aneh -> null. */
+export function labelColorHex(raw: string | null | undefined): string | null {
+  const clean = (raw ?? "").trim().toLowerCase();
+  return ACCOUNT_LABEL_COLOR_HEX[clean] ?? null;
+}
+
+/**
+ * Warna tunggal akun (aturan migrasi v0.7.21-ID): warna profil menang
+ * bila ada; bila warna profil kosong, warna label lama menjadi warna
+ * tunggalnya (avatar ikut warna chip yang dulu dipilih); keduanya
+ * kosong -> null (warna bawaan). Dipakai di semua permukaan render,
+ * jadi data lama langsung menyatu tanpa harus membuka Pengaturan
+ * akun dulu; saat Simpan, kedua field diselaraskan ke warna ini.
+ */
+export function resolveUnifiedProfileColor(
+  profileColor: string | null | undefined,
+  labelColor: string | null | undefined
+): string | null {
+  return normalizeHexColor(profileColor) ?? labelColorHex(labelColor);
+}
+
+/**
+ * Kunci warna label terdekat untuk satu hex (jarak RGB terkecil;
+ * cocok persis mengembalikan kuncinya sendiri). Dipakai saat Simpan
+ * menyelaraskan labelColor lama ke warna tunggal, supaya backup baru
+ * yang dibuka versi lama tetap menampilkan chip sewarna (versi lama
+ * hanya mengenal kunci id, bukan hex bebas). Hex tidak sah -> null.
+ */
+export function nearestLabelColorId(raw: string | null | undefined): string | null {
+  const rgb = hexToRgb(raw ?? "");
+  if (!rgb) return null;
+  let bestId: string | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const [id, hex] of Object.entries(ACCOUNT_LABEL_COLOR_HEX)) {
+    const other = hexToRgb(hex)!;
+    const dist =
+      (rgb.r - other.r) ** 2 + (rgb.g - other.g) ** 2 + (rgb.b - other.b) ** 2;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = id;
+    }
+  }
+  return bestId;
+}
+
 /** Batas panjang data URL avatar tersimpan (~300 KB biner). */
 export const PROFILE_AVATAR_MAX_CHARS = 400_000;
 /** Sisi maksimum avatar hasil perkecil di frontend. */

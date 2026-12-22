@@ -116,7 +116,7 @@ class BrowserActivity : AppCompatActivity() {
       setSingleLine()
       imeOptions = EditorInfo.IME_ACTION_GO
       inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
-      hint = "Alamat web"
+      hint = AccountSessionLanguage.text("Web address", "Alamat web")
       setTextColor(palette.text)
       setHintTextColor(palette.hint)
       textSize = 14f

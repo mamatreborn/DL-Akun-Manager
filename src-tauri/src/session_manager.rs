@@ -5521,6 +5521,10 @@ pub struct SessionManager {
   last_sync_timestamp: AtomicU64,
   minimize_to_tray: AtomicBool,
   auto_approve: AtomicBool,
+  // v0.7.22-ID: bahasa UI dari frontend (set_app_language) untuk string
+  // yang dibuat backend sendiri dan langsung tampil ke pengguna
+  // (notifikasi sistem). Default Bahasa Indonesia.
+  ui_english: AtomicBool,
   ui_zoom_percent: AtomicU16,
   protocol_capture: AtomicBool,
   main_window_focused: AtomicBool,
@@ -5597,6 +5601,7 @@ impl SessionManager {
       last_sync_timestamp: AtomicU64::new(0),
       minimize_to_tray: AtomicBool::new(initial_minimize),
       auto_approve: AtomicBool::new(initial_auto_approve),
+      ui_english: AtomicBool::new(false),
       ui_zoom_percent: AtomicU16::new(initial_ui_zoom),
       protocol_capture: AtomicBool::new(false),
       main_window_focused: AtomicBool::new(true),
@@ -5746,6 +5751,26 @@ impl SessionManager {
     });
   }
 
+  // v0.7.22-ID: frontend melaporkan bahasa UI terpilih; backend memakainya
+  // hanya untuk string buatannya sendiri yang langsung tampil (notifikasi
+  // sistem). Error yang dikembalikan ke frontend tetap Bahasa Indonesia
+  // dan diterjemahkan kamus frontend (BACKEND_EXACT_EN/pola di i18n.ts).
+  pub fn set_ui_language(&self, english: bool) {
+    self.ui_english.store(english, Ordering::SeqCst);
+  }
+
+  fn ui_english(&self) -> bool {
+    self.ui_english.load(Ordering::SeqCst)
+  }
+
+  fn ui_text<'a>(&self, english: &'a str, indonesian: &'a str) -> &'a str {
+    if self.ui_english() {
+      english
+    } else {
+      indonesian
+    }
+  }
+
   #[cfg_attr(not(desktop), allow(dead_code))]
   pub fn minimize_to_tray_enabled(&self) -> bool {
     self.minimize_to_tray.load(Ordering::SeqCst)
@@ -5767,12 +5792,18 @@ impl SessionManager {
     }
   }
 
-  pub(crate) fn format_notification_preview(content: &str, has_media: bool) -> String {
+  pub(crate) fn format_notification_preview(content: &str, has_media: bool, english: bool) -> String {
     let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
       return if has_media {
-        "[Balasan gambar/lampiran diterima]".to_string()
+        if english {
+          "[Image/attachment reply received]".to_string()
+        } else {
+          "[Balasan gambar/lampiran diterima]".to_string()
+        }
+      } else if english {
+        "New reply received".to_string()
       } else {
         "Balasan baru diterima".to_string()
       };
@@ -6026,16 +6057,28 @@ impl SessionManager {
       if let Some((group_name, done, failed)) = summary {
         let mut parts: Vec<String> = Vec::new();
         if done > 0 {
-          parts.push(format!("{done} balasan selesai"));
+          parts.push(if self.ui_english() {
+            format!("{done} replies finished")
+          } else {
+            format!("{done} balasan selesai")
+          });
         }
         if failed > 0 {
-          parts.push(format!("{failed} balasan gagal"));
+          parts.push(if self.ui_english() {
+            format!("{failed} replies failed")
+          } else {
+            format!("{failed} balasan gagal")
+          });
         }
         self
           .notify_ai_reply(
             app,
             "group",
-            format!("Grup {group_name} selesai"),
+            if self.ui_english() {
+              format!("Group {group_name} finished")
+            } else {
+              format!("Grup {group_name} selesai")
+            },
             parts.join(", "),
             None,
             None,
@@ -6109,7 +6152,10 @@ impl SessionManager {
           &acc.alias,
           &provider_label,
           "logged_out",
-          "Sesi login kedaluwarsa, silakan login ulang di dashboard atau beralih ke akun lain yang tersedia",
+          self.ui_text(
+            "Session expired. Sign in again from the dashboard or switch to another available account",
+            "Sesi login kedaluwarsa, silakan login ulang di dashboard atau beralih ke akun lain yang tersedia",
+          ),
         )
         .await;
       return;
@@ -6125,7 +6171,10 @@ impl SessionManager {
           &acc.alias,
           &provider_label,
           "quota_depleted",
-          "Kuota akun saat ini habis, disarankan beralih ke akun lain yang tersedia di dashboard",
+          self.ui_text(
+            "This account's quota is depleted. Switch to another available account from the dashboard",
+            "Kuota akun saat ini habis, disarankan beralih ke akun lain yang tersedia di dashboard",
+          ),
         )
         .await;
     } else {
@@ -6149,9 +6198,15 @@ impl SessionManager {
         self.clear_account_health_alert(key, "cookie_expiring");
       } else if exp <= now || exp.saturating_sub(now) <= 24 * 3600 * 1000 {
         let msg = if exp <= now {
-          "Cookie kedaluwarsa, segera segarkan atau login ulang"
+          self.ui_text(
+            "Cookie expired. Refresh it or sign in again soon",
+            "Cookie kedaluwarsa, segera segarkan atau login ulang",
+          )
         } else {
-          "Cookie akan kedaluwarsa dalam 24 jam, disarankan memperbarui lebih awal"
+          self.ui_text(
+            "Cookie expires within 24 hours. Renew it early",
+            "Cookie akan kedaluwarsa dalam 24 jam, disarankan memperbarui lebih awal",
+          )
         };
         self
           .maybe_emit_account_health_alert(
@@ -6178,10 +6233,22 @@ impl SessionManager {
     if !enable_popup && !enable_sound {
       return Err("Aktifkan setidaknya salah satu dari \"Notifikasi popup sistem\" atau \"Suara notifikasi\"".to_string());
     }
+    let notif_title = self
+      .ui_text(
+        "DL Akun Manager · Notification Test",
+        "DL Akun Manager · Tes Notifikasi",
+      )
+      .to_string();
+    let notif_body = self
+      .ui_text(
+        "AI reply notifications are enabled",
+        "Notifikasi balasan AI telah diaktifkan",
+      )
+      .to_string();
     let payload = AiReplyNotificationPayload {
       kind: "test".to_string(),
-      title: "DL Akun Manager · Tes Notifikasi".to_string(),
-      body: "Notifikasi balasan AI telah diaktifkan".to_string(),
+      title: notif_title.clone(),
+      body: notif_body.clone(),
       provider_id: None,
       account_uuid: None,
       group_id: None,
@@ -6193,6 +6260,8 @@ impl SessionManager {
 
     if enable_popup {
       let app_h = app.clone();
+      let title_owned = notif_title;
+      let body_owned = notif_body;
       tokio::task::spawn_blocking(move || -> Result<(), String> {
         use tauri_plugin_notification::{NotificationExt, PermissionState};
         let notif = app_h.notification();
@@ -6205,8 +6274,8 @@ impl SessionManager {
         }
         notif
           .builder()
-          .title("DL Akun Manager · Tes Notifikasi")
-          .body("Notifikasi balasan AI telah diaktifkan")
+          .title(title_owned)
+          .body(body_owned)
           .show()
           .map_err(|e| format!("Gagal mengirim notifikasi tes: {e}"))
       })
@@ -11278,7 +11347,7 @@ impl SessionManager {
                 .map(|u| u.created_at_ms)
                 .unwrap_or(0);
               if m.created_at_ms == 0 || m.created_at_ms + 5_000 >= prev_user_ts {
-                let preview = Self::format_notification_preview(&clean_text, !media.is_empty());
+                let preview = Self::format_notification_preview(&clean_text, !media.is_empty(), self.ui_english());
                 if !clean_text.is_empty() || !media.is_empty() {
                   notify_msg = Some((format!("Cue · {alias}"), preview));
                 }
@@ -11299,7 +11368,7 @@ impl SessionManager {
             && m.role == "assistant"
             && (!clean_text.is_empty() || !media.is_empty())
           {
-            let preview = Self::format_notification_preview(&clean_text, !media.is_empty());
+            let preview = Self::format_notification_preview(&clean_text, !media.is_empty(), self.ui_english());
             notify_msg = Some((format!("Cue · {alias}"), preview));
           }
 
@@ -14043,7 +14112,7 @@ impl SessionManager {
         && msg.role == "assistant"
         && has_content
       {
-        let preview = Self::format_notification_preview(&msg.content, !msg.media.is_empty());
+        let preview = Self::format_notification_preview(&msg.content, !msg.media.is_empty(), self.ui_english());
         Some((format!("{provider_label} · {display_alias}"), preview))
       } else {
         None
@@ -27444,7 +27513,7 @@ impl SessionManager {
         // Notifikasi menunggu konfirmasi di atas tetap tampil.
         && !group_finished_enabled
       {
-        let preview = Self::format_notification_preview(&m.content, !m.media.is_empty());
+        let preview = Self::format_notification_preview(&m.content, !m.media.is_empty(), self.ui_english());
         Some((format!("{group_name} · {}", m.sender_name), preview))
       } else {
         None
@@ -34480,15 +34549,15 @@ mod tests {
   #[test]
   fn format_notification_preview_truncates_and_handles_media() {
     assert_eq!(
-      SessionManager::format_notification_preview("  Baris pertama\n\nBaris kedua  ", false),
+      SessionManager::format_notification_preview("  Baris pertama\n\nBaris kedua  ", false, false),
       "Baris pertama Baris kedua"
     );
     assert_eq!(
-      SessionManager::format_notification_preview("   ", true),
+      SessionManager::format_notification_preview("   ", true, false),
       "[Balasan gambar/lampiran diterima]"
     );
     let long = "啊".repeat(90);
-    let out = SessionManager::format_notification_preview(&long, false);
+    let out = SessionManager::format_notification_preview(&long, false, false);
     assert_eq!(out.chars().count(), 81);
     assert!(out.ends_with('…'));
   }

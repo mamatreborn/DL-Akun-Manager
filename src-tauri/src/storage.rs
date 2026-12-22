@@ -717,6 +717,12 @@ pub const ACCOUNT_LABEL_COLORS: [&str; 8] = [
 
 /// Normalisasi label akun: teks dipangkas maks 24 karakter, kosong berarti
 /// tanpa label (warna ikut kosong); warna tak dikenal jatuh ke "biru".
+/// v0.7.21-ID: warna kosong/absen berarti memang tanpa warna tunggal
+/// (chip tampil biru bawaan di frontend, avatar warna bawaan) — bukan
+/// diam-diam ditulis "biru", supaya pilihan "Tanpa warna (bawaan)" di
+/// Pengaturan akun bertahan dan tidak hidup lagi sebagai warna biru
+/// saat modal dibuka ulang. Data lama yang labelColor-nya sudah terisi
+/// tetap terbaca apa adanya sebagai migrasi warna tunggal.
 pub fn normalize_account_label(
   raw_label: Option<&str>,
   raw_color: Option<&str>,
@@ -732,12 +738,15 @@ pub fn normalize_account_label(
   if label.is_empty() {
     return (None, None);
   }
-  let color = raw_color
-    .map(str::trim)
-    .filter(|c| ACCOUNT_LABEL_COLORS.contains(c))
-    .unwrap_or("biru")
-    .to_string();
-  (Some(label), Some(color))
+  let raw = raw_color.map(str::trim).unwrap_or_default();
+  let color = if raw.is_empty() {
+    None
+  } else if ACCOUNT_LABEL_COLORS.contains(&raw) {
+    Some(raw.to_string())
+  } else {
+    Some("biru".to_string())
+  };
+  (Some(label), color)
 }
 
 /// Batas panjang data URL avatar profil tersimpan (~300 KB biner);
@@ -2985,11 +2994,13 @@ mod tests {
         { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000013", "alias": "warna-aneh",
           "label": "utama", "label_color": "pelangi" },
         { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000014", "alias": "kosong",
-          "label": "   ", "labelColor": "merah" }
+          "label": "   ", "labelColor": "merah" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-000000000015", "alias": "tanpa-warna",
+          "label": "render foto" }
       ]
     });
     let (store, _) = migrate_from_value(raw).expect("migrate label");
-    assert_eq!(store.accounts.len(), 4);
+    assert_eq!(store.accounts.len(), 5);
     assert_eq!(store.accounts[0].label, None);
     assert_eq!(store.accounts[0].label_color, None);
     assert_eq!(store.accounts[1].label.as_deref(), Some("render video"));
@@ -2998,6 +3009,18 @@ mod tests {
     assert_eq!(store.accounts[2].label_color.as_deref(), Some("biru"));
     assert_eq!(store.accounts[3].label, None);
     assert_eq!(store.accounts[3].label_color, None);
+    // v0.7.21-ID: label tanpa warna tetap tanpa warna (tidak ditulis
+    // "biru"), supaya "Tanpa warna (bawaan)" bertahan.
+    assert_eq!(store.accounts[4].label.as_deref(), Some("render foto"));
+    assert_eq!(store.accounts[4].label_color, None);
+    assert_eq!(
+      normalize_account_label(Some("utama"), Some("")),
+      (Some("utama".to_string()), None)
+    );
+    assert_eq!(
+      normalize_account_label(Some("utama"), Some("ungu")),
+      (Some("utama".to_string()), Some("ungu".to_string()))
+    );
   }
 
   #[test]

@@ -1,5 +1,5 @@
-import { english } from "./locales/en";
-import { indonesian } from "./locales/id";
+import { english } from "./locales/en.ts";
+import { indonesian } from "./locales/id.ts";
 
 export type AppLanguage = "en" | "id";
 
@@ -75,8 +75,10 @@ function lookup(source: string): string | undefined {
 }
 
 let language = loadLanguage();
-document.documentElement.lang = language;
-document.title = "DL Akun Manager";
+if (typeof document !== "undefined") {
+  document.documentElement.lang = language;
+  document.title = "DL Akun Manager";
+}
 
 export function getLanguage(): AppLanguage {
   return language;
@@ -84,8 +86,10 @@ export function getLanguage(): AppLanguage {
 
 export function setLanguage(next: AppLanguage): void {
   language = next;
-  document.documentElement.lang = next;
-  document.title = "DL Akun Manager";
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = next;
+    document.title = "DL Akun Manager";
+  }
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
   } catch {
@@ -313,7 +317,131 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "Saat ini dalam mode pengembangan, versi baru sudah diekstrak ke direktori, silakan ganti secara manual": "Running in development mode; the new version was extracted to a directory, replace it manually",
   "Sudah ada tugas pembaruan yang sedang berjalan": "An update task is already running",
   "Tidak dapat menemukan direktori aplikasi saat ini": "Cannot find the current app directory",
-  "Verifikasi SHA-256 paket pembaruan gagal, silakan coba lagi": "SHA-256 verification of the update package failed, please try again",
+  "Verifikasi SHA-256 paket pembaruan gagal, silakan coba lagi": "SHA-256 verification of the update package failed, please try again",  // v0.7.22-ID: error/notice/status backend Rust yang paling sering tampil ke pengguna.
+  "UUID akun tidak valid": "Invalid account UUID",
+  "Tidak menemukan konfigurasi layanan yang sesuai": "Could not find the matching service configuration",
+  "Identifikasi layanan tidak valid": "Invalid service identifier",
+  "Tidak menemukan grup chat yang sesuai": "Could not find the matching group chat",
+  "Tugas dibatalkan": "Task cancelled",
+  "Tidak menemukan catatan akun yang sesuai": "Could not find the matching account record",
+  "Tidak menemukan akun Cue yang sesuai": "Could not find the matching Cue account",
+  "Login Hark kedaluwarsa": "Hark login expired",
+  "Akun sudah login": "Account already signed in",
+  "Tidak menemukan konfigurasi anggota API / CLI yang sesuai": "Could not find the matching API / CLI member configuration",
+  "Tidak menemukan akun Xiaodou yang sesuai": "Could not find the matching Xiaodou account",
+  "Gagal membaca Cookie akun": "Failed to read the account cookie",
+  "Alamat masuk layanan tidak valid": "Invalid service login address",
+  "Akun menunggu login": "Account waiting for login",
+  "Sudah beralih ke pengambilalihan manual, selesaikan operasi di halaman web lalu klik 「Lanjutkan eksekusi」.": "Switched to manual takeover; finish the operation on the web page, then click “Continue execution”.",
+  "Sesi web hidup — jalur protokol perlu login ulang": "Web session alive — protocol route needs a new login",
+  "Pendamping Browser": "Browser Companion",
+  "Layanan ini belum membuka penyematan dalam aplikasi": "This service does not support in-app embedding yet",
+  "Koneksi habis waktu": "Connection timed out",
+  "Identifikasi data akun tidak valid": "Invalid account data identifier",
+  "Cookie login Hark tidak ada": "No Hark login cookie",
+  "Cookie login Cue tidak ada": "No Cue login cookie",
+  "Catatan tidak diketahui": "Unknown note",
+  "Autentikasi WebDAV gagal, periksa akun atau kata sandi aplikasi": "WebDAV authentication failed; check the account or app password",
+  "Akun ini belum memiliki Cookie yang dapat disalin, silakan login terlebih dahulu": "This account has no cookie that can be copied yet; please log in first",
+  "Tidak menemukan catatan akun yang cocok": "Could not find a matching account record",
+  "Tidak menemukan anggota yang sesuai dengan pesan tersebut": "Could not find the member matching that message",
+  "Tidak menemukan akun ChatGPT Dot yang sesuai": "Could not find the matching ChatGPT Dot account",
+  "Sesi Hark tidak valid": "Invalid Hark session",
+  "Saat ini tidak berada di thread utama macOS": "Not currently on the macOS main thread",
+  "Pengidentifikasi profil akun tidak valid": "Invalid account profile identifier",
+  "Pembuatan belum selesai saat aplikasi terakhir ditutup": "Creation was not finished when the app was last closed",
+  "Long polling aktif": "Long polling active",
+  "Login Pindai Kode": "QR Code Login",
+  "Login Muse kedaluwarsa": "Muse login expired",
+  "Koneksi gagal": "Connection failed",
+  "Kata sandi akses slot Cloudflare tidak cocok (401/403)": "Cloudflare slot access password does not match (401/403)",
+  "Jendela utama tidak ada": "Main window does not exist",
+  "Grup chat target tidak ada": "Target group chat does not exist",
+  "File sudah dipindahkan atau dihapus": "File has been moved or deleted",
+  "Cookie login tidak terbaca, silakan kembali ke web dan muat ulang atau login kembali": "Login cookie could not be read; please go back to the web and reload or log in again",
+  "Cookie login Muse tidak ada": "No Muse login cookie",
+  "Autentikasi proxy gagal (HTTP 407)": "Proxy authentication failed (HTTP 407)",
+  "Alamat layanan relay harus berupa domain HTTPS publik": "The relay service address must be a public HTTPS domain",
+  "Tidak menemukan saluran pesan yang sesuai": "Could not find the matching message channel",
+  "Tidak menemukan pesan balasan yang dapat disinkronkan": "Could not find a reply message that can be synced",
+  "Tidak menemukan pesan balasan yang dapat dicoba lagi": "Could not find a reply message that can be retried",
+  "Tidak menemukan catatan sesi obrolan tunggal yang sesuai": "Could not find the matching direct chat session record",
+  "Tidak menemukan catatan pesan yang sesuai": "Could not find the matching message record",
+  "Tidak menemukan catatan operasi catatan yang sesuai": "Could not find the matching note operation record",
+  "Tidak dapat terhubung ke proxy atau handshake proxy gagal": "Could not connect to the proxy or the proxy handshake failed",
+  "Tidak dapat menulis ke clipboard sistem, coba lagi": "Could not write to the system clipboard; try again",
+  "Terowongan proxy tidak tersedia, periksa proxy akun atau node proxy sistem": "Proxy tunnel unavailable; check the account proxy or system proxy node",
+  "Terdapat konflik kepemilikan UUID, tetap di halaman pengelolaan": "There is a UUID ownership conflict; staying on the manager page",
+  "Tambahkan IP ke daftar putih": "Add the IP to the allowlist",
+  "Sudah dibuat": "Created",
+  "Sudah ada kesimpulan": "A conclusion already exists",
+  "Status permintaan otorisasi terakhir tidak lengkap": "The last authorization request status is incomplete",
+  "Saluran pesan eksternal hanya mendukung desktop": "External message channels are desktop-only",
+  "Saluran iLink WeChat hanya mendukung desktop": "The WeChat iLink channel is desktop-only",
+  "Proxy tidak tersedia": "Proxy unavailable",
+  "Proxy terhubung": "Proxy connected",
+  "Port target tidak valid": "Invalid target port",
+  "Platform saat ini tidak mendukung impor Cookie": "This platform does not support cookie import",
+  "Pesan saat ini tidak memiliki permintaan interaksi atau otorisasi yang menunggu": "This message has no pending interaction or authorization request",
+  "Penungguan callback login Cue terputus": "Waiting for the Cue login callback was interrupted",
+  "Pengguna mengambil alih kendali browser atas inisiatif sendiri": "The user took over browser control on their own initiative",
+  "Pendamping browser hanya mendukung desktop": "The browser companion is desktop-only",
+  "Pemeriksaan kepemilikan akun gagal; kembali ke halaman pengelolaan": "Account ownership check failed; returning to the manager page",
+  "Pembuatan gambar selesai": "Image generation finished",
+  "Pembacaan Cookie akun terputus": "Reading the account cookie was interrupted",
+  "Parameter keputusan persetujuan tidak boleh kosong": "Approval decision parameter must not be empty",
+  "Operasi catatan ini sedang diproses, jangan kirim berulang": "This note operation is being processed; do not send it repeatedly",
+  "Operasi Hark saat ini memerlukan otorisasi atau konfirmasi interaktif, silakan proses di versi web": "This Hark operation needs authorization or interactive confirmation; please handle it in the web version",
+  "Nama grup chat tidak boleh melebihi 32 karakter": "Group chat name must not exceed 32 characters",
+  "Nama grup chat tidak boleh kosong": "Group chat name must not be empty",
+  "Metode HTTP tidak didukung": "HTTP method not supported",
+  "Menulis ke Buku Catatan lokal berdasarkan konten web memerlukan konfirmasi manual, untuk mencegah injeksi prompt tidak langsung.": "Writing to the local Notebook from web content requires manual confirmation, to prevent indirect prompt injection.",
+  "Membaca Cookie akun terputus": "Reading the account cookie was interrupted",
+  "Membaca Cookie akun kehabisan waktu": "Reading the account cookie timed out",
+  "Masukkan nomor HP yang valid (nomor Tiongkok daratan 11 digit atau dengan kode +negara)": "Enter a valid phone number (11-digit mainland China number or with +country code)",
+  "Maksimal 3 file dapat dilampirkan sekaligus": "At most 3 files can be attached at once",
+  "Login Google Hark berhasil. Membuka akun…": "Hark Google login succeeded. Opening the account…",
+  "Layanan ini belum mendukung obrolan tunggal protokol native": "This service does not support native protocol direct chat yet",
+  "Layanan ini belum mendukung konfirmasi otorisasi di tempat": "This service does not support in-place authorization confirmation yet",
+  "Kuota penggunaan tambahan": "Extra usage quota",
+  "Kumpulan proxy yang dipilih tidak ada": "The selected proxy pool does not exist",
+  "Konten tambahan tidak boleh kosong": "Additional content must not be empty",
+  "Koneksi jaringan gagal, periksa proxy atau jaringan": "Network connection failed; check the proxy or network",
+  "Koneksi ekstensi browser sudah terputus": "The browser extension connection has been disconnected",
+  "Jaringan sistem terhubung": "System network connected",
+  "Jaringan menghubungkan ulang": "Network reconnecting",
+  "Isi GitHub Token (harus memiliki izin gist)": "Enter a GitHub token (must have gist permission)",
+  "Hasil detail sudah terkirim": "Detailed result sent",
+  "Hark belum login": "Hark is not logged in yet",
+  "Hanya pesan yang gagal atau menunggu otorisasi yang dapat diklik coba lagi": "Only failed messages or messages waiting for authorization can be retried",
+  "Halaman mengalami error, periksa proxy atau bersihkan lalu login kembali": "The page hit an error; check the proxy or clear it and log in again",
+  "Gagal menulis Cookie akun": "Failed to write the account cookie",
+  "Gagal menginisialisasi klien protokol": "Failed to initialize the protocol client",
+  "Gagal menginisialisasi enkripsi": "Failed to initialize encryption",
+  "Gagal memulai": "Failed to start",
+  "Gagal memuat halaman, periksa alamat proxy dan koneksi akun tersebut": "Failed to load the page; check that account's proxy address and connection",
+  "Format target IPv6 tidak valid": "Invalid IPv6 target format",
+  "Format ID anggota eksternal tidak valid": "Invalid external member ID format",
+  "Domain masuk layanan tidak valid": "Invalid service login domain",
+  "Cookie login Xiaodou (Doubao) tidak ada": "No Xiaodou (Doubao) login cookie",
+  "Catatan telah dibaca, lanjutkan balasan…": "Note read; continuing the reply…",
+  "Catatan operasi yang sesuai tidak ditemukan": "Matching note operation not found",
+  "Catatan disematkan": "Pinned note",
+  "Catatan biasa": "Regular note",
+  "Belum selesai merapikan.": "Tidying up is not finished yet.",
+  "Belum diaktifkan": "Not enabled yet",
+  "Autentikasi endpoint HTTP gagal (401/403), periksa header autentikasi dan token": "HTTP endpoint authentication failed (401/403); check the auth header and token",
+  "Autentikasi ChatGPT Dot kedaluwarsa. Silakan login lagi": "ChatGPT Dot authentication expired. Please log in again",
+  "Anggota tersebut saat ini belum login atau konfigurasinya tidak tersedia, periksa status anggota terlebih dahulu": "That member is not logged in right now or its configuration is unavailable; check the member status first",
+  "Anggota @ yang ditentukan saat ini belum login atau tidak tersedia, silakan pilih ulang": "The specified @ member is not logged in right now or is unavailable; please choose again",
+  "Alamat Xiaodou tidak valid": "Invalid Xiaodou address",
+  "Akun tidak ada, pemuatan telah dicegah": "Account does not exist; loading was prevented",
+  "Akun saat ini belum memiliki izin Dot atau memerlukan langganan Plus / Pro": "This account does not have Dot permission yet or needs a Plus / Pro subscription",
+  "Akun ini sedang membersihkan data lokal. Coba lagi sebentar atau buat ulang": "This account is clearing local data. Try again shortly or recreate it",
+  "Akun Riset Saya (Hark)": "My Research Account (Hark)",
+  "(Buku Catatan saat ini kosong)": "(The Notebook is currently empty)",
+  "Konfigurasi accounts.json lokal rusak, kembali ke halaman pengelolaan": "Local accounts.json configuration is corrupted; returning to the manager page",
+  "Terdeteksi konflik kepemilikan UUID akun, tetap di halaman pengelolaan menunggu penanganan": "Account UUID ownership conflict detected; staying on the manager page awaiting handling",
 };
 
 const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
@@ -343,6 +471,83 @@ const BACKEND_EXACT_ID: Readonly<Record<string, string>> = {
   "Hark 用量": "Penggunaan Hark",
   "套餐": "Paket",
   "周": "Mingguan",
+};
+
+
+// v0.7.22-ID: terjemahan frasa pendek untuk pesan backend bertemplate
+// (mis. "Tidak menemukan akun Cue yang sesuai", "Gagal membuka folder: ...").
+// Hanya kata/frasa UI yang dikenal; nama diri/layanan dibiarkan apa adanya.
+const BACKEND_PHRASE_WORDS: Readonly<Record<string, string>> = {
+  akun: "account", grup: "group", catatan: "record", pesan: "message",
+  konfigurasi: "configuration", anggota: "member", saluran: "channel",
+  layanan: "service", obrolan: "chat", balasan: "reply", sesi: "session",
+  tunggal: "direct", eksternal: "external", operasi: "operation",
+  kumpulan: "pool", node: "node", file: "file", folder: "folder",
+  tautan: "link", halaman: "page", jendela: "window", tugas: "task",
+  templat: "template", jadwal: "schedule", galeri: "gallery",
+  media: "media", gambar: "image", video: "video", foto: "photo",
+  label: "label", profil: "profile", warna: "color", tema: "theme",
+  mode: "mode", koneksi: "connection", jaringan: "network",
+  kesehatan: "health", notifikasi: "notification", izin: "permission",
+  layar: "screen", suara: "sound", bahasa: "language", nama: "name",
+  cookie: "cookie", token: "token", server: "server", browser: "browser",
+  aplikasi: "app", perangkat: "device", pengguna: "user",
+  riwayat: "history", data: "data", isi: "content", hasil: "result",
+  status: "status", alamat: "address", domain: "domain", port: "port",
+  protokol: "protocol", enkripsi: "encryption", cadangan: "backup",
+  sinkronisasi: "sync", unduhan: "download", unggahan: "upload",
+  lampiran: "attachment", kesimpulan: "conclusion", konteks: "context",
+  bersama: "shared", agen: "agent", direktori: "directory",
+  ekstensi: "extension", sistem: "system", utama: "main",
+  sementara: "temporary",
+  langganan: "subscription", relai: "relay", global: "global",
+  lokal: "local", jarak: "remote", jauh: "remote", keluar: "exit",
+  masuk: "login", daftar: "list", putih: "allowlist",
+  antarmuka: "interface", klien: "client", pengukur: "speed",
+  kecepatan: "speed", serial: "serial", handshake: "handshake",
+  karakter: "character", dipilih: "selected",
+  tersedia: "available", sesuai: "matching", cocok: "matching",
+  baru: "new", lama: "old", aktif: "active", terakhir: "last",
+  "kata sandi": "password", "kumpulan proxy": "proxy pool",
+  "grup chat": "group chat", "obrolan grup": "group chat",
+  "saluran pesan": "message channel", "catatan akun": "account record",
+  "jaringan lanjutan": "Advanced network", "mode koneksi": "connection mode",
+  "cek kesehatan": "health check", "ip keluar": "exit IP",
+};
+
+function translateBackendPhrase(phrase: string): string {
+  let out = ` ${phrase.trim()} `;
+  const entries = Object.entries(BACKEND_PHRASE_WORDS).sort(
+    (a, b) => b[0].length - a[0].length
+  );
+  for (const [idWord, enWord] of entries) {
+    out = out.replace(new RegExp(`\\b${idWord}\\b`, "gi"), enWord);
+  }
+  return out.trim().replace(/\s+/g, " ");
+}
+
+const BACKEND_VERB_EN: Readonly<Record<string, string>> = {
+  membuka: "open", membuat: "create", menyimpan: "save", menulis: "write",
+  membaca: "read", mengirim: "send", menginisialisasi: "initialize",
+  mengakses: "access", mendapatkan: "get", mendekode: "decode",
+  meminta: "request", mengunduh: "download", mengunggah: "upload",
+  menghapus: "delete", memuat: "load", memeriksa: "check",
+  menghubungkan: "connect", memulai: "start", menghentikan: "stop",
+  menjalankan: "run", mengurai: "parse", mengekstrak: "extract",
+  menyegarkan: "refresh", mengimpor: "import", mengekspor: "export",
+  menyalin: "copy", mengubah: "change", mengatur: "set",
+  menambahkan: "add", memilih: "choose", mencari: "search",
+  menemukan: "find", menampilkan: "show", menyembunyikan: "hide",
+  menutup: "close", mengaktifkan: "enable", menonaktifkan: "disable",
+  memasang: "install", memperbarui: "update", menguji: "test",
+  memverifikasi: "verify", mengonfigurasi: "configure",
+  mengelola: "manage", membatalkan: "cancel", menyinkronkan: "sync",
+  menarik: "pull", mengunci: "lock", mengikat: "bind",
+  melepaskan: "release", mengeksekusi: "execute", memproses: "process",
+  menangani: "handle", menyelesaikan: "finish", melanjutkan: "continue",
+  mengulangi: "repeat", mengganti: "replace", memindahkan: "move",
+  menggambar: "draw", menghasilkan: "generate", mendaftar: "register",
+  masuk: "log in", keluar: "log out",
 };
 
 const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
@@ -400,6 +605,29 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^Gagal mengunduh paket pembaruan \(HTTP (\d+)\)$/, (_, code) => `Failed to download the update package (HTTP ${code})`],
   [/^Host sumber pembaruan tidak didukung[:：]\s*(.*)$/, (_, host) => `Update source host not supported: ${host}`],
   [/^Pemeriksaan pembaruan gagal \(GitHub API HTTP (\d+)\)$/, (_, code) => `Update check failed (GitHub API HTTP ${code})`],
+  // v0.7.22-ID: keluarga pesan backend bertemplate yang sering tampil.
+  [/^Tidak menemukan (.+?) yang sesuai$/, (_, what) => `Could not find the matching ${translateBackendPhrase(what)}`],
+  [/^Tidak menemukan (.+?) yang cocok$/, (_, what) => `Could not find a matching ${translateBackendPhrase(what)}`],
+  [/^Tidak menemukan (.+?) yang dapat (.+)$/, (_, what, rest) => `Could not find ${translateBackendPhrase(what)} that can ${translateBackendPhrase(rest)}`],
+  [/^Gagal (\w+) (.+?): (.*)$/s, (_, verb, what, err) => BACKEND_VERB_EN[verb] ? `Failed to ${BACKEND_VERB_EN[verb]} ${translateBackendPhrase(what)}: ${tBackend(err)}` : `Failed: ${translateBackendPhrase(`${verb} ${what}`)}: ${tBackend(err)}`],
+  [/^Sesi login (.+?) kedaluwarsa \(HTTP (\d+)\)$/, (_, name, code) => `${name} login session expired (HTTP ${code})`],
+  [/^Sesi login (.+?) kedaluwarsa$/, (_, name) => `${name} login session expired`],
+  [/^Sesi (.+?) kedaluwarsa \(HTTP (\d+)\)$/, (_, name, code) => `${name} session expired (HTTP ${code})`],
+  [/^Login (.+?) kedaluwarsa$/, (_, name) => `${name} login expired`],
+  [/^Cookie login (.+?) tidak ada$/, (_, name) => `No ${name} login cookie`],
+  [/^Kumpulan「(.+?)」· (.+?) \((Tetap|Otomatis)\)$/, (_, pool, node, kind) => `Pool “${pool}” · ${node} (${kind === "Tetap" ? "Pinned" : "Automatic"})`],
+  [/^(.+?) · (.+?) \((Tetap|Otomatis)\)$/, (_, pool, node, kind) => `${pool} · ${node} (${kind === "Tetap" ? "Pinned" : "Automatic"})`],
+  [/^Kumpulan proxy「(.+?)」tersedia \((\d+)\/(\d+) node · (\d+)ms\)$/, (_, pool, ok, total, ms) => `Proxy pool “${pool}” available (${ok}/${total} nodes · ${ms}ms)`],
+  [/^Semua node kumpulan proxy「(.+?)」tidak tersedia: (.*)$/s, (_, pool, err) => `All nodes in proxy pool “${pool}” are unavailable: ${tBackend(err)}`],
+  [/^Tidak ada node yang tersedia di kumpulan proxy yang dipilih \(jika node langganan sudah dicentang, simpan dulu kumpulan proxy\)$/, () => "No node is available in the selected proxy pool (if subscription nodes are checked, save the proxy pool first)"],
+  [/^(.*) · IP keluar (\S+)( \(.+\))?$/s, (_, head, ip, loc) => `${tBackend(head)} · Exit IP ${ip}${loc ?? ""}`],
+  [/^Sinkronisasi selesai: (\d+) akun baru ditambahkan, (\d+) akun diperbarui, (\d+) sesi login akun ditulis$/, (_, a, b, c) => `Sync finished: ${a} new accounts added, ${b} accounts updated, ${c} account login sessions written`],
+  [/^Grup (.+?) selesai$/, (_, name) => `Group ${name} finished`],
+  [/^(\d+) balasan selesai$/, (_, n) => `${n} replies finished`],
+  [/^(\d+) balasan gagal$/, (_, n) => `${n} replies failed`],
+  [/^Tugas (.+?) mengalami error: (.*)$/s, (_, what, err) => `The ${translateBackendPhrase(what)} task hit an error: ${tBackend(err)}`],
+  [/^Selesaikan otorisasi login akun (.+?) tersebut terlebih dahulu$/, (_, name) => `Finish the login authorization for account ${name} first`],
+  [/^Tidak dapat terhubung ke (.+?): (.*)$/s, (_, target, err) => `Could not connect to ${target}: ${tBackend(err)}`],
 ];
 const BACKEND_PATTERN_ID: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
   [/^(.+?)\s*·\s*每日$/, (_, p) => `${tBackend(p)} · Harian`],
@@ -436,8 +664,19 @@ export function tBackend(source: string): string {
   if (!source) return source;
   // Pesan backend baru sudah berbahasa Indonesia; untuk pengguna English,
   // terjemahkan dulu lewat peta Indonesia -> English di bawah.
-  if (language === "en" && Object.hasOwn(BACKEND_EXACT_EN, source.trim())) {
-    return BACKEND_EXACT_EN[source.trim()];
+  if (language === "en") {
+    const trimmedEn = source.trim();
+    if (Object.hasOwn(BACKEND_EXACT_EN, trimmedEn)) {
+      return BACKEND_EXACT_EN[trimmedEn];
+    }
+    // v0.7.22-ID: aturan pola Indonesia->English juga untuk string non-CJK
+    // (sebelumnya return dini di bawah membuat pola ini tidak pernah jalan).
+    for (const [re, formatter] of BACKEND_PATTERN_RULES) {
+      const match = trimmedEn.match(re);
+      if (match) {
+        return formatter(...match);
+      }
+    }
   }
   if (!CJK_RE.test(source)) {
     return source;

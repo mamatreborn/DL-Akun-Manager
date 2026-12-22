@@ -2,6 +2,11 @@
 // Protokol balasan AI di grup: satu blok JSON per balasan, mis.
 // {"aksi":"klik","x":500,"y":300} — koordinat piksel sesuai ukuran
 // screenshot terakhir yang dikirim ke grup.
+// v0.7.22-ID: deskripsi aksi + alasan tidak valid + error tugas tampil ke
+// pengguna (modal persetujuan/riwayat/toast), jadi lewat kamus i18n yang
+// sama. Prompt instruksi ke AI di grup tetap Bahasa Indonesia (isi pesan,
+// bukan UI). i18n aman diimpor di Node (document dijaga), tes tetap jalan.
+import { t } from "./i18n.ts";
 
 export type DesktopAction =
   | { aksi: "screenshot" }
@@ -89,7 +94,7 @@ export function validateDesktopAction(
   height: number
 ): DesktopActionParseResult {
   if (!isRecord(value) || typeof value.aksi !== "string") {
-    return { ok: false, found: false, reason: "Bukan objek aksi." };
+    return { ok: false, found: false, reason: t("Bukan objek aksi.") };
   }
   const aksi = value.aksi.trim().toLowerCase();
   switch (aksi) {
@@ -103,20 +108,20 @@ export function validateDesktopAction(
         return {
           ok: false,
           found: true,
-          reason: `Koordinat (${String(value.x)}, ${String(value.y)}) di luar batas screenshot ${width}×${height}.`,
+          reason: t("Koordinat ({0}, {1}) di luar batas screenshot {2}×{3}.", String(value.x), String(value.y), width, height),
         };
       }
       return { ok: true, action: { aksi, x: value.x, y: value.y } };
     }
     case "ketik": {
       if (typeof value.teks !== "string" || value.teks.length === 0) {
-        return { ok: false, found: true, reason: "Aksi ketik tanpa teks." };
+        return { ok: false, found: true, reason: t("Aksi ketik tanpa teks.") };
       }
       if (value.teks.length > DESKTOP_ACTION_MAX_TEXT) {
         return {
           ok: false,
           found: true,
-          reason: `Teks ketik melebihi ${DESKTOP_ACTION_MAX_TEXT} karakter.`,
+          reason: t("Teks ketik melebihi {0} karakter.", DESKTOP_ACTION_MAX_TEXT),
         };
       }
       return { ok: true, action: { aksi: "ketik", teks: value.teks } };
@@ -126,7 +131,7 @@ export function validateDesktopAction(
         return {
           ok: false,
           found: true,
-          reason: `Tombol tidak diizinkan: ${String(value.tombol)}`,
+          reason: t("Tombol tidak diizinkan: {0}", String(value.tombol)),
         };
       }
       return { ok: true, action: { aksi: "tombol", tombol: value.tombol.trim() } };
@@ -134,7 +139,7 @@ export function validateDesktopAction(
     case "gulir": {
       const arah = typeof value.arah === "string" ? value.arah.trim().toLowerCase() : "";
       if (arah !== "atas" && arah !== "bawah") {
-        return { ok: false, found: true, reason: `Arah gulir tidak dikenal: ${String(value.arah)}` };
+        return { ok: false, found: true, reason: t("Arah gulir tidak dikenal: {0}", String(value.arah)) };
       }
       const jumlah = value.jumlah === undefined ? 3 : value.jumlah;
       if (
@@ -146,7 +151,7 @@ export function validateDesktopAction(
         return {
           ok: false,
           found: true,
-          reason: `Jumlah gulir harus 1–${DESKTOP_ACTION_MAX_SCROLL}.`,
+          reason: t("Jumlah gulir harus 1–{0}.", DESKTOP_ACTION_MAX_SCROLL),
         };
       }
       return { ok: true, action: { aksi: "gulir", arah, jumlah } };
@@ -154,12 +159,12 @@ export function validateDesktopAction(
     case "selesai": {
       const ringkasan = typeof value.ringkasan === "string" ? value.ringkasan : "";
       if (ringkasan.length > DESKTOP_ACTION_MAX_TEXT) {
-        return { ok: false, found: true, reason: "Ringkasan selesai terlalu panjang." };
+        return { ok: false, found: true, reason: t("Ringkasan selesai terlalu panjang.") };
       }
       return { ok: true, action: { aksi: "selesai", ringkasan } };
     }
     default:
-      return { ok: false, found: true, reason: `Aksi tidak dikenal: ${aksi}` };
+      return { ok: false, found: true, reason: t("Aksi tidak dikenal: {0}", aksi) };
   }
 }
 
@@ -216,7 +221,7 @@ export function parseDesktopAction(
 ): DesktopActionParseResult {
   const content = stripDesktopWidgetTokens(rawContent);
   if (!content || !content.includes('"aksi"')) {
-    return { ok: false, found: false, reason: "Tidak ada blok aksi." };
+    return { ok: false, found: false, reason: t("Tidak ada blok aksi.") };
   }
   let firstInvalid: DesktopActionParseResult | null = null;
   for (const cand of jsonCandidates(content)) {
@@ -225,7 +230,7 @@ export function parseDesktopAction(
       parsed = JSON.parse(cand);
     } catch {
       if (!firstInvalid) {
-        firstInvalid = { ok: false, found: true, reason: "Blok JSON aksi tidak valid." };
+        firstInvalid = { ok: false, found: true, reason: t("Blok JSON aksi tidak valid.") };
       }
       continue;
     }
@@ -233,7 +238,7 @@ export function parseDesktopAction(
     if (res.ok) return res;
     if (res.found && !firstInvalid) firstInvalid = res;
   }
-  return firstInvalid ?? { ok: false, found: false, reason: "Tidak ada blok aksi." };
+  return firstInvalid ?? { ok: false, found: false, reason: t("Tidak ada blok aksi.") };
 }
 
 // Keterangan singkat satu aksi untuk modal persetujuan, riwayat, dan
@@ -241,23 +246,23 @@ export function parseDesktopAction(
 export function describeDesktopAction(action: DesktopAction): string {
   switch (action.aksi) {
     case "screenshot":
-      return "Ambil screenshot layar";
+      return t("Ambil screenshot layar");
     case "klik":
-      return `Klik di (${action.x}, ${action.y})`;
+      return t("Klik di ({0}, {1})", action.x, action.y);
     case "klik_kanan":
-      return `Klik kanan di (${action.x}, ${action.y})`;
+      return t("Klik kanan di ({0}, {1})", action.x, action.y);
     case "klik_dobel":
-      return `Klik dobel di (${action.x}, ${action.y})`;
+      return t("Klik dobel di ({0}, {1})", action.x, action.y);
     case "gerak":
-      return `Gerakkan kursor ke (${action.x}, ${action.y})`;
+      return t("Gerakkan kursor ke ({0}, {1})", action.x, action.y);
     case "ketik":
-      return `Ketik teks: "${action.teks.length > 120 ? `${action.teks.slice(0, 120)}…` : action.teks}"`;
+      return t("Ketik teks: \"{0}\"", action.teks.length > 120 ? `${action.teks.slice(0, 120)}…` : action.teks);
     case "tombol":
-      return `Tekan tombol ${action.tombol}`;
+      return t("Tekan tombol {0}", action.tombol);
     case "gulir":
-      return `Gulir ke ${action.arah} sebanyak ${action.jumlah}`;
+      return action.arah === "atas" ? t("Gulir ke atas sebanyak {0}", action.jumlah) : t("Gulir ke bawah sebanyak {0}", action.jumlah);
     case "selesai":
-      return action.ringkasan ? `Selesai: ${action.ringkasan}` : "Selesai";
+      return action.ringkasan ? t("Selesai: {0}", action.ringkasan) : t("Selesai");
   }
 }
 
@@ -308,11 +313,11 @@ export function validateDesktopTask(
   raw: string
 ): { ok: true; task: string } | { ok: false; error: string } {
   const task = (raw || "").trim();
-  if (!task) return { ok: false, error: "Isi dulu tugas untuk AI." };
+  if (!task) return { ok: false, error: t("Isi dulu tugas untuk AI.") };
   if (task.length > DESKTOP_TASK_MAX_LENGTH) {
     return {
       ok: false,
-      error: `Tugas terlalu panjang (maks ${DESKTOP_TASK_MAX_LENGTH} karakter).`,
+      error: t("Tugas terlalu panjang (maks {0} karakter).", DESKTOP_TASK_MAX_LENGTH),
     };
   }
   return { ok: true, task };

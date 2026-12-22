@@ -9,9 +9,9 @@
 Pindah akun sekali ketuk, jalankan banyak AI dalam satu grup,
 dan atur jalur koneksi tiap akun sampai ke VPN-nya sendiri.
 
-![Versi](https://img.shields.io/badge/versi-v0.7.20--ID-12b76a?style=for-the-badge)
+![Versi](https://img.shields.io/badge/versi-v0.7.22--ID-12b76a?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Android%20%C2%B7%20iOS%20%C2%B7%20Windows%20%C2%B7%20macOS-2563eb?style=for-the-badge)
-![Bahasa](https://img.shields.io/badge/antarmuka-Bahasa%20Indonesia-f59e0b?style=for-the-badge)
+![Bahasa](https://img.shields.io/badge/antarmuka-Bahasa%20Indonesia%20%2F%20English-f59e0b?style=for-the-badge)
 ![Lisensi](https://img.shields.io/badge/lisensi-Apache--2.0-6b7280?style=for-the-badge)
 
 </div>
@@ -36,7 +36,7 @@ dan atur jalur koneksi tiap akun sampai ke VPN-nya sendiri.
 | 🔍 **Pencarian pesan grup** | Cari kata, ketuk hasil, langsung melompat ke bubble asalnya |
 | 💾 **Backup otomatis + `.dlam`** | Cadangan terjadwal ke Download, ekspor/impor terenkripsi |
 | 🏷️ **Label akun berwarna** | Tandai "utama", "render video", "render foto" supaya tidak tertukar |
-| 🎨 **Tema aksen + profil Agent** | Warna utama aplikasi pilihan sendiri (Saya → Pengaturan aplikasi → Umum → Warna aksen) dan profil tampilan tiap akun/agen API-CLI: nama custom, foto, warna — ikut backup `.dlam`, tidak mengubah login |
+| 🎨 **Tema aksen + profil Agent** | Warna utama aplikasi pilihan sendiri (Saya → Pengaturan aplikasi → Umum → Warna aksen) dan profil tampilan tiap akun/agen API-CLI: satu nama tampilan, foto, satu warna (avatar + chip label) — ikut backup `.dlam`, tidak mengubah login |
 | ⏰ **Prompt Terjadwal** | Prompt otomatis sekali/harian/mingguan ke grup atau akun |
 | 📚 **Buku Catatan Global** | Catatan bersama yang bisa dibaca dan ditulis anggota grup |
 | 🌍 **Browser dalam aplikasi** | Halaman web tetap di dalam aplikasi, unduhan masuk folder Download |
@@ -200,7 +200,7 @@ Detail perubahan tiap versi ada di `CATATAN-PERUBAHAN-ID.md`.
 
 <div align="center">
 
-**DL Akun Manager v0.7.20-ID** · Antarmuka Bahasa Indonesia · Dibangun dengan Tauri 2
+**DL Akun Manager v0.7.22-ID** · Antarmuka Bahasa Indonesia / English · Dibangun dengan Tauri 2
 
 📄 Lisensi [Apache-2.0](LICENSE)
 

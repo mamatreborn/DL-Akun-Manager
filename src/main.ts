@@ -38,11 +38,14 @@ import {
   PROFILE_COLOR_PRESETS,
   accentVars,
   contrastTextOn,
+  nearestLabelColorId,
   normalizeHexColor,
   normalizeProfileAvatar,
   profileInitial,
   resolveAccountProfileName,
   resolveDisplayName,
+  resolveUnifiedProfileColor,
+  shadeHex,
 } from "./profileTheme";
 import {
   checkWireguardImportFileSize,
@@ -151,8 +154,10 @@ type AccountDraft = {
   wireguardImportFileName?: string;
   networkAdvancedOpen?: boolean;
   labelDraft?: string;
-  labelColorDraft?: string;
   // v0.7.19: draft profil tampilan (nama custom, warna, foto data URL).
+  // v0.7.21-ID: profileColorDraft adalah SATU-SATUNYA warna akun
+  // (avatar/inisial + chip label); draft warna label terpisah dihapus,
+  // labelColor lama hanya dibaca sebagai migrasi warna tunggal.
   displayNameDraft?: string;
   profileColorDraft?: string;
   profileAvatarDraft?: string;
@@ -647,7 +652,7 @@ function renderAccountHealthDetailHtml(acc: AccountRecord): string {
           : rec.sessionState === "web_alive_protocol_expired"
             ? t("Sesi web hidup — jalur protokol perlu login ulang")
             : t("Sesi tidak diketahui");
-    const routeText = `${rec.routeLabel || accountHealthRouteText(rec)}${rec.routeOk ? "" : ` — ${t("tidak menjangkau server")}`}${typeof rec.latencyMs === "number" ? ` · ${rec.latencyMs}ms` : ""}`;
+    const routeText = `${tBackend(rec.routeLabel) || accountHealthRouteText(rec)}${rec.routeOk ? "" : ` — ${t("tidak menjangkau server")}`}${typeof rec.latencyMs === "number" ? ` · ${rec.latencyMs}ms` : ""}`;
     bodyHtml = `
       <div class="account-health-detail-line"><span class="account-health-dot tone-${tone}"></span><strong>${escapeHtml(accountHealthSummaryText(acc, rec))}</strong></div>
       <div class="wx-drawer-kv"><span>${tHtml("Sesi")}</span><strong title="${escapeHtml(rec.sessionMessage)}">${escapeHtml(sessionText)}</strong></div>
@@ -3146,28 +3151,35 @@ function dlAccountMatchesFilter(state: ManagerSnapshot, acc: AccountRecord): boo
   );
 }
 
-// ---- v0.7.2 Fitur E: label akun 🏷️ (teks bebas + warna, dari edit akun) ----
-const ACCOUNT_LABEL_COLORS: Array<{ id: string; name: string; dot: string }> = [
-  { id: "biru", name: "Biru", dot: "#2563eb" },
-  { id: "hijau", name: "Hijau", dot: "#16a34a" },
-  { id: "ungu", name: "Ungu", dot: "#7c3aed" },
-  { id: "oranye", name: "Oranye", dot: "#ea580c" },
-  { id: "merah", name: "Merah", dot: "#dc2626" },
-  { id: "pink", name: "Pink", dot: "#db2777" },
-  { id: "kuning", name: "Kuning", dot: "#d97706" },
-  { id: "abu", name: "Abu-abu", dot: "#64748b" },
-];
-function normalizeLabelColorId(raw: string | null | undefined): string {
-  const clean = (raw ?? "").trim();
-  return ACCOUNT_LABEL_COLORS.some((c) => c.id === clean) ? clean : "biru";
+// ---- v0.7.2 Fitur E: label akun 🏷️ (teks bebas; v0.7.21-ID warnanya
+// menyatu dengan warna profil: SATU warna untuk avatar/inisial DAN
+// chip label, pemilih warna label terpisah dihapus). Aturan migrasi
+// data lama ada di resolveUnifiedProfileColor (src/profileTheme.ts):
+// warna profil menang, kosong = warna label lama jadi warna tunggal.
+function accountUnifiedColor(
+  acc: Pick<AccountRecord, "profileColor" | "labelColor"> | null | undefined
+): string | null {
+  return acc ? resolveUnifiedProfileColor(acc.profileColor, acc.labelColor) : null;
 }
-function renderLabelChipHtml(label: string, colorId: string | null | undefined): string {
+/** Style chip label dari warna tunggal (kosong = chip biru bawaan). */
+function labelChipStyleAttr(colorHex: string | null | undefined): string {
+  const clean = normalizeHexColor(colorHex);
+  if (!clean) return "";
+  const rgb = [1, 3, 5].map((i) => parseInt(clean.slice(i, i + 2), 16));
+  // Teks chip digelapkan di tema terang dan diterangkan di tema gelap
+  // (pola kelas label-* lama), latar/bingkai transparan dari warna sama.
+  const text = shadeHex(clean, effectiveTheme() === "dark" ? 45 : -22);
+  return ` style="background:rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.14);color:${text};border-color:rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.38)"`;
+}
+function renderLabelChipHtml(label: string, colorHex: string | null | undefined): string {
   const clean = label.trim();
   if (!clean) return "";
-  return `<span class="account-label-chip label-${normalizeLabelColorId(colorId)}" title="${escapeHtml(t("Label: {0}", clean))}">${escapeHtml(clean)}</span>`;
+  const unified = normalizeHexColor(colorHex);
+  const fallbackClass = unified ? "" : " label-biru";
+  return `<span class="account-label-chip${fallbackClass}"${labelChipStyleAttr(unified)} title="${escapeHtml(t("Label: {0}", clean))}">${escapeHtml(clean)}</span>`;
 }
 function renderAccountLabelChipHtml(acc: AccountRecord): string {
-  return renderLabelChipHtml(acc.label ?? "", acc.labelColor);
+  return renderLabelChipHtml(acc.label ?? "", accountUnifiedColor(acc));
 }
 // v0.7.19-ID: pemilih warna aksen aplikasi (Pengaturan aplikasi ->
 // Umum; v0.7.20-ID bagian terbuka di daftar Saya dihapus atas permintaan Vivi). Preset + warna bebas; pilihan langsung berlaku
@@ -3193,19 +3205,30 @@ function renderAccentPickerHtml(): string {
     </div>`;
 }
 
-// v0.7.19-ID: bagian "Profil tampilan" di Edit akun / Ubah agen API-CLI.
-// Pratinjau + nama tampilan + foto + warna profil. target membedakan
-// draft modal akun vs modal agen eksternal pada handler bersama.
+// v0.7.19-ID: bagian profil di Pengaturan akun / Ubah agen API-CLI.
+// v0.7.21-ID dirapikan persis mockup Vivi: pratinjau (foto + nama,
+// nama asli kecil di bawahnya) -> SATU kolom Nama tampilan -> (akun:
+// Label akun teks saja) -> SATU pemilih Warna untuk avatar/inisial
+// DAN chip label. Kolom nama atas yang dobel dan pemilih warna label
+// terpisah dihapus; nama asli tidak dihapus dari data, hanya tidak
+// lagi jadi kolom kedua. target membedakan draft modal akun vs modal
+// agen eksternal pada handler bersama. Agen baru (belum ada nama
+// asli) memakai kolom nama agennya sendiri sebagai satu-satunya nama,
+// jadi di sini showNameInput=false dan tinggal foto + warna.
 function renderProfileSectionHtml(opts: {
   target: "account" | "ext";
   fallbackName: string;
+  previewSub: string;
   displayNameDraft: string;
   profileColorDraft: string;
   profileAvatarDraft: string;
   error?: string;
   saving: boolean;
+  showNameInput?: boolean;
+  middleHtml?: string;
 }): string {
   const prefix = opts.target === "account" ? "modal-profile" : "ext-profile";
+  const showNameInput = opts.showNameInput ?? true;
   const previewName = resolveDisplayName(opts.displayNameDraft, opts.fallbackName);
   const photo = normalizeProfileAvatar(opts.profileAvatarDraft);
   const color = normalizeHexColor(opts.profileColorDraft);
@@ -3216,14 +3239,16 @@ function renderProfileSectionHtml(opts: {
     const selected = color === preset.hex;
     return `<button class="accent-swatch ${selected ? "selected" : ""}" data-profile-color="${preset.hex}" data-profile-target="${opts.target}" type="button" title="${escapeHtml(t(preset.name))}" aria-pressed="${selected ? "true" : "false"}" ${opts.saving ? "disabled" : ""}><span class="accent-swatch-dot" style="background:${preset.hex};color:${contrastTextOn(preset.hex)}">${selected ? "✓" : ""}</span><span class="accent-swatch-name">${escapeHtml(t(preset.name.replace(" (bawaan)", "")))}</span></button>`;
   }).join("");
+  const colorLabel =
+    opts.target === "account" ? "Warna (avatar + chip label)" : "Warna";
   return `
     <div class="profile-section">
-      <label class="modal-desc" for="${prefix}-name-input">${tHtml("👤 Profil tampilan (opsional)")}</label>
+      ${showNameInput ? "" : `<label class="modal-desc">${tHtml("👤 Foto & warna (opsional)")}</label>`}
       <div class="profile-preview-row">
         ${previewAvatar}
         <span class="profile-preview-meta">
           <span class="profile-preview-name">${escapeHtml(previewName)}</span>
-          <span class="profile-preview-sub">${escapeHtml(opts.fallbackName)}</span>
+          <span class="profile-preview-sub">${escapeHtml(opts.previewSub)}</span>
         </span>
         <span class="profile-preview-actions">
           <input id="${prefix}-file-input" type="file" accept="image/*" hidden ${opts.saving ? "disabled" : ""} />
@@ -3231,18 +3256,24 @@ function renderProfileSectionHtml(opts: {
           ${photo ? `<button class="btn danger-outline mini-test-btn" data-profile-remove-photo="${opts.target}" type="button" ${opts.saving ? "disabled" : ""}>${tHtml("Hapus foto")}</button>` : ""}
         </span>
       </div>
-      <input id="${prefix}-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("Nama tampilan custom — kosongkan untuk nama/email asli")}" aria-label="${tHtml("Nama tampilan custom")}" value="${escapeHtml(opts.displayNameDraft)}" autocomplete="off" ${opts.saving ? "disabled" : ""} />
-      <div class="accent-swatches" role="group" aria-label="${tHtml("Warna profil")}">${swatches}</div>
+      ${showNameInput ? `
+      <label class="modal-desc" for="${prefix}-name-input">${tHtml("Nama tampilan")}</label>
+      <input id="${prefix}-name-input" class="modal-input" maxlength="40" placeholder="${tHtml(opts.target === "account" ? "Nama tampilan — kosongkan untuk nama/email asli" : "Nama tampilan — kosongkan untuk nama asli agen")}" aria-label="${tHtml("Nama tampilan")}" value="${escapeHtml(opts.displayNameDraft)}" autocomplete="off" ${opts.saving ? "disabled" : ""} />
+      <div class="modal-hint">${tHtml(opts.target === "account" ? "Kosongkan = kembali ke nama/email asli. Nama asli tidak dihapus, hanya tampil kecil di pratinjau di atas." : "Kosongkan = kembali ke nama asli agen. Nama asli tidak dihapus, hanya tampil kecil di pratinjau di atas.")}</div>
+      ` : ""}
+      ${opts.middleHtml ?? ""}
+      <label class="modal-desc">${tHtml(colorLabel)}</label>
+      <div class="accent-swatches" role="group" aria-label="${tHtml(colorLabel)}">${swatches}</div>
       <div class="accent-picker-row">
         <label class="accent-custom-label">
-          <input class="accent-custom-input" data-profile-custom-color="${opts.target}" type="color" value="${color ?? DEFAULT_ACCENT_HEX}" aria-label="${tHtml("Warna profil bebas")}" ${opts.saving ? "disabled" : ""} />
+          <input class="accent-custom-input" data-profile-custom-color="${opts.target}" type="color" value="${color ?? DEFAULT_ACCENT_HEX}" aria-label="${tHtml("Warna bebas")}" ${opts.saving ? "disabled" : ""} />
           <span>${tHtml("Warna bebas")}</span>
           ${color ? `<span class="accent-current-hex">${escapeHtml(color.toUpperCase())}</span>` : ""}
         </label>
-        ${color ? `<button class="btn mini-test-btn" data-profile-clear-color="${opts.target}" type="button" ${opts.saving ? "disabled" : ""}>${tHtml("Tanpa warna profil")}</button>` : ""}
+        ${color ? `<button class="btn mini-test-btn" data-profile-clear-color="${opts.target}" type="button" ${opts.saving ? "disabled" : ""}>${tHtml("Tanpa warna (bawaan)")}</button>` : ""}
       </div>
-      ${opts.error ? `<div class="update-error-box" role="alert">${escapeHtml(opts.error)}</div>` : ""}
-      <div class="modal-hint">${tHtml("Profil tampilan saja — tidak mengubah email/login. Nama, foto, dan warna tampil di Kontak, Pesan, Pindah Cepat/Ganti Akun, grup, dan Detail, dan ikut backup .dlam. Foto dipotong persegi dan diperkecil maks {0}px, disimpan lokal di aplikasi ini. Hapus foto untuk kembali ke inisial berwarna.", PROFILE_AVATAR_MAX_PX)}</div>
+      ${opts.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(opts.error))}</div>` : ""}
+      <div class="modal-hint">${tHtml(opts.target === "account" ? "Profil tampilan saja — tidak mengubah email/login. Nama, foto, dan satu warna ini (avatar + chip label) tampil di Kontak, Pesan, Pindah Cepat/Ganti Akun, grup, dan Detail, dan ikut backup .dlam. Foto dipotong persegi dan diperkecil maks {0}px, disimpan lokal di aplikasi ini. Hapus foto untuk kembali ke inisial berwarna." : "Profil tampilan saja — tidak mengubah nama asli agen. Nama, foto, dan warna tampil di Kontak, Pesan, grup, dan Detail, dan ikut backup .dlam. Foto dipotong persegi dan diperkecil maks {0}px, disimpan lokal di aplikasi ini. Hapus foto untuk kembali ke inisial berwarna.", PROFILE_AVATAR_MAX_PX)}</div>
     </div>`;
 }
 
@@ -3364,15 +3395,15 @@ function saveAccountLabelFilter(): void {
 }
 function collectAccountLabels(
   state: ManagerSnapshot
-): Array<{ key: string; label: string; colorId: string; count: number }> {
-  const byKey = new Map<string, { key: string; label: string; colorId: string; count: number }>();
+): Array<{ key: string; label: string; colorHex: string | null; count: number }> {
+  const byKey = new Map<string, { key: string; label: string; colorHex: string | null; count: number }>();
   for (const acc of state.accounts) {
     const label = (acc.label ?? "").trim();
     if (!label) continue;
     const key = label.toLowerCase();
     const existing = byKey.get(key);
     if (existing) existing.count += 1;
-    else byKey.set(key, { key, label, colorId: normalizeLabelColorId(acc.labelColor), count: 1 });
+    else byKey.set(key, { key, label, colorHex: accountUnifiedColor(acc), count: 1 });
   }
   return [...byKey.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -3403,7 +3434,7 @@ function renderAccountLabelFilterBarHtml(state: ManagerSnapshot): string {
       ${labels
         .map(
           (l) =>
-            `<button class="dl-filter-pill account-label-filter-pill label-${l.colorId} ${active === l.key ? "active" : ""}" data-account-label-filter="${escapeHtml(l.key)}" type="button">${escapeHtml(l.label)} (${l.count})</button>`
+            `<button class="dl-filter-pill account-label-filter-pill ${l.colorHex ? "" : "label-biru"} ${active === l.key ? "active" : ""}"${labelChipStyleAttr(l.colorHex)} data-account-label-filter="${escapeHtml(l.key)}" type="button">${escapeHtml(l.label)} (${l.count})</button>`
         )
         .join("")}
     </div>
@@ -3468,7 +3499,7 @@ function renderDlQuickSwitchHtml(state: ManagerSnapshot): string {
               .filter(Boolean)
               .join(" · ");
             return `<div class="dl-quick-chip ${active ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" title="${escapeHtml(title)}" role="button" tabindex="0">
-              <span class="dl-quick-avatar"${avatarUrl ? "" : profileAvatarStyleAttr(acc.profileColor)}>${avatarHtml}</span>
+              <span class="dl-quick-avatar"${avatarUrl ? "" : profileAvatarStyleAttr(accountUnifiedColor(acc))}>${avatarHtml}</span>
               <span class="dl-quick-name">${escapeHtml(accountDisplayName(acc))}</span>
               <span class="dl-quick-dot ${dotClass}"></span>
             </div>`;
@@ -3659,7 +3690,7 @@ function scheduleDownloadToastDismiss(): void {
 }
 
 // v0.6.3-ID: versi aplikasi untuk tab Tentang (diperbarui tiap rilis).
-const DL_APP_VERSION = "0.7.20";
+const DL_APP_VERSION = "0.7.22";
 // v0.6.3-ID: kunci localStorage — versi pembaruan yang sudah diberitahukan
 // lewat toast, supaya tidak muncul berulang kali untuk versi yang sama.
 const UPDATE_NOTIFIED_KEY = "dl.akunmanager_update_notified_v";
@@ -4172,7 +4203,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           ${ICON_LOCK}
           <span>${tHtml("Kunci")}</span>
         </button>
-        <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("Pengaturan ikon baki sistem dan pintasan global")}" type="button">
+        <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(tBackend(state.globalShortcutError)) : t("Pengaturan ikon baki sistem dan pintasan global")}" type="button">
           ${ICON_SETTINGS}
           <span>${tHtml("Pengaturan")}</span>
           ${state.globalShortcutError ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
@@ -4461,7 +4492,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       timeMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
-          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(acc.profileColor)}>
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(accountUnifiedColor(acc))}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -4695,7 +4726,7 @@ function renderDesktopContactsTab(
                             ].filter(Boolean);
                             return `
                               <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${isSelectedProv && canReorder ? `draggable="true"` : ""}>
-                                <div class="wx-contact-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(acc.profileColor)}>
+                                <div class="wx-contact-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(accountUnifiedColor(acc))}>
                                   ${(() => {
                                     const av = resolveAccountAvatarUrl(acc);
                                     return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -4931,7 +4962,7 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
                  .map(
                    (a) => `
                  <div class="wx-contact-row" data-provider-id="${escapeHtml(a.providerId)}" data-switch-uuid="${escapeHtml(a.uuid)}">
-                   <div class="wx-contact-avatar"${profileAvatarStyleAttr(a.profileColor)}><span>${escapeHtml(computeAvatarText(a))}</span></div>
+                   <div class="wx-contact-avatar"${profileAvatarStyleAttr(accountUnifiedColor(a))}><span>${escapeHtml(computeAvatarText(a))}</span></div>
                    <div class="wx-contact-meta">
                      <div class="wx-contact-name">${escapeHtml(accountDisplayName(a))}</div>
                      <div class="wx-contact-sub">${escapeHtml(a.proxyUrl || "")}</div>
@@ -5105,7 +5136,7 @@ function renderDesktopDetailDrawer(
                 const mPresence = accRec ? resolveAccountPresence(state, accRec) : null;
                 return `
                   <button class="wx-drawer-grid-item" ${memberAttr} title="${escapeHtml(`${meta.alias} (${meta.providerShort})${role ? ` · ${role}` : ""}`)}" type="button">
-                    <span class="wx-drawer-grid-avatar"${profileAvatarStyleAttr(meta.acc?.profileColor ?? meta.ext?.profileColor)}>
+                    <span class="wx-drawer-grid-avatar"${profileAvatarStyleAttr(meta.acc ? accountUnifiedColor(meta.acc) : meta.ext?.profileColor)}>
                       ${(() => {
                         const av = resolveAccountAvatarUrl(accRec) ?? normalizeProfileAvatar(meta.ext?.profileAvatar);
                         return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(ch.toUpperCase())}</span>`;
@@ -5188,7 +5219,7 @@ function renderDesktopDetailDrawer(
   const drawerMode = effectiveConnectionMode(acc);
   const drawerProxyText = poolSummary
     ? drawerHealth?.routeLabel
-      ? drawerHealth.routeLabel
+      ? tBackend(drawerHealth.routeLabel)
       : poolSummary.pinnedNodeName
         ? t("Pool · {0} · {1} (tetap)", poolSummary.poolName, poolSummary.pinnedNodeName)
         : t("Pool · {0} (otomatis)", poolSummary.poolName)
@@ -5509,7 +5540,7 @@ function formatGroupDateSeparator(ms: number): string {
   const diffDays = Math.round((todayStart - targetStart) / 86_400_000);
   if (diffDays === 0) return t("Hari ini");
   if (diffDays === 1) return t("Kemarin");
-  return `${d.getDate()} ${ID_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+  return `${d.getDate()} ${t(ID_MONTHS_SHORT[d.getMonth()])} ${d.getFullYear()}`;
 }
 
 function isSameLocalDay(aMs: number, bMs: number): boolean {
@@ -5737,7 +5768,7 @@ function renderMemberAvatarNode(
   }
   const cls = acc ? acc.providerId : "custom";
   const initial = profileInitial(acc ? accountDisplayName(acc) : fallbackName);
-  return `<div class="avatar ${cls} ${escapeHtml(extraClass)}"${profileAvatarStyleAttr(acc?.profileColor)}>${escapeHtml(initial)}</div>`;
+  return `<div class="avatar ${cls} ${escapeHtml(extraClass)}"${profileAvatarStyleAttr(accountUnifiedColor(acc))}>${escapeHtml(initial)}</div>`;
 }
 
 function effectiveSwitchingKey(state: ManagerSnapshot): AccountKey | null {
@@ -6569,7 +6600,11 @@ async function setModal(next: ModalMode): Promise<void> {
   }
   render();
   if (next.kind === "add" || next.kind === "rename") {
-    const input = document.querySelector<HTMLInputElement>("#modal-alias-input");
+    // v0.7.21-ID: Pengaturan akun fokus ke satu-satunya kolom Nama
+    // tampilan; Tambah akun tetap ke kolom nama akun baru.
+    const input = document.querySelector<HTMLInputElement>(
+      next.kind === "rename" ? "#modal-profile-name-input" : "#modal-alias-input"
+    );
     if (input) {
       input.focus();
       input.select();
@@ -7427,7 +7462,7 @@ function renderAppLockScreen(): string {
     cooldownSec > 0
       ? `<div class="app-lock-error" role="alert">${escapeHtml(t("Terlalu banyak PIN salah. Coba lagi dalam {0} detik.", cooldownSec))}</div>`
       : appLockError
-        ? `<div class="app-lock-error" role="alert">${escapeHtml(appLockError)}</div>`
+        ? `<div class="app-lock-error" role="alert">${escapeHtml(tBackend(appLockError))}</div>`
         : `<div class="app-lock-hint">${tHtml("Masukkan PIN untuk membuka aplikasi")}</div>`;
   return `
     <div class="app-lock-screen" role="dialog" aria-modal="true" aria-label="${tHtml("Kunci Aplikasi")}">
@@ -8395,7 +8430,7 @@ function dcStopSession(reason: string, notifyGroup: boolean): void {
     }
   }
   if (notifyGroup) {
-    void dcSendToGroup(sess.groupId, `🖥️ [Kontrol Desktop] Sesi dihentikan: ${reason}`, undefined, sess.targetMembers);
+    void dcSendToGroup(sess.groupId, t("🖥️ [Kontrol Desktop] Sesi dihentikan: {0}", reason), undefined, sess.targetMembers);
   }
   if (!appLockLocked) render();
 }
@@ -8651,7 +8686,7 @@ async function dcExecutePending(sess: DcSession): Promise<void> {
       if (dcSession !== sess) return;
       if (res.blocked) {
         dcLogHistory(desc, "diblokir");
-        showInlineNotice(t("Aksi diblokir daftar blokir: {0}", res.message));
+        showInlineNotice(t("Aksi diblokir daftar blokir: {0}", tBackend(res.message)));
         dcStopSession(
           t(
             "aksi \"{0}\" diblokir daftar blokir ({1}). Sesi dihentikan demi keamanan.",
@@ -8664,7 +8699,7 @@ async function dcExecutePending(sess: DcSession): Promise<void> {
       }
       if (!res.ok) {
         dcLogHistory(desc, "gagal");
-        dcStopSession(t("aksi \"{0}\" gagal: {1}. Sesi dihentikan.", desc, res.message), true);
+        dcStopSession(t("aksi \"{0}\" gagal: {1}. Sesi dihentikan.", desc, tBackend(res.message)), true);
         return;
       }
       // Beri jeda singkat supaya tampilan desktop sempat berubah.
@@ -8784,7 +8819,7 @@ function renderDesktopControlTaskModal(state: ManagerSnapshot): string {
           </label>
           ${memberOptions}
         </div>
-        ${taskModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(taskModal.error)}</div>` : ""}
+        ${taskModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(taskModal.error))}</div>` : ""}
         <div class="modal-footer">
           <button id="modal-cancel-btn" class="btn" type="button">${tHtml("Batal")}</button>
           <button id="dc-task-start-btn" class="btn primary" type="button">${tHtml("Mulai sesi")}</button>
@@ -9269,7 +9304,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const statusText = state.globalShortcutActive
       ? t("Pintasan aktif")
       : state.globalShortcutError
-        ? state.globalShortcutError
+        ? tBackend(state.globalShortcutError)
         : state.settings.globalShortcut
           ? t("Tidak aktif")
           : t("Dinonaktifkan");
@@ -9719,9 +9754,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const title = creating
       ? t("Tambah akun {0}", escapeHtml(localizeProviderShortName(targetProvider)))
       : t("Pengaturan akun");
-    const aliasPlaceholder = creating
-      ? t("Nama tampilan (kosongkan untuk memakai email masuk)")
-      : t("Nama tampilan (kosongkan untuk mempertahankan nama saat ini)");
+    // v0.7.21-ID: kolom nama atas hanya untuk Tambah akun. Pengaturan
+    // akun (rename) memakai SATU kolom Nama tampilan di bagian profil
+    // di bawah; alias asli tetap tersimpan dan tampil kecil di
+    // pratinjau, tidak lagi jadi kolom kedua yang dobel.
+    const aliasPlaceholder = t(
+      "Nama tampilan (kosongkan untuk memakai email masuk)"
+    );
     const testRes = modal.proxyTestResult;
     const proxyRotating = Boolean(modal.proxyRotating);
     const renameAcc = modal.kind === "rename" ? modal.account : null;
@@ -9779,30 +9818,32 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card account-modal-card">
           <div class="modal-title">${title}</div>
+          ${creating ? `
+          <label class="modal-desc" for="modal-alias-input">${tHtml("Nama tampilan")}</label>
           <input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("Nama tampilan")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />
-          ${!creating ? `
-            <label class="modal-desc" for="modal-label-input">${tHtml("🏷️ Label akun (opsional)")}</label>
-            <div class="modal-label-row">
-              <input id="modal-label-input" class="modal-input" maxlength="24" placeholder="${tHtml("mis. utama, render video, render foto — kosongkan untuk tanpa label")}" aria-label="${tHtml("Label akun")}" value="${escapeHtml(accountModal.labelDraft ?? "")}" autocomplete="off" ${saving ? "disabled" : ""} />
-              <span id="modal-label-preview">${renderLabelChipHtml(accountModal.labelDraft ?? "", accountModal.labelColorDraft)}</span>
-            </div>
-            <div class="modal-label-colors" role="group" aria-label="${tHtml("Warna label")}">
-              ${ACCOUNT_LABEL_COLORS.map(
-                (c) =>
-                  `<button class="modal-label-color-btn ${normalizeLabelColorId(accountModal.labelColorDraft) === c.id ? "selected" : ""}" data-account-label-color="${c.id}" type="button" ${saving ? "disabled" : ""}><span class="modal-label-color-dot" style="background:${c.dot}"></span>${escapeHtml(t(c.name))}</button>`
-              ).join("")}
-            </div>
-            <div class="modal-hint">${tHtml("Chip label tampil di kartu Kontak, daftar Pesan, dan pemilih anggota grup, dan ikut tersimpan di backup .dlam. Kosongkan teksnya untuk menghapus label.")}</div>
+          ` : `
             ${renderProfileSectionHtml({
               target: "account",
               fallbackName: currentAcc ? localizeAccountAlias(currentAcc.alias) : "",
+              previewSub: t(
+                "asli: {0} · email tetap",
+                currentAcc ? localizeAccountAlias(currentAcc.alias) : ""
+              ),
               displayNameDraft: accountModal.displayNameDraft ?? "",
               profileColorDraft: accountModal.profileColorDraft ?? "",
               profileAvatarDraft: accountModal.profileAvatarDraft ?? "",
               error: accountModal.profileAvatarError,
               saving,
+              middleHtml: `
+            <label class="modal-desc" for="modal-label-input">${tHtml("🏷️ Label akun (opsional)")}</label>
+            <div class="modal-label-row">
+              <input id="modal-label-input" class="modal-input" maxlength="24" placeholder="${tHtml("mis. utama, render video, render foto — kosongkan untuk tanpa label")}" aria-label="${tHtml("Label akun")}" value="${escapeHtml(accountModal.labelDraft ?? "")}" autocomplete="off" ${saving ? "disabled" : ""} />
+              <span id="modal-label-preview">${renderLabelChipHtml(accountModal.labelDraft ?? "", accountModal.profileColorDraft)}</span>
+            </div>
+            <div class="modal-hint">${tHtml("Chip kecil di Kontak, Pesan, dan pemilih anggota grup, sewarna dengan avatar (satu Warna di bawah), dan ikut tersimpan di backup .dlam. Kosongkan teksnya untuk menghapus label.")}</div>
+              `,
             })}
-          ` : ""}
+          `}
           <details id="modal-network-advanced" class="network-advanced" ${networkAdvancedOpen ? "open" : ""}>
             <summary>${tHtml("🌐 Jaringan lanjutan (Mode koneksi)")}${escapeHtml(networkSummaryStatus)}</summary>
             <label class="modal-desc">${tHtml("Mode koneksi")}</label>
@@ -9812,7 +9853,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   `<button class="connection-mode-btn ${connectionMode === mode ? "selected" : ""}" data-connection-mode="${mode}" type="button" role="radio" aria-checked="${connectionMode === mode ? "true" : "false"}" ${saving || proxyTesting || accountModal.wireguardSaving || (killSwitchEnabled && mode === "direct") ? "disabled" : ""}>${escapeHtml(t(connectionModeLabel(mode)))}</button>`
               ).join("")}
             </div>
-            ${killSwitchEnabled ? `<div class="modal-hint">${tHtml("🛡️ Wajib VPN/Proxy (kill switch) aktif: mode Langsung tidak bisa dipilih/disimpan. ${0} Pilih Proxy, Proxy Pool, atau WireGuard (VPN) beserta pengaturannya, atau matikan sakelarnya di Saya.", creating ? t("Login pertama akun baru wajib lewat Proxy/Pool/WireGuard.") : connectionMode === "direct" ? t("Akun ini masih mode Langsung dan sedang terblokir — modal ini tetap bisa dibuka untuk mengganti modenya.") : "")}</div>` : ""}
+            ${killSwitchEnabled ? `<div class="modal-hint">${tHtml("🛡️ Wajib VPN/Proxy (kill switch) aktif: mode Langsung tidak bisa dipilih/disimpan. {0} Pilih Proxy, Proxy Pool, atau WireGuard (VPN) beserta pengaturannya, atau matikan sakelarnya di Saya.", creating ? t("Login pertama akun baru wajib lewat Proxy/Pool/WireGuard.") : connectionMode === "direct" ? t("Akun ini masih mode Langsung dan sedang terblokir — modal ini tetap bisa dibuka untuk mengganti modenya.") : "")}</div>` : ""}
             <div class="modal-hint">${tHtml("Mode terpilih adalah jalur yang benar-benar dipakai akun ini (chat, halaman dalam aplikasi, cek kesehatan, dan IP keluar). Pengaturan mode lain yang sudah tersimpan tidak dihapus, hanya tidak dipakai selama mode lain aktif, jadi pindah mode tidak menghilangkan config.")}</div>
             ${connectionMode === "direct" ? `
               <div class="modal-hint">${tHtml("🌐 Langsung: akun ini memakai jaringan sistem HP/PC apa adanya, tanpa proxy dan tanpa tunnel WireGuard dari aplikasi ini.")}</div>
@@ -9831,7 +9872,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 </label>
                 ${modal.proxyViaRelayDraft ? `<div class="modal-hint">${state.settings.relayProxy?.enabled ? tHtml("Relai global aktif. Lalu lintas dirantai Relai -> IP tujuan di dalam sing-box tanpa memerlukan Clash/Shadowrocket.") : tHtml("Relai global belum diaktifkan. Atur dan aktifkan lebih dulu di modal Pool Proxy.")}</div>` : ""}
               ` : ""}
-              ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
+              ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(tBackend(testRes.message))}</div>` : ""}
               <div class="modal-hint">${tHtml("Berlaku untuk halaman dalam aplikasi dan koneksi langsung. Browser eksternal dan pengecekan pembaruan memakai koneksinya sendiri. Resin mendukung {0}, {1}, dan {2}.", "<code>{account}</code>", "<code>{provider}</code>", "<code>{short_uuid}</code>")}</div>
             ` : `<div class="modal-hint">${tHtml("Proxy per akun tidak didukung di platform ini.")}</div>`) : ""}
             ${connectionMode === "pool" ? (supportsProxy ? `
@@ -9853,7 +9894,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("Memeriksa... (2)") : t("Uji dan cek IP")}</button>
                 </div>
               ` : ""}
-              ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
+              ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(tBackend(testRes.message))}</div>` : ""}
               <div class="modal-hint">${tHtml("Node yang disematkan dicoba lebih dulu. Jika semua node pool gagal, aplikasi memblokir akses langsung. Jalankan uji untuk memverifikasi node terpilih dan IP keluar.")}</div>
             ` : `<div class="modal-hint">${tHtml("Proxy per akun tidak didukung di platform ini.")}</div>`) : ""}
             ${connectionMode === "wireguard" ? `
@@ -10107,7 +10148,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       `;
     } else if (kModal.tab === "skills") {
       const presetsHtml = GROUP_SKILL_PRESETS.map((p, idx) => {
-        const added = kModal.skillsDraft.some((s) => s.name === p.name);
+        const added = kModal.skillsDraft.some((s) => s.name === p.name || s.name === t(p.name));
         return `<button class="skill-preset-chip" data-add-skill-preset="${idx}" type="button" title="${escapeHtml(t(p.description))}" ${saving || added ? "disabled" : ""}>${added ? "✓" : "+"} ${escapeHtml(t(p.name))}</button>`;
       }).join("");
 
@@ -10327,6 +10368,23 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="ext-agent-args-input" class="modal-input" maxlength="400" placeholder="${tHtml("Argumen dipisah spasi (mis. -p atau exec {prompt}). Tanpa {prompt}, aplikasi memakai stdin.")}" value="${escapeHtml(eModal.argsDraft)}" ${saving ? "disabled" : ""} />
           <input id="ext-agent-workdir-input" class="modal-input" maxlength="260" placeholder="${tHtml("Direktori kerja (opsional, mis. /Users/name/project)")}" value="${escapeHtml(eModal.workdirDraft)}" ${saving ? "disabled" : ""} />
         `;
+    // v0.7.21-ID: Ubah agen = SATU kolom Nama tampilan di bagian
+    // profil paling atas formulir (nama asli kecil di pratinjau, tidak
+    // dihapus dari data); Tambah agen = kolom nama agen adalah
+    // satu-satunya nama, bagian profil tinggal foto + warna di bawah.
+    const extProfileHtml = renderProfileSectionHtml({
+      target: "ext",
+      fallbackName: eModal.nameDraft.trim() || t("Agen API / CLI"),
+      previewSub: eModal.editingId
+        ? t("asli: {0}", eModal.nameDraft.trim())
+        : t("Foto & warna tampil di Kontak, Pesan, dan grup"),
+      displayNameDraft: eModal.displayNameDraft ?? "",
+      profileColorDraft: eModal.profileColorDraft ?? "",
+      profileAvatarDraft: eModal.profileAvatarDraft ?? "",
+      error: eModal.profileAvatarError,
+      saving,
+      showNameInput: Boolean(eModal.editingId),
+    });
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
@@ -10346,17 +10404,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <button class="mini-btn ${eModal.formKind === "local_cli" ? "primary-text" : ""}" data-ext-kind="local_cli" type="button" ${saving ? "disabled" : ""}>${tHtml("CLI lokal")}</button>
               </div>
             </div>
+            ${eModal.editingId ? extProfileHtml : `
+            <label class="modal-desc" for="ext-agent-name-input">${tHtml("Nama tampilan")}</label>
             <input id="ext-agent-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("Nama tampilan di obrolan (mis. Claude Code atau DeepSeek)")}" value="${escapeHtml(eModal.nameDraft)}" ${saving ? "disabled" : ""} />
+            `}
             ${fieldsHtml}
-            ${renderProfileSectionHtml({
-              target: "ext",
-              fallbackName: eModal.nameDraft.trim() || t("Agen API / CLI"),
-              displayNameDraft: eModal.displayNameDraft ?? "",
-              profileColorDraft: eModal.profileColorDraft ?? "",
-              profileAvatarDraft: eModal.profileAvatarDraft ?? "",
-              error: eModal.profileAvatarError,
-              saving,
-            })}
+            ${eModal.editingId ? "" : extProfileHtml}
             <div class="skill-editor-actions">
               ${eModal.editingId ? `<button id="ext-agent-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Batalkan pengeditan")}</button>` : ""}
               <button id="ext-agent-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${saving ? t("Menyimpan...") : eModal.editingId ? t("Perbarui agen") : t("+ Simpan agen")}</button>
@@ -10424,7 +10477,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       if (!result) return "";
       if (result.ok) {
         const cls = result.latencyMs < 300 ? "fast" : result.latencyMs <= 1000 ? "medium" : "slow";
-        return `<span class="pool-sub-latency ${cls}" title="${escapeHtml(result.message || `${result.latencyMs}ms`)}">${result.latencyMs}ms</span>`;
+        return `<span class="pool-sub-latency ${cls}" title="${escapeHtml(tBackend(result.message) || `${result.latencyMs}ms`)}">${result.latencyMs}ms</span>`;
       }
       const shortErr = /403|451|受限|封锁|拦截/.test(result.message)
         ? t("Terbatas")
@@ -10435,7 +10488,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             : /timeout|超时/i.test(result.message)
               ? t("Waktu habis")
               : t("Gagal");
-      return `<span class="pool-sub-latency err" title="${escapeHtml(result.message)}">${shortErr}</span>`;
+      return `<span class="pool-sub-latency err" title="${escapeHtml(tBackend(result.message))}">${shortErr}</span>`;
     };
 
     const relayPool = ppModal.relayPoolIdDraft
@@ -10599,7 +10652,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               ${ppModal.testResults
                                 .map(
                                   (r) =>
-                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span>${r.ok ? `${r.latencyMs}ms` : escapeHtml(r.message)}</span></div>`
+                                    `<div class="pool-test-item ${r.ok ? "ok" : "err"}"><span class="pool-test-url">${escapeHtml(r.proxy)}</span><span>${r.ok ? `${r.latencyMs}ms` : escapeHtml(tBackend(r.message))}</span></div>`
                                 )
                                 .join("")}
                             </div>`
@@ -10922,7 +10975,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   : ""
               }
             </div>
-            ${sp.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(sp.error)}</div>` : ""}
+            ${sp.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(sp.error))}</div>` : ""}
             <button id="sched-add-btn" class="btn primary" type="button">${tHtml("Tambah jadwal")}</button>
           </div>
           <div class="modal-footer">
@@ -10973,8 +11026,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <span>${tHtml("Kata sandi backup (minimal 4 karakter)")}</span>
               <input id="auto-backup-passphrase" class="modal-input" type="password" maxlength="128" autocomplete="off" placeholder="${tHtml("Kata sandi untuk mengenkripsi file backup")}" value="${escapeHtml(ab.passphrase)}" />
             </label>
-            ${modal.error ? `<div class="update-error-box" role="alert">${escapeHtml(modal.error)}</div>` : ""}
-            ${ab.lastError ? `<div class="update-error-box" role="alert">${tHtml("Backup terakhir gagal: {0}", escapeHtml(ab.lastError))}</div>` : ""}
+            ${modal.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+            ${ab.lastError ? `<div class="update-error-box" role="alert">${tHtml("Backup terakhir gagal: {0}", escapeHtml(tBackend(ab.lastError)))}</div>` : ""}
             <button id="auto-backup-now-btn" class="btn primary" type="button" ${autoBackupRunning ? "disabled" : ""}>${autoBackupRunning ? tHtml("Membuat backup…") : tHtml("Backup sekarang")}</button>
           </div>
           ${lastHtml}
@@ -11069,7 +11122,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <span>${tHtml("Kunci otomatis")}</span>
               <select id="app-lock-auto-select" class="modal-input">${autoOptions}</select>
             </label>
-            ${al.error ? `<div class="update-error-box" role="alert">${escapeHtml(al.error)}</div>` : ""}
+            ${al.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(al.error))}</div>` : ""}
             <button id="app-lock-enable-btn" class="btn primary" type="button">${tHtml("Aktifkan kunci aplikasi")}</button>
           </div>
           ${warnHtml}
@@ -11095,7 +11148,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${pinInput("app-lock-disable-input", "Masukkan PIN untuk mematikan", al.disableDraft, "PIN yang sekarang")}
             <button id="app-lock-disable-btn" class="btn danger" type="button">${tHtml("Matikan kunci")}</button>
           </div>
-          ${al.error ? `<div class="update-error-box" role="alert">${escapeHtml(al.error)}</div>` : ""}
+          ${al.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(al.error))}</div>` : ""}
           ${warnHtml}
         `;
     return `
@@ -11717,7 +11770,7 @@ function renderAccountRowHtml(
   const resolvedAvatarUrl = resolveAccountAvatarUrl(acc);
   const avatarNodeHtml = resolvedAvatarUrl
     ? `<div class="avatar has-photo"><img src="${escapeHtml(resolvedAvatarUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`
-    : `<div class="${avatarClass}"${profileAvatarStyleAttr(acc.profileColor)}>${escapeHtml(avatarText)}</div>`;
+    : `<div class="${avatarClass}"${profileAvatarStyleAttr(accountUnifiedColor(acc))}>${escapeHtml(avatarText)}</div>`;
 
   const showManualAliasHint =
     !isLoggedOut &&
@@ -11952,7 +12005,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       rank: lastMsg ? 0 : 2,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}">
-          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(acc.profileColor)}>
+          <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}"${resolveAccountAvatarUrl(acc) ? "" : profileAvatarStyleAttr(accountUnifiedColor(acc))}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
@@ -12835,7 +12888,7 @@ function renderDlChatSwitchPopover(state: ManagerSnapshot): string {
                     ? "low"
                     : "online";
             return `<button class="dl-chat-switch-item ${active ? "active" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-dl-chat-switch-pick type="button">
-              <span class="dl-quick-avatar"${profileAvatarStyleAttr(acc.profileColor)}>${escapeHtml(computeAvatarText(acc))}</span>
+              <span class="dl-quick-avatar"${profileAvatarStyleAttr(accountUnifiedColor(acc))}>${escapeHtml(computeAvatarText(acc))}</span>
               <span class="dl-quick-name">${escapeHtml(accountDisplayName(acc))}</span>
               <span class="dl-quick-dot ${dotClass}"></span>
             </button>`;
@@ -15263,6 +15316,7 @@ function renderInner(): void {
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
     "modal-alias-input",
+    "modal-profile-name-input",
     "modal-label-input",
     "modal-proxy-input",
     "modal-timezone-input",
@@ -15289,6 +15343,7 @@ function renderInner(): void {
     "note-picker-search-input",
     "notes-mobile-search-input",
     "ext-agent-name-input",
+    "ext-profile-name-input",
     "ext-agent-url-input",
     "ext-agent-key-input",
     "ext-agent-model-input",
@@ -18509,7 +18564,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
         parts.push(
           t(
             "diekspor {0}",
-            new Date(env.created_at_ms).toLocaleString("id-ID", {
+            new Date(env.created_at_ms).toLocaleString(getLanguage(), {
               day: "numeric",
               month: "short",
               year: "numeric",
@@ -20639,9 +20694,11 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       timezoneDraft: acc.timezone ?? "",
       cookieDraft: "",
       labelDraft: acc.label ?? "",
-      labelColorDraft: normalizeLabelColorId(acc.labelColor),
       displayNameDraft: acc.displayName ?? "",
-      profileColorDraft: normalizeHexColor(acc.profileColor) ?? "",
+      // v0.7.21-ID: draft warna tunggal hasil migrasi (profil menang,
+      // kosong = warna label lama) — yang tampil di pemilih persis
+      // warna avatar + chip saat ini.
+      profileColorDraft: accountUnifiedColor(acc) ?? "",
       profileAvatarDraft: normalizeProfileAvatar(acc.profileAvatar) ?? "",
       wireguardDraft: acc.wireguardConfig ?? "",
       // Akun lama tanpa field mode terbaca mode turunannya di pemilih.
@@ -20886,14 +20943,6 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       if (accountLabelFilter === next) return;
       accountLabelFilter = next;
       saveAccountLabelFilter();
-      render();
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-account-label-color]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (modal.kind !== "rename" || modal.saving) return;
-      modal.labelColorDraft = normalizeLabelColorId(btn.dataset.accountLabelColor);
       render();
     });
   });
@@ -21606,7 +21655,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
     if (currentModal.kind !== "add" && currentModal.kind !== "rename") return;
     const sizeError = checkWireguardImportFileSize(file.size);
     if (sizeError) {
-      currentModal.error = sizeError;
+      currentModal.error = t(sizeError);
       render();
       return;
     }
@@ -21615,7 +21664,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       if (modal !== currentModal) return;
       const decoded = decodeWireguardImportBytes(bytes);
       if (!decoded.ok) {
-        currentModal.error = decoded.error;
+        currentModal.error = t(decoded.error);
         render();
         return;
       }
@@ -21879,7 +21928,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       const idx = Number(btn.dataset.addSkillPreset ?? "-1");
       const preset = GROUP_SKILL_PRESETS[idx];
       if (!preset) return;
-      if (modal.skillsDraft.some((s) => s.name === preset.name)) return;
+      if (modal.skillsDraft.some((s) => s.name === preset.name || s.name === t(preset.name))) return;
       if (modal.skillsDraft.length >= 30) {
         modal.error = t("Satu grup dapat berisi hingga 30 skill bersama");
         render();
@@ -21887,9 +21936,9 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       }
       modal.skillsDraft.push({
         id: `skill_${Date.now()}_${idx}`,
-        name: preset.name,
-        description: preset.description,
-        content: preset.content,
+        name: t(preset.name),
+        description: t(preset.description),
+        content: t(preset.content),
         enabled: true,
       });
       modal.error = undefined;
@@ -22084,7 +22133,11 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
       const preset = EXTERNAL_AGENT_PRESETS[idx];
       if (!preset) return;
       modal.formKind = preset.kind;
-      modal.nameDraft = preset.name;
+      // v0.7.21-ID: saat Ubah, nama asli tidak jadi kolom lagi —
+      // preset mengisi kolom Nama tampilan yang terlihat, bukan
+      // mengubah nama asli diam-diam di belakang pratinjau.
+      if (modal.editingId) modal.displayNameDraft = preset.name;
+      else modal.nameDraft = preset.name;
       modal.baseUrlDraft = preset.baseUrl ?? "";
       modal.modelDraft = preset.model ?? "";
       modal.commandDraft = preset.command ?? "";
@@ -22275,7 +22328,7 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
             modal.labelDraft = input.value;
             const preview = document.querySelector("#modal-label-preview");
             if (preview) {
-              preview.innerHTML = renderLabelChipHtml(input.value, modal.labelColorDraft);
+              preview.innerHTML = renderLabelChipHtml(input.value, modal.profileColorDraft);
             }
           } else {
             modal.draft = input.value;
@@ -22477,7 +22530,13 @@ document.querySelectorAll<HTMLButtonElement>("#group-gallery-btn").forEach((btn)
                 ? Boolean(currentModal.proxyViaRelayDraft)
                 : undefined,
             label: (currentModal.labelDraft ?? "").trim(),
-            labelColor: normalizeLabelColorId(currentModal.labelColorDraft),
+            // v0.7.21-ID: satu warna disimpan selaras ke dua field —
+            // profileColor = hex warna tunggal, labelColor = kunci
+            // label terdekatnya (supaya backup ini dibuka versi lama
+            // chip-nya tetap sewarna). Tanpa warna = keduanya kosong,
+            // chip kembali biru bawaan dan pilihan itu bertahan.
+            labelColor:
+              nearestLabelColorId(currentModal.profileColorDraft) ?? "",
             connectionMode,
             displayName: (currentModal.displayNameDraft ?? "").trim(),
             profileColor: normalizeHexColor(currentModal.profileColorDraft) ?? "",
@@ -24562,7 +24621,7 @@ function renderImChannelsSettingsCard(
                       : ""
                   }
                 </div>
-                ${st?.lastError ? `<div class="modal-hint error-hint">${escapeHtml(st.lastError)}</div>` : ""}
+                ${st?.lastError ? `<div class="modal-hint error-hint">${escapeHtml(tBackend(st.lastError))}</div>` : ""}
               </div>
             `;
           })

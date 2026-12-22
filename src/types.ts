@@ -287,6 +287,10 @@ export interface AccountRecord {
   cueAgents?: CueAgentProfile[];
   activeCueAgentUid?: string | null;
   label?: string | null;
+  // v0.7.21-ID: labelColor lama tidak lagi punya pemilih sendiri —
+  // satu warna akun adalah profileColor (avatar + chip label).
+  // labelColor hanya dibaca sebagai migrasi bila profileColor kosong
+  // dan diselaraskan ke kunci terdekat saat Simpan.
   labelColor?: string | null;
   // v0.7.19: profil tampilan per Agent (opsional; data/backup lama
   // tanpa field ini tetap terbaca). Hanya tampilan lokal, tidak

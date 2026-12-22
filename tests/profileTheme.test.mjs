@@ -1,12 +1,15 @@
 // Unit test tema aksen + profil tampilan per Agent (v0.7.19-ID).
 // Jalankan: node tests/profileTheme.test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   ACCENT_PRESETS,
   DEFAULT_ACCENT_HEX,
   PROFILE_AVATAR_MAX_CHARS,
   accentVars,
   contrastRatio,
+  labelColorHex,
+  nearestLabelColorId,
   contrastTextOn,
   normalizeHexColor,
   normalizeProfileAvatar,
@@ -14,6 +17,7 @@ import {
   profileInitial,
   relativeLuminance,
   resolveDisplayName,
+  resolveUnifiedProfileColor,
   shadeHex,
 } from "../src/profileTheme.ts";
 
@@ -133,6 +137,77 @@ check("normalizeProfileFields: paket backup lama & baru sama-sama aman", () => {
   assert.equal(bad.displayName.length, 40);
   assert.equal(bad.profileColor, null);
   assert.equal(bad.profileAvatar, null);
+});
+
+
+check("v0.7.21 migrasi satu warna: profil menang, label lama jadi tunggal", () => {
+  // Keduanya ada dan berbeda: warna profil yang menang (avatar lama).
+  assert.equal(resolveUnifiedProfileColor("#07c160", "biru"), "#07c160");
+  assert.equal(resolveUnifiedProfileColor("#7C3AED", "merah"), "#7c3aed");
+  // Profil kosong: warna label lama menjadi warna tunggal (chip lama).
+  assert.equal(resolveUnifiedProfileColor("", "ungu"), "#7c3aed");
+  assert.equal(resolveUnifiedProfileColor(null, "biru"), "#2563eb");
+  assert.equal(resolveUnifiedProfileColor(undefined, "abu"), "#64748b");
+  // Keduanya kosong/absen (backup lama): tanpa warna, bawaan aplikasi.
+  assert.equal(resolveUnifiedProfileColor("", ""), null);
+  assert.equal(resolveUnifiedProfileColor(null, null), null);
+  assert.equal(resolveUnifiedProfileColor(undefined, undefined), null);
+  // Nilai aneh tidak mengarang warna: profil aneh jatuh ke label sah,
+  // label aneh/kosong tidak diam-diam jadi biru.
+  assert.equal(resolveUnifiedProfileColor("ungu", "hijau"), "#16a34a");
+  assert.equal(resolveUnifiedProfileColor("", "pelangi"), null);
+  assert.equal(labelColorHex(" KUNING "), "#d97706");
+  assert.equal(labelColorHex(""), null);
+});
+
+check("v0.7.21 simpan menyelaraskan labelColor ke kunci terdekat", () => {
+  // Cocok persis mengembalikan kuncinya sendiri.
+  assert.equal(nearestLabelColorId("#2563eb"), "biru");
+  assert.equal(nearestLabelColorId("#7c3aed"), "ungu");
+  assert.equal(nearestLabelColorId("#64748b"), "abu");
+  // Preset profil/warna bebas dipetakan ke kunci label terdekat,
+  // supaya backup baru dibuka versi lama chip-nya tetap sewarna.
+  assert.equal(nearestLabelColorId("#07c160"), "hijau");
+  assert.equal(nearestLabelColorId("#0064e0"), "biru");
+  assert.equal(nearestLabelColorId("#ec4899"), "pink");
+  assert.equal(nearestLabelColorId("#ef4444"), "merah");
+  assert.equal(nearestLabelColorId("#f97316"), "oranye");
+  // Tanpa warna / tidak sah: kosong (bertahan sebagai tanpa warna).
+  assert.equal(nearestLabelColorId(""), null);
+  assert.equal(nearestLabelColorId(null), null);
+  assert.equal(nearestLabelColorId("bukan-warna"), null);
+});
+
+check("v0.7.21 satu nama + satu warna di Pengaturan akun & Agen API/CLI", () => {
+  const mainTs = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  // Pemilih warna label terpisah sudah tidak ada di mana pun.
+  assert.ok(!/data-account-label-color/.test(mainTs), "tombol warna label dihapus");
+  assert.ok(!/labelColorDraft/.test(mainTs), "draft warna label dihapus");
+  assert.ok(!/Warna label/.test(mainTs), "judul Warna label dihapus");
+  assert.ok(!/Nama tampilan custom/.test(mainTs), "judul nama custom dobel dihapus");
+  // Satu pemilih warna berlabel avatar + chip label.
+  assert.match(mainTs, /Warna \(avatar \+ chip label\)/);
+  // Kolom nama atas hanya dirender untuk Tambah akun; Pengaturan akun
+  // memakai kolom Nama tampilan profil (modal-profile-name-input).
+  const aliasUses = [...mainTs.matchAll(/id="modal-alias-input"/g)];
+  assert.equal(aliasUses.length, 1);
+  assert.match(mainTs, /creating \? `[\s\S]{0,200}id="modal-alias-input"/);
+  // Agen: kolom nama agen hanya untuk Tambah; Ubah memakai satu kolom
+  // Nama tampilan profil (showNameInput mengikuti editingId).
+  const extNameUses = [...mainTs.matchAll(/id="ext-agent-name-input"/g)];
+  assert.equal(extNameUses.length, 1);
+  assert.match(mainTs, /showNameInput: Boolean\(eModal\.editingId\)/);
+  // Draft warna Pengaturan akun dibuka dari warna tunggal hasil
+  // migrasi, dan Simpan menyelaraskan labelColor dari warna itu.
+  assert.match(mainTs, /profileColorDraft: accountUnifiedColor\(acc\) \?\? ""/);
+  assert.match(mainTs, /nearestLabelColorId\(currentModal\.profileColorDraft\)/);
+  // Avatar akun di semua permukaan memakai warna tunggal, bukan
+  // profileColor mentah (data lama langsung menyatu sebelum Simpan).
+  assert.ok(!/profileAvatarStyleAttr\(acc\.profileColor\)/.test(mainTs));
+  assert.ok(!/profileAvatarStyleAttr\(a\.profileColor\)/.test(mainTs));
+  assert.match(mainTs, /renderLabelChipHtml\(acc\.label \?\? "", accountUnifiedColor\(acc\)\)/);
+  // Nama asli tampil kecil di pratinjau, tidak jadi kolom kedua.
+  assert.match(mainTs, /asli: \{0\} · email tetap/);
 });
 
 console.log(`\n${passed} tes profileTheme lolos`);

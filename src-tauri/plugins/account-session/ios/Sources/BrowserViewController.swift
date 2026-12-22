@@ -36,7 +36,7 @@ final class BrowserViewController: UIViewController, WKNavigationDelegate, UITex
     closeButton.addTarget(self, action: #selector(closeBrowser), for: .touchUpInside)
 
     urlField.borderStyle = .roundedRect
-    urlField.placeholder = "Alamat web"
+    urlField.placeholder = AccountSessionLanguage.text("Web address", "Alamat web")
     urlField.keyboardType = .URL
     urlField.autocapitalizationType = .none
     urlField.autocorrectionType = .no
